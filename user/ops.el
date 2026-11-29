@@ -9,9 +9,16 @@
 
 (use-package docker :defer t)
 
-(use-package kubel :disabled :defer t)
+(use-package kubel
+  :defer t
+  :config
+  ;; `shell-command' displays stderr before Kubel can read and log it.
+  (add-to-list 'display-buffer-alist
+               '("\\` \\*kubel-stderr-temp\\*\\(?:<[0-9]+>\\)?\\'"
+                 (display-buffer-no-window)
+                 (allow-no-window . t))))
 
-(use-package kubel-evil :disabled :after kubel)
+(use-package kubel-evil :after kubel)
 
 (defcustom my/detached-notify nil
   "Enable/disable ditached notify."

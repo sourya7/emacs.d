@@ -42,7 +42,7 @@
   "Mode key definition for general.el keybindings.")
 
 (general-create-definer sharmaso/leader-keys
-  :states '(normal insert visual emacs)
+  :states '(normal insert visual emacs motion)
   :keymaps 'override
   ;; set leader
   :prefix "SPC"
@@ -50,7 +50,7 @@
   :global-prefix "M-SPC")
 
 (general-create-definer sharmaso/mode-keys
-  :states '(normal insert visual emacs)
+  :states '(normal insert visual emacs motion)
   :keymaps 'override
   ;; set leader
   :prefix "SPC m"

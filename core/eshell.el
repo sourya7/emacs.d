@@ -66,11 +66,37 @@
                    (buffer-local-value 'my/eshell-input-only-mode buffer)))))
     (apply function args)))
 
+(defvar tramp-verbose)
+
+(defun my/eshell-known-directory-p (directory)
+  "Return non-nil unless DIRECTORY uses an unregistered TRAMP method."
+  (or (not (file-remote-p directory))
+      (let ((tramp-verbose 0))
+        (ignore-errors (tramp-dissect-file-name directory) t))))
+
+(defun my/eshell-prune-last-dir-ring (&rest _)
+  "Drop `eshell-last-dir-ring' entries with unregistered TRAMP methods.
+Dynamic methods such as Kubel's are not registered in a new session,
+and a stale entry makes Eshell fail to build $OLDPWD for every external
+command."
+  (when (and (ring-p eshell-last-dir-ring)
+             (not (ring-empty-p eshell-last-dir-ring)))
+    (let ((dirs (ring-elements eshell-last-dir-ring)))
+      (unless (seq-every-p #'my/eshell-known-directory-p dirs)
+        (let ((ring (make-ring (ring-size eshell-last-dir-ring))))
+          ;; `ring-elements' is newest first; insert oldest first.
+          (dolist (dir (reverse dirs))
+            (when (my/eshell-known-directory-p dir)
+              (ring-insert ring dir)))
+          (setq eshell-last-dir-ring ring))))))
+
 (use-package eshell
   :ensure nil
   :hook (eshell-mode . my/eshell-input-only-mode)
   :config
   (advice-add 'eshell-interactive-filter :around #'my/eshell-allow-output-updates)
+  (advice-add 'eshell-read-last-dir-ring :after #'my/eshell-prune-last-dir-ring)
+  (advice-add 'eshell-write-last-dir-ring :before #'my/eshell-prune-last-dir-ring)
   :custom
   ;; (eshell-history-file-name (my/emacs-local-dir "eshell/history"))
   ;; (eshell-last-dir-ring-file-name (my/emacs-local-dir "eshell/lastdir"))

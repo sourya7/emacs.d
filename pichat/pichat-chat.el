@@ -2286,6 +2286,7 @@ Signal a user error when thinking control is disabled or unavailable."
      :activity-views (plist-get activity :views)
      :activity-latest-key nil
      :activity-live-p nil
+     :retain-activity-groups t
      :skill-views (when (hash-table-p pichat-chat--skill-view-states)
                     (let (views)
                       (maphash (lambda (key text) (push (cons key text) views))
@@ -3811,7 +3812,131 @@ ordinary browser opens retain their existing state-ready contract."
 
 (defun pichat-chat--activity-at-point ()
   "Return activity header block at point, if any."
-  (pichat-chat-activity-ui-block-at pichat-chat--activity-blocks (point)))
+  (when (eq (get-text-property (point) 'pichat-content-kind) 'activity-header)
+    (gethash (get-text-property (point) 'pichat-activity-key)
+             pichat-chat--activity-blocks)))
+
+(defun pichat-chat--canonical-activity-span (block)
+  "Return (START END FOLLOWED-P) for BLOCK, or nil if boundaries are uncertain."
+  (let* ((start (marker-position (plist-get block :start)))
+         (key (plist-get block :key))
+         (limit (marker-position pichat-chat--canonical-end))
+         (end start)
+         next)
+    (when (and start limit (< start limit)
+               (equal key (get-text-property start 'pichat-activity-key)))
+      ;; Header and children carry the same group key.  Between fragments,
+      ;; skip up to two unowned newlines to find the next logical item.
+      (while (progn
+               (setq end (next-single-property-change
+                          end 'pichat-activity-key nil limit)
+                     next end)
+               (while (and (< next (min limit (+ end 2)))
+                           (eq (char-after next) ?\n)
+                           (not (get-text-property next 'pichat-logical-key)))
+                 (cl-incf next))
+               (when (and (< next limit)
+                          (equal key (get-text-property next 'pichat-activity-key)))
+                 (setq end next))))
+      (cond
+       ((and (= next limit) (= (- limit end) 2))
+        ;; The canonical projector appends two unowned newlines.
+        (list start end nil))
+       ((and (< next limit) (get-text-property next 'pichat-logical-key))
+        (list start next t))))))
+
+(defun pichat-chat--replace-canonical-activity (block span text context tools ids)
+  "Replace BLOCK at SPAN with TEXT and index its TOOLS under CONTEXT.
+IDS lists the affected tool call IDs.  Unrelated blocks stay in place."
+  (pcase-let* ((`(,start ,end ,_) span)
+               (key (plist-get block :key))
+               (new-end (+ start (length text)))
+               (delta (- new-end end))
+               (modified (buffer-modified-p))
+               (new-tools nil)
+               (new-group nil)
+               (committed nil))
+    (pichat-chat--preserve-view
+      (unwind-protect
+          (let ((inhibit-quit t))
+            (let ((buffer-undo-list nil)
+                  (pichat-chat--focused-change-group-active-p t))
+              (pichat-chat--with-buffer-edit
+                (atomic-change-group
+                  ;; Insert first so markers at the right boundary remain
+                  ;; attached to the unchanged suffix, not the replacement.
+                  (goto-char start)
+                  (insert text)
+                  (pichat-chat--protect-region start new-end)
+                  (let ((pichat-tool-enrichment-path-context
+                         (and pichat-chat-session
+                              (pichat-session-path-context pichat-chat-session))))
+                    (setq new-tools (pichat-chat-tool-ui-index-tools
+                                     nil start new-end context nil
+                                     pichat-chat--source-generation
+                                     pichat-chat--tool-enrichments tools)))
+                  (setq new-group (gethash key (pichat-chat--index-activity-groups
+                                               start new-end)))
+                  (unless new-group (error "Missing replacement activity header"))
+                  (delete-region new-end (+ end (length text))))))
+            ;; Publish indexes only after the text transaction succeeds.
+            (dolist (id ids)
+              (when-let* ((old (gethash id pichat-chat--canonical-tool-blocks)))
+                (pichat-chat-tool-ui-release-block old))
+              (let* ((replacement (gethash id new-tools))
+                     (visible (or (gethash id pichat-chat--live-tool-blocks) replacement)))
+                (if replacement
+                    (puthash id replacement pichat-chat--canonical-tool-blocks)
+                  (remhash id pichat-chat--canonical-tool-blocks))
+                (if visible (puthash id visible pichat-chat--tool-blocks)
+                  (remhash id pichat-chat--tool-blocks))))
+            (pichat-chat-activity-ui-release-block block)
+            (puthash key new-group pichat-chat--canonical-activity-blocks)
+            (puthash key new-group pichat-chat--activity-blocks)
+            (setq imenu--index-alist nil committed t)
+            (pichat-chat--adjust-undo-for-prefix-delta end delta)
+            (set-buffer-modified-p modified))
+        (unless committed
+          (pichat-chat-tool-ui-release-blocks new-tools)
+          (when new-group (pichat-chat-activity-ui-release-block new-group)))))
+    t))
+
+(defun pichat-chat--patch-canonical-activity (block expanded)
+  "Update only canonical BLOCK to EXPANDED; return nil if unsafe to patch."
+  (when-let* ((span (pichat-chat--canonical-activity-span block))
+              (group (get-text-property (car span) 'pichat-activity-group))
+              ((pichat-activity-group-p group)))
+    (let* ((members (pichat-activity-group-members group))
+           (nodes (mapcar #'pichat-activity-member-node-key members))
+           (context (pichat-chat--canonical-render-context))
+           (tools (make-hash-table :test #'equal))
+           (views (make-hash-table :test #'equal))
+           ids
+           ;; A notification anchored to a member can move when it folds.
+           (safe (not (seq-some (lambda (record) (member (plist-get record :anchor) nodes))
+                                pichat-chat--extension-notifications))))
+      (dolist (member members)
+        (when (eq (pichat-activity-member-kind member) 'tool)
+          (let* ((id (pichat-activity-member-tool-call-id member))
+                 (node (pichat-activity-member-node-key member))
+                 (owner (gethash id pichat-chat--canonical-tool-blocks))
+                 (tool-key (cons node id)))
+            (when (or (member id ids)
+                      (and owner
+                           (let ((pos (marker-position (plist-get owner :start))))
+                             (not (and pos (<= (car span) pos) (< pos (cadr span)))))))
+              (setq safe nil))
+            (push id ids)
+            (puthash tool-key (pichat-activity-member-content member) tools)
+            (when-let* ((view (pichat-chat-tool-ui-explicit-view
+                               pichat-chat--tool-view-states
+                               pichat-chat--source-generation node id nil)))
+              (puthash tool-key view views)))))
+      (when safe
+        (setf (pichat-render-context-tool-views context) views)
+        (pichat-chat--replace-canonical-activity
+         block span (pichat-render-activity-string group expanded context (nth 2 span))
+         context tools ids)))))
 
 ;;;###autoload
 (defun pichat-chat-toggle-activity-at-point (&optional event)
@@ -3829,8 +3954,12 @@ ordinary browser opens retain their existing state-ready contract."
       (pichat-chat-activity-ui-store-view
        block pichat-chat--activity-view-states next)
       (condition-case err
-          (pichat-chat--reproject-display-options)
-        (error
+          (cond
+           ((eq block (gethash group-key pichat-chat--live-activity-blocks))
+            (pichat-chat--project-live-tail))
+           ((pichat-chat--patch-canonical-activity block (eq next 'expanded)))
+           (t (pichat-chat--reproject-display-options)))
+        ((error quit)
          (if (eq present 'pichat-absent)
              (remhash state-key pichat-chat--activity-view-states)
            (puthash state-key present pichat-chat--activity-view-states))

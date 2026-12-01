@@ -29,6 +29,7 @@
   activity-latest-key
   activity-live-p
   activity-header-renderer
+  retain-activity-groups
   skill-views
   history-views)
 
@@ -600,7 +601,10 @@ Header properties let a caller implement disclosure without chat-local state."
          (first (car (pichat-activity-group-members group))))
     (pichat-render--text-fragment
      text
-     (list 'pichat-content-kind 'activity-header
+     (append
+      (when (pichat-render-context-retain-activity-groups context)
+        (list 'pichat-activity-group group))
+      (list 'pichat-content-kind 'activity-header
            'pichat-activity-key (pichat-activity-group-key group)
            'pichat-activity-anchor (pichat-activity-group-anchor group)
            'pichat-activity-source-anchor
@@ -619,7 +623,7 @@ Header properties let a caller implement disclosure without chat-local state."
            'pichat-activity-status (pichat-activity-group-status group)
            'pichat-node-key (pichat-activity-member-node-key first)
            'pichat-node-role (pichat-activity-member-role first)
-           'font-lock-face 'pichat-tool-label-face))))
+           'font-lock-face 'pichat-tool-label-face)))))
 
 (defun pichat-render--activity-member-fragment (member group context)
   "Render MEMBER as a child of GROUP under CONTEXT."
@@ -654,6 +658,49 @@ Header properties let a caller implement disclosure without chat-local state."
                            (pichat-render--trailing-newlines previous-text)))
                  ?\n)))
 
+(defun pichat-render--emit-activity (group expanded context emit)
+  "Call EMIT for GROUP's header and, when EXPANDED, its children under CONTEXT."
+  (let ((key (pichat-activity-group-key group))
+        (members (pichat-activity-group-members group)))
+    (funcall emit (list 'activity key)
+             (pichat-activity-member-node-key (car members)) nil key
+             (pichat-render--activity-header-fragment group expanded context) 2)
+    (when expanded
+      (dolist (member members)
+        (let ((node-key (pichat-activity-member-node-key member))
+              (tool-id (pichat-activity-member-tool-call-id member)))
+          (funcall emit (list (pichat-activity-member-kind member) node-key
+                              (or tool-id (pichat-activity-member-source-key member)))
+                   node-key tool-id key
+                   (pichat-render--activity-member-fragment member group context)
+                   1))))))
+
+(defun pichat-render--logical-fragment (fragment key previous-text desired-newlines)
+  "Label nonempty FRAGMENT with KEY and separate it from PREVIOUS-TEXT."
+  (unless (string-empty-p (pichat-render-fragment-text fragment))
+    (let ((fragment (pichat-render--wrap-properties
+                     fragment (list 'pichat-logical-key key)))
+          (prefix (pichat-render--prefix-for-separation
+                   previous-text desired-newlines)))
+      (if (string-empty-p prefix) fragment
+        (pichat-render--concat
+         (list (pichat-render--text-fragment prefix) fragment) "")))))
+
+(defun pichat-render-activity-string (group expanded context followed-p)
+  "Render GROUP under CONTEXT, including its separator if FOLLOWED-P.
+EXPANDED controls child visibility.  No leading separator is included."
+  (let (parts previous)
+    (pichat-render--emit-activity
+     group expanded context
+     (lambda (key _node _tool _group fragment spacing)
+       (when-let* ((part (pichat-render--logical-fragment
+                          fragment key previous spacing)))
+         (setq previous (pichat-render-fragment-text part))
+         (push (pichat-render-fragment-propertized-string part) parts))))
+    (when followed-p
+      (push (pichat-render--prefix-for-separation previous 2) parts))
+    (apply #'concat (nreverse parts))))
+
 (defun pichat-render--presentation-records (transcript context)
   "Return shared logical fragment records for TRANSCRIPT under CONTEXT."
   (let* ((member-kinds
@@ -666,28 +713,16 @@ Header properties let a caller implement disclosure without chat-local state."
     (cl-labels
         ((emit
           (key node-key tool-id activity-key fragment desired-newlines)
-          (unless (string-empty-p (pichat-render-fragment-text fragment))
-            (let* ((fragment
-                    (pichat-render--wrap-properties
-                     fragment (list 'pichat-logical-key key)))
-                   (prefix (pichat-render--prefix-for-separation
-                            previous-text desired-newlines))
-                   (complete (if (string-empty-p prefix)
-                                 fragment
-                               (pichat-render--concat
-                                (list (pichat-render--text-fragment prefix)
-                                      fragment)
-                                ""))))
-              (push (list :key key :node-key node-key :tool-id tool-id
-                          :activity-key activity-key :fragment complete)
-                    records)
-              (setq previous-text
-                    (pichat-render-fragment-text complete))))))
+          (when-let* ((complete (pichat-render--logical-fragment
+                                 fragment key previous-text desired-newlines)))
+            (push (list :key key :node-key node-key :tool-id tool-id
+                        :activity-key activity-key :fragment complete)
+                  records)
+            (setq previous-text (pichat-render-fragment-text complete)))))
       (dolist (item presentation)
         (pcase (pichat-activity-item-kind item)
           ('group
            (let* ((group (pichat-activity-item-group item))
-                  (group-key (pichat-activity-group-key group))
                   (expanded
                    (pichat-activity-resolve-expanded-p
                     group
@@ -696,25 +731,7 @@ Header properties let a caller implement disclosure without chat-local state."
                     (pichat-render-context-activity-views context)
                     (pichat-render-context-activity-latest-key context)
                     (pichat-render-context-activity-live-p context))))
-             (emit (list 'activity group-key)
-                   (pichat-activity-member-node-key
-                    (car (pichat-activity-group-members group)))
-                   nil group-key
-                   (pichat-render--activity-header-fragment
-                    group expanded context)
-                   2)
-             (when expanded
-               (dolist (member (pichat-activity-group-members group))
-                 (let ((tool-id (pichat-activity-member-tool-call-id member)))
-                   (emit (list (pichat-activity-member-kind member)
-                               (pichat-activity-member-node-key member)
-                               (or tool-id
-                                   (pichat-activity-member-source-key member)))
-                         (pichat-activity-member-node-key member)
-                         tool-id group-key
-                         (pichat-render--activity-member-fragment
-                          member group context)
-                         1))))))
+             (pichat-render--emit-activity group expanded context #'emit)))
           ('assistant-content
            (emit (pichat-activity-item-key item)
                  (pichat-transcript-node-key

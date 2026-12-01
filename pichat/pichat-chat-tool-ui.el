@@ -207,13 +207,13 @@ edits a buffer or mutates transcript state."
      notice-format enrichment)))
 
 (defun pichat-chat-tool-ui-index-tools
-    (transcript start end context live-p generation enrichments)
+    (transcript start end context live-p generation enrichments &optional tools)
   "Build interactive tool blocks for TRANSCRIPT between START and END.
 CONTEXT supplies display state.  LIVE-P selects source-scoped view keys.
-GENERATION and ENRICHMENTS supply derived presentation.  This function only
-creates block records, markers, and overlays; rendered text is never edited."
+GENERATION and ENRICHMENTS supply derived presentation.  TOOLS, if provided,
+is a prebuilt index for this region.  Rendered text is never edited."
   (let ((blocks (make-hash-table :test #'equal))
-        (tools (pichat-chat-tool-ui--tool-index transcript))
+        (tools (or tools (pichat-chat-tool-ui--tool-index transcript)))
         (pos start))
     (while (< pos end)
       (let* ((tool-key (get-text-property pos 'pichat-tool-key))

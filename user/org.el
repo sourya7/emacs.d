@@ -95,16 +95,15 @@
 (use-package org-bullets :defer t :after org)
 
 (use-package denote
-  :ensure t
+  :defer t
   :hook (dired-mode . denote-dired-mode)
   :custom
   (denote-directory (expand-file-name "~/Documents/notes/"))
   (denote-rename-buffer-mode 1))
 
-(use-package consult-denote)
+(use-package consult-denote :after denote)
 
 (use-package evil-org :after (evil org) :defer t)
-
 
 (provide 'user/org)
 ;;; org.el ends here

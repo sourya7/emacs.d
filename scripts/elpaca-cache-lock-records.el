@@ -3,6 +3,7 @@
 ;;; Commentary:
 ;; Internal helper for the Elpaca source-cache scripts.  Required inputs are
 ;; passed through ELPACA_CACHE_PROJECT_ROOT and ELPACA_CACHE_LOCK_FILE.
+;; ELPACA_LOCK_INCLUDE_BUILDS adds a build path column for lock maintenance.
 
 ;;; Code:
 
@@ -54,7 +55,10 @@
                        (file-name-directory (plist-get recipe :main)))))
         (unless source
           (error "Unable to determine source directory for %s" id))
-        (princ (format "lock\t%s\t%s\t%s\t%s\n"
-                       id type (file-relative-name source root) (or ref "-")))))))
+        (princ (format "lock\t%s\t%s\t%s\t%s"
+                       id type (file-relative-name source root) (or ref "-")))
+        (when (getenv "ELPACA_LOCK_INCLUDE_BUILDS")
+          (princ (concat "\t" (if e (file-relative-name (elpaca<-build-dir e) root) "-"))))
+        (princ "\n")))))
 
 ;;; elpaca-cache-lock-records.el ends here

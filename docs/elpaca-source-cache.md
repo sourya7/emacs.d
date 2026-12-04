@@ -29,10 +29,20 @@ Run `just` to list the available recipes.
 - `just lock-check` compares locked Git revisions with local source HEADs and
   exits nonzero on mismatches or missing checkouts. It does not check build
   freshness or uncommitted changes.
-- `just lock-apply` leaves the lockfile alone and moves `.local/elpaca/` into a
-  backup directory. Quit Emacs (including its daemon) before running it, then
-  start Emacs to reinstall. To roll back, close Emacs, move the new installation
-  aside, and move the saved `elpaca` directory back to `.local/elpaca/`.
+- `just lock-fetch` downloads missing locked commits for existing Git checkouts
+  without switching revisions or touching builds. You can run it while Emacs
+  is open to prepare for a shorter apply.
+- `just lock-apply` leaves the lockfile alone. It fetches missing commits,
+  switches only mismatched Git checkouts, and moves the affected locked
+  packages' builds aside, including packages that share a changed source.
+  Quit Emacs (including its daemon) before applying. On next startup, Emacs
+  rebuilds affected packages and installs any missing ones. Unchanged sources
+  and builds stay in place. Apply rejects tracked changes in affected sources
+  and records old and new commit IDs in the printed backup directory.
+- `just lock-reset` is the full reinstall fallback. With Emacs closed, it
+  moves `.local/elpaca/` into a backup. To undo a reset, close Emacs, move the
+  new installation aside, and move the saved `elpaca` directory back to
+  `.local/elpaca/`.
 - `just packages-update` updates packages and rewrites the lockfile;
   `just lock-write` records current revisions without fetching updates.
 - `just cache-create OUTPUT` writes a source archive and its sidecars.

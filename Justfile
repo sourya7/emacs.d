@@ -7,9 +7,17 @@ default:
 lock-check:
     bash scripts/elpaca-lock check
 
-# Back up the existing installation so the next startup uses the lockfile.
+# Fetch missing locked commits without changing checkouts or builds.
+lock-fetch:
+    bash scripts/elpaca-lock fetch
+
+# Apply changed Git pins and rebuild affected packages on next startup.
 lock-apply:
     bash scripts/elpaca-lock apply
+
+# Back up the entire installation for a clean reinstall on next startup.
+lock-reset:
+    bash scripts/elpaca-lock reset
 
 # Fetch upstream changes, rebuild, and rewrite the lockfile.
 packages-update:

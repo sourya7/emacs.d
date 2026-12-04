@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+die() { printf 'elpaca-lock: %s\n' "$*" >&2; exit 1; }
+
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+project_root=$(cd -- "$script_dir/.." && pwd -P)
+elpaca_dir="$project_root/.local/elpaca"
+lock_file=${EMACS_ELPACA_LOCK_FILE:-$project_root/elpaca-lock.eld}
+[[ $lock_file == /* ]] || lock_file="$PWD/$lock_file"
+
+require_closed() {
+  local status
+  command -v pgrep >/dev/null || die 'pgrep is required to check for running Emacs processes'
+  if pgrep -u "$(id -u)" '^(\.?(emacs|Emacs))($|[-.])' >/dev/null; then
+    die 'quit Emacs (including any daemon) first'
+  else
+    status=$?
+    [[ $status == 1 ]] || die 'could not check for running Emacs processes'
+  fi
+}
+
+require_lock() {
+  [[ -f $lock_file && -r $lock_file && -s $lock_file ]] || die "no readable lockfile: $lock_file"
+}
+
+check_lock() {
+  local emacs_bin=${EMACS:-emacs}
+  local kind id type relative_source ref source head
+  local matched=0 problems=0 skipped=0
+  require_lock
+  command -v "$emacs_bin" >/dev/null || die "Emacs executable not found: $emacs_bin"
+  command -v git >/dev/null || die 'git not found'
+  work_dir=$(mktemp -d "${TMPDIR:-/tmp}/elpaca-lock-check.XXXXXX")
+  trap 'rm -rf -- "$work_dir"' EXIT
+  mkdir -- "$work_dir/home"
+  HOME="$work_dir/home" ELPACA_CACHE_PROJECT_ROOT="$project_root" ELPACA_CACHE_LOCK_FILE="$lock_file" \
+    "$emacs_bin" --batch -Q --eval '(setq load-prefer-newer t)' \
+    -l "$script_dir/elpaca-cache-lock-records.el" > "$work_dir/records" || \
+    die 'could not resolve lockfile recipes (this check needs the local Elpaca source)'
+
+  while IFS=$'\t' read -r kind id type relative_source ref; do
+    [[ $kind == lock ]] || die "invalid lock record for $id"
+    if [[ $type != git ]]; then
+      ((skipped += 1))
+      continue
+    fi
+    source="$project_root/$relative_source"
+    if [[ $ref == - ]]; then
+      printf '%s: no locked revision\n' "$id"
+    elif [[ ! -e $source/.git ]] || ! head=$(git -C "$source" rev-parse --verify HEAD 2>/dev/null); then
+      printf '%s: missing Git checkout (%s)\n' "$id" "$relative_source"
+    elif [[ $head != "$ref" ]]; then
+      printf '%s: expected %s, found %s (%s)\n' "$id" "$ref" "$head" "$relative_source"
+    else
+      ((matched += 1))
+      continue
+    fi
+    ((problems += 1))
+  done < "$work_dir/records"
+  printf 'Locked Git revisions: %d match, %d differ or are missing; %d non-Git entries skipped.\n' \
+    "$matched" "$problems" "$skipped"
+  ((problems == 0))
+}
+
+apply_lock() {
+  local backup
+  require_lock
+  require_closed
+  if [[ -e $elpaca_dir || -L $elpaca_dir ]]; then
+    backup=$(mktemp -d "$project_root/.local/elpaca.backup-$(date +%Y%m%d-%H%M%S).XXXXXX")
+    mv -- "$elpaca_dir" "$backup/elpaca"
+    printf 'Backed up Elpaca to %s\n' "$backup/elpaca"
+  fi
+  printf 'Start Emacs with this lockfile: %s\n' "$lock_file"
+  printf 'If using EMACS_ELPACA_LOCK_FILE, keep it set when launching Emacs.\n'
+}
+
+case ${1:-} in
+  check) check_lock ;;
+  apply) apply_lock ;;
+  require-closed) require_closed ;;
+  *) die 'usage: bash scripts/elpaca-lock {check|apply|require-closed}' ;;
+esac

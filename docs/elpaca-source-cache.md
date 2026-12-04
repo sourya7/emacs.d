@@ -22,6 +22,26 @@ Both cache creation and restoration require:
 The cache contains package source code only. Destination machines still need
 system dependencies required to build packages such as PDF Tools or vterm.
 
+## Justfile shortcuts
+
+Run `just` to list the available recipes.
+
+- `just lock-check` compares locked Git revisions with local source HEADs and
+  exits nonzero on mismatches or missing checkouts. It does not check build
+  freshness or uncommitted changes.
+- `just lock-apply` leaves the lockfile alone and moves `.local/elpaca/` into a
+  backup directory. Quit Emacs (including its daemon) before running it, then
+  start Emacs to reinstall. To roll back, close Emacs, move the new installation
+  aside, and move the saved `elpaca` directory back to `.local/elpaca/`.
+- `just packages-update` updates packages and rewrites the lockfile;
+  `just lock-write` records current revisions without fetching updates.
+- `just cache-create OUTPUT` writes a source archive and its sidecars.
+  `just cache-restore ARCHIVE` restores a snapshot without overwriting existing
+  install state or a different lockfile. Use `just cache-restore-force ARCHIVE`
+  only when you intend to replace them. Both restore recipes require Emacs to
+  be closed and target the repo-root `elpaca-lock.eld` regardless of
+  `EMACS_ELPACA_LOCK_FILE`.
+
 ## Updating and publishing a snapshot
 
 1. Fetch, review, and merge package updates with Elpaca.

@@ -38,7 +38,7 @@
                            "README*" "*-pkg.el"))
                 :source "elpaca-menu-lock-file" :id acp :type git
                 :protocol https :inherit t :depth treeless :ref
-                "2959da5fa8657da17a78ac6ceef303a50e3e69de"))
+                "041470ecff003630e03f061584d41071c36f0124"))
  (agent-shell :source "elpaca-menu-lock-file" :recipe
               (:package "agent-shell" :fetcher github :repo
                         "xenodium/agent-shell" :files
@@ -53,7 +53,7 @@
                         :source "elpaca-menu-lock-file" :id
                         agent-shell :type git :protocol https :inherit
                         t :depth treeless :ref
-                        "26365eb6f2fc3a635eb10bfccc97b3f4264d64be"))
+                        "d9f31886e18a41be702fb984fee40c3020e7142b"))
  (aio :source "elpaca-menu-lock-file" :recipe
       (:package "aio" :fetcher github :repo "skeeto/emacs-aio" :files
                 ("aio.el" "README.md" "UNLICENSE") :source
@@ -132,7 +132,7 @@
                    :files (:defaults "docs/images") :source
                    "elpaca-menu-lock-file" :id casual :type git
                    :protocol https :inherit t :depth treeless :ref
-                   "d5166240f23e4481a32672cd952f7d117c647a0f"))
+                   "5dbb07c51534ca7002784d44c578a1d4ff1511af"))
  (clipetty :source "elpaca-menu-lock-file" :recipe
            (:package "clipetty" :repo "spudlyo/clipetty" :fetcher
                      github :files
@@ -209,7 +209,7 @@
                            "elpaca-menu-lock-file" :id consult-denote
                            :type git :protocol https :inherit t :depth
                            treeless :ref
-                           "eeb478081475f8df93848e3d3e88bce492aa56c5"))
+                           "75e8c0608c6d05665144203972e9e1849384a30a"))
  (consult-dir :source "elpaca-menu-lock-file" :recipe
               (:package "consult-dir" :fetcher github :repo
                         "karthink/consult-dir" :files
@@ -247,7 +247,7 @@
                   (:defaults "extensions/corfu-*.el") :fetcher github
                   :source "elpaca-menu-lock-file" :id corfu :type git
                   :protocol https :inherit t :depth treeless :ref
-                  "15fed49c97bf6b2436641714ae15bbd2f3e37b77"))
+                  "af957ae36f7cc9726aa7fe51d37e5d4643e8854a"))
  (corfu-terminal :source "elpaca-menu-lock-file" :recipe
                  (:package "corfu-terminal" :repo
                            ("https://codeberg.org/akib/emacs-corfu-terminal"
@@ -288,7 +288,7 @@
                    ("*" (:exclude ".git" "COPYING" "doclicense.texi"))
                    :source "elpaca-menu-lock-file" :id denote :type
                    git :protocol https :inherit t :depth treeless :ref
-                   "4325f026b486162948bb37b61020cfa70abace5e"))
+                   "d8f64b69ee8309e679fd1ff55e516e49cfeb705f"))
  (detached :source "elpaca-menu-lock-file" :recipe
            (:package "detached" :fetcher sourcehut :repo
                      "sourya7/detached.el" :old-names (dtache) :files
@@ -328,7 +328,7 @@
                                "README*" "*-pkg.el"))
                     :source "elpaca-menu-lock-file" :id diff-hl :type
                     git :protocol https :inherit t :depth treeless
-                    :ref "8dfb5c27ea43b8c7ac1c008bb97090ad4f059285"))
+                    :ref "768b8f16943a85e096930ac0b5982ef681fcef30"))
  (difftastic :source "elpaca-menu-lock-file" :recipe
              (:package "difftastic" :fetcher github :repo
                        "pkryger/difftastic.el" :files
@@ -393,7 +393,7 @@
                               "README*" "*-pkg.el"))
                    :source "elpaca-menu-lock-file" :id docker :type
                    git :protocol https :inherit t :depth treeless :ref
-                   "58a812d8f14b8dc3830a914740dedac50b70bc6c"))
+                   "5b20709e0484c0ea5f3965c58235478f96be5ace"))
  (dockerfile-mode :source "elpaca-menu-lock-file" :recipe
                   (:package "dockerfile-mode" :fetcher github :repo
                             "spotify/dockerfile-mode" :files
@@ -426,7 +426,7 @@
                           :source "elpaca-menu-lock-file" :id
                           doom-modeline :type git :protocol https
                           :inherit t :depth treeless :ref
-                          "726e108f12a1f20d5fd076884192f0e5ea618f17"))
+                          "64f7869b9e1f84ae48d2d3bf678f224cffa264c4"))
  (doom-themes :source "elpaca-menu-lock-file" :recipe
               (:package "doom-themes" :fetcher github :repo
                         "doomemacs/themes" :files
@@ -933,6 +933,18 @@
                        "merrickluo/kdl-ts-mode" :type git :protocol
                        https :inherit t :depth treeless :ref
                        "02400f0a7030f04b85ef89d769d5a58f8f10b538"))
+ (kubel :source "elpaca-menu-lock-file" :recipe
+        (:package "kubel" :fetcher github :repo "abrochard/kubel"
+                  :files (:defaults (:exclude "kubel-evil.el"))
+                  :source "MELPA" :id kubel :type git :protocol https
+                  :inherit t :depth treeless :ref
+                  "d08f07e9ade804be8e7cb3a4914e229fa9340e8e"))
+ (kubel-evil :source "elpaca-menu-lock-file" :recipe
+             (:package "kubel-evil" :repo "abrochard/kubel" :fetcher
+                       github :files ("kubel-evil.el") :source "MELPA"
+                       :id kubel-evil :type git :protocol https
+                       :inherit t :depth treeless :ref
+                       "d08f07e9ade804be8e7cb3a4914e229fa9340e8e"))
  (link-hint :source "elpaca-menu-lock-file" :recipe
             (:package "link-hint" :fetcher github :repo
                       "noctuid/link-hint.el" :version-regexp
@@ -979,7 +991,7 @@
                    (:exclude "lisp/magit-section.el"))
                   :source "elpaca-menu-lock-file" :id magit :type git
                   :protocol https :inherit t :depth treeless :ref
-                  "5e21bac5304c931cccbe16073758e2c464e40298"))
+                  "9829b14d4c138cdf5f804a9fccdc329994cdd37e"))
  (magit-section :source "elpaca-menu-lock-file" :recipe
                 (:package "magit-section" :fetcher github :repo
                           "magit/magit" :files
@@ -989,7 +1001,7 @@
                           :source "elpaca-menu-lock-file" :id
                           magit-section :type git :protocol https
                           :inherit t :depth treeless :ref
-                          "5e21bac5304c931cccbe16073758e2c464e40298"))
+                          "9829b14d4c138cdf5f804a9fccdc329994cdd37e"))
  (majutsu :source "elpaca-menu-lock-file" :recipe
           (:source "elpaca-menu-lock-file" :package "majutsu" :id
                    majutsu :host github :repo "0WD0/majutsu" :type git
@@ -1025,7 +1037,7 @@
                           :source "elpaca-menu-lock-file" :id
                           markdown-mode :type git :protocol https
                           :inherit t :depth treeless :ref
-                          "e2e2bc753b4330f85b6ea7e62cd0552e8ea47b76"))
+                          "6a3ba88f18e0b3d4a736e2490d795a9b03967d85"))
  (neotree :source "elpaca-menu-lock-file" :recipe
           (:package "neotree" :repo "jaypei/emacs-neotree" :fetcher
                     github :files (:defaults "icons") :source
@@ -1038,7 +1050,7 @@
                        :files (:defaults "data") :source
                        "elpaca-menu-lock-file" :id nerd-icons :type
                        git :protocol https :inherit t :depth treeless
-                       :ref "87ae84981ddeb4446586ba65cb30cec6e6ccfdb0"))
+                       :ref "760ea462e5edd431ec530e4d3a6abb7a4e05f95b"))
  (nerd-icons-completion :source "elpaca-menu-lock-file" :recipe
                         (:package "nerd-icons-completion" :repo
                                   "rainstormstudio/nerd-icons-completion"
@@ -1058,7 +1070,7 @@
                                   nerd-icons-completion :type git
                                   :protocol https :inherit t :depth
                                   treeless :ref
-                                  "f924dd490c8c4c1066fd97a76e0dc31e303fca30"))
+                                  "a0ac2f84a83cc2fe003d7b265b49fcb6e0e8c1f6"))
  (nerd-icons-corfu :source "elpaca-menu-lock-file" :recipe
                    (:package "nerd-icons-corfu" :fetcher github :repo
                              "LuigiPiucco/nerd-icons-corfu" :files
@@ -1144,7 +1156,7 @@
                            "README*" "*-pkg.el"))
                 :source "elpaca-menu-lock-file" :id nov :type git
                 :protocol https :inherit t :depth treeless :ref
-                "b1fdcbd41c037ab50dce29db878f2ab226ed66c3"))
+                "ac62554d90a24939b980a3a43564c2bc093fcf2b"))
  (orderless :source "elpaca-menu-lock-file" :recipe
             (:package "orderless" :repo "oantolin/orderless" :fetcher
                       github :files
@@ -1158,7 +1170,7 @@
                       :source "elpaca-menu-lock-file" :id orderless
                       :type git :protocol https :inherit t :depth
                       treeless :ref
-                      "e271a8ec938929b726331236cf56d1c44571122e"))
+                      "4ca773f20884ce49d142bd9f45da067edb415473"))
  (org-bullets :source "elpaca-menu-lock-file" :recipe
               (:package "org-bullets" :fetcher github :repo
                         "integral-dw/org-bullets" :files
@@ -1236,7 +1248,7 @@
                      :source "elpaca-menu-lock-file" :id polymode
                      :type git :protocol https :inherit t :depth
                      treeless :ref
-                     "8cb72fa5dcc0d98746c680043dc121edc7621e3a"))
+                     "b313feab15a83e2ab8dfa2be92b3f0481af192ad"))
  (popon :source "elpaca-menu-lock-file" :recipe
         (:package "popon" :repo
                   ("https://codeberg.org/akib/emacs-popon" . "popon")
@@ -1362,7 +1374,7 @@
                         :source "elpaca-menu-lock-file" :id
                         shell-maker :type git :protocol https :inherit
                         t :depth treeless :ref
-                        "b28ee61a2533e408ed180662f83bb84fc8f84ba6"))
+                        "6745635b4f5e62c3fe07a0f09b8dd4d92b79839d"))
  (shrink-path :source "elpaca-menu-lock-file" :recipe
               (:package "shrink-path" :fetcher gitlab :repo
                         "bennya/shrink-path.el" :files
@@ -1493,7 +1505,7 @@
                       :source "elpaca-menu-lock-file" :id transient
                       :type git :protocol https :inherit t :depth
                       treeless :ref
-                      "93423bb0c97aea87d49c50676ee63d1e5817c787" :wait
+                      "c2f20c45e7c2aee97d7279f287e8a6ad798a2cfd" :wait
                       t))
  (trashed :source "elpaca-menu-lock-file" :recipe
           (:package "trashed" :repo "shingo256/trashed" :fetcher
@@ -1574,7 +1586,7 @@
                     github :source "elpaca-menu-lock-file" :id vertico
                     :type git :protocol https :inherit t :depth
                     treeless :ref
-                    "c60d80215d19b4b36c0ba49599b6815ed35f2ac1"))
+                    "9ab32eb91b55a07ab5c72d53578f3970a265fe95"))
  (vim-tab-bar :source "elpaca-menu-lock-file" :recipe
               (:package "vim-tab-bar" :fetcher github :repo
                         "jamescherti/vim-tab-bar.el" :files
@@ -1634,7 +1646,7 @@
                   ("*" (:exclude ".git" "test")) :source
                   "elpaca-menu-lock-file" :id vundo :type git
                   :protocol https :inherit t :depth treeless :ref
-                  "04caf7ec54e4a7861d3591a1e090adc1fb76b5d1"))
+                  "21f12a71e415dce8959f8891398f7292807be79a"))
  (wgrep :source "elpaca-menu-lock-file" :recipe
         (:package "wgrep" :fetcher github :repo
                   "mhayashi1120/Emacs-wgrep" :files ("wgrep.el")
@@ -1669,7 +1681,7 @@
                         "*-pkg.el"))
              :source "elpaca-menu-lock-file" :id with-editor :type git
              :protocol https :inherit t :depth treeless :ref
-             "254c54189e26ed9223a55cba8bbd08b51c4b83c0"))
+             "af3162ee9a996f415db10bf2ce8f79a1cd42f022"))
  (yaml-mode :source "elpaca-menu-lock-file" :recipe
             (:package "yaml-mode" :repo "yoshiki/yaml-mode" :fetcher
                       github :files

@@ -165,6 +165,61 @@ SESSION-ID defaults to a stable Phase 11 fixture identity."
                                     5 "extension-requested RPC exit")
             (should (= 0 (process-exit-status process))))))))
 
+  (ert-deftest pichat-integration-history-prefix-fork-keeps-original-chat ()
+    (pichat-test-with-integration-session
+        (session :script '(:turns []))
+      (let* ((file (expand-file-name "independent-fork.jsonl" session-dir))
+             (original-id "independent-fork-origin")
+             (pichat-chat-stop-session-on-kill nil)
+             (pichat-chat-render-markdown nil)
+             (before (pichat-session-list))
+             original-chat fork)
+        (pichat-test-sessions-integration--write-fixture file project-dir original-id)
+        (unwind-protect
+            (progn
+              (pichat-test-rpc-call session "switch_session" (list :sessionPath file))
+              (pichat-test-rpc-call session "get_state")
+              (setq original-chat (pichat-chat-open session t))
+              (pichat-test-sessions-integration--wait-for-chat-source
+               original-chat file "Phase 11 active answer")
+              (with-current-buffer original-chat
+                (pichat-chat-input-restore-fork-text "Keep this original draft"))
+              (pichat-sessions-list session)
+              (let ((history (get-buffer "*PiChat Session History*")))
+                (pichat-test-wait-until
+                 (lambda ()
+                   (with-current-buffer history
+                     (member "phase11-abandoned-user" pichat-sessions--visible-rows)))
+                 5 "alternate prompt in Session History")
+                (switch-to-buffer history)
+                (pichat-sessions--goto-id "phase11-abandoned-user")
+                (let (prefix-arg current-prefix-arg)
+                  (execute-kbd-macro (kbd "C-u f"))))
+              (pichat-test-wait-until
+               (lambda ()
+                 (setq fork (car (cl-set-difference (pichat-session-list) before)))
+                 (when-let* ((chat (and fork (pichat-session-buffer fork))))
+                   (with-current-buffer chat
+                     (equal "Phase 11 abandoned prompt" (pichat-chat--input-text)))))
+               8 "historical prompt restored in an independent chat")
+              (should (pichat-session-alive-p session))
+              (should (pichat-session-alive-p fork))
+              (should (equal original-id (pichat-session-id session)))
+              (should (equal file (pichat-session-session-file session)))
+              (should (eq original-chat (pichat-session-buffer session)))
+              (should (equal "Keep this original draft"
+                             (with-current-buffer original-chat (pichat-chat--input-text))))
+              (should-not (equal original-id (pichat-session-id fork)))
+              (let ((fork-file (pichat-session-session-file fork)))
+                (should-not (equal file fork-file))
+                (should (file-exists-p fork-file))
+                (pichat-test-sessions-integration--wait-for-chat-source
+                 (pichat-session-buffer fork) fork-file "Phase 11 root answer")))
+          (dolist (target (cl-set-difference (pichat-session-list) before))
+            (pichat-sessions--discard-independent-runtime target))
+          (when (buffer-live-p original-chat) (kill-buffer original-chat))
+          (pichat-test-sessions-integration--kill-buffers)))))
+
   (ert-deftest pichat-integration-history-forks-abandoned-branch-and-navigates-sources ()
     (pichat-test-with-integration-session
         (session :script '(:turns []))

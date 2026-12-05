@@ -2874,8 +2874,11 @@ Session History keys:
 
 - `RET` — jump to and reveal the selected entry when it is present in the
   owning chat's active transcript; use `v` for entries on alternate branches
-- `f` — explicitly fork the selected user prompt; direct RPC fork targets must
-  be user-message entries
+- `f` — explicitly fork the selected user prompt in the current runtime;
+  direct RPC fork targets must be user-message entries
+- `C-u f` — fork the selected user prompt into a new chat in an independent
+  runtime, leaving the original chat and draft intact. Requires a saved session.
+  In Session History, Evil Normal uses `C-u` as a prefix rather than scrolling.
 - `v` — preview the full immutable root-to-entry branch with chat-style
   messages, thinking, tool blocks and historical records; point lands on the
   selected entry, expanding its containing activity group when needed (a tool

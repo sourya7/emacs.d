@@ -149,6 +149,8 @@ remain in their original mode maps."
     (kbd "]t") #'pichat-chat-next-tool
     (kbd "[t") #'pichat-chat-previous-tool)
   (evil-define-key* 'normal pichat-sessions-mode-map
+    (kbd "C-u") #'universal-argument
+    (kbd "f") #'pichat-sessions-fork-at-point
     (kbd "q") #'pichat-sessions-return-to-chat
     (kbd "RET") #'pichat-sessions-activate-at-point
     (kbd "j") #'pichat-sessions-next-entry

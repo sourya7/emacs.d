@@ -256,8 +256,9 @@ of the same saved session file match.  Reading never starts Jobs execution."
   "Inspect entries from the current Pi session file as a tree.
 
 RET jumps to the matching entry in the active chat transcript.  f forks
-explicitly, v previews, d shows details, C clones the active branch, b browses
-saved sessions, q returns to chat, and ? describes the complete mode bindings.
+in the current chat, C-u f forks in a new chat, v previews, d shows details,
+C clones the active branch, b browses saved sessions, q returns to chat,
+and ? describes the complete mode bindings.
 TAB folds branches, F cycles filters, / searches, and g refreshes history."
   (setq-local truncate-lines t)
   (setq-local bookmark-make-record-function
@@ -1651,10 +1652,21 @@ runtime instead of resolving one from the current buffer."
                                   (plist-get (plist-get state :model) :id)))))
     (user-error "Loaded Pi session identity or selected model differs")))
 
+(defun pichat-sessions--discard-independent-runtime (session)
+  "Stop and forget an unsuccessful independent SESSION and close its chat."
+  (when (pichat-session-alive-p session)
+    (ignore-errors (pichat-stop-session session)))
+  (when-let* ((buffer (pichat-session-buffer session)))
+    (when (buffer-live-p buffer)
+      (let ((pichat-chat-stop-session-on-kill nil))
+        (kill-buffer buffer))))
+  (when (fboundp 'pichat-forget-session)
+    (pichat-forget-session session)))
+
 (cl-defun pichat-sessions-open-file-independently
     (file &rest options &key cwd owner-directory owner-scope source-session ready error-callback
           launch-options (readiness 'state-ready) expected-session-id
-          (display-function #'pichat-chat-open))
+          (display-function #'pichat-chat-open) quiet)
   "Open saved session FILE in a newly created independent runtime.
 CWD is saved runtime metadata.  OWNER-DIRECTORY determines the startup
 location and defaults to the mapped CWD or `default-directory'.  OWNER-SCOPE,
@@ -1664,7 +1676,9 @@ resolves FILE and CWD without consulting the invoking runtime.
 DISPLAY-FUNCTION receives the state-synchronized runtime; nil suppresses
 display.  READINESS is `state-ready' (browser behavior) or
 `transcript-ready' (selected launch): the latter verifies identity and model
-and synchronizes the chat before calling READY.  ERROR-CALLBACK receives
+and synchronizes the chat before calling READY.  EXPECTED-SESSION-ID, when
+non-nil, verifies the source identity in either mode.  QUIET suppresses the
+open success message.  ERROR-CALLBACK receives
 a failure response and the cleaned-up runtime.  Any startup, switch,
 cancellation, or state-synchronization failure stops and forgets only the new
 runtime."
@@ -1737,14 +1751,7 @@ runtime."
         ((cleanup (response)
            (unless finished
              (setq finished t)
-             (when (pichat-session-alive-p session)
-               (ignore-errors (pichat-stop-session session)))
-             (when-let* ((buffer (pichat-session-buffer session)))
-               (when (buffer-live-p buffer)
-                 (let ((pichat-chat-stop-session-on-kill nil))
-                   (kill-buffer buffer))))
-             (when (fboundp 'pichat-forget-session)
-               (pichat-forget-session session))
+             (pichat-sessions--discard-independent-runtime session)
              (when error-callback
                (funcall error-callback response session))))
          (failure (response _response-session)
@@ -1753,15 +1760,16 @@ runtime."
            (unless finished
              (setq finished t)
              (when ready (funcall ready response-session))
-             (if (eq (plist-get cwd-resolution :status) 'unavailable)
-                 (message "PiChat opened saved session independently: %s (runtime working directory is not mapped: %s)"
-                          file cwd)
-               (message "PiChat opened saved session independently: %s" file))))
+             (unless quiet
+               (if (eq (plist-get cwd-resolution :status) 'unavailable)
+                   (message "PiChat opened saved session independently: %s (runtime working directory is not mapped: %s)"
+                            file cwd)
+                 (message "PiChat opened saved session independently: %s" file)))))
          (state-ready (response response-session)
            (unless finished
              (condition-case condition
                  (progn
-                   (when (eq readiness 'transcript-ready)
+                   (when (or expected-session-id (eq readiness 'transcript-ready))
                      (pichat-sessions--validate-selected-open-state
                       (plist-get response :data) runtime-file
                       expected-session-id (plist-get launch-options :model)))
@@ -2601,6 +2609,67 @@ semantics and receives the original response data."
         (pichat-sessions--finish-fork captured (plist-get data :text))))
      (apply-partially #'pichat-sessions--branch-failure "fork"))))
 
+(defun pichat-sessions--fork-into-independent-runtime (context)
+  "Fork CONTEXT in a new runtime without rebinding the originating runtime."
+  (let* ((source (plist-get context :session))
+         (file (plist-get context :source-file))
+         (id (pichat-session-id source))
+         (owner-directory (pichat-session-owner-directory source)))
+    (pichat-backend-require-capability source 'branching "Session forking")
+    (unless (and (eq (pichat-session-persistence source) 'persistent)
+                 (pichat-sessions--persisted-path-p file))
+      (user-error "Forking into a new chat requires a saved Pi session"))
+    (cl-labels
+        ((report (response _session)
+           (message "PiChat fork into new chat failed: %s"
+                    (pichat-sessions--transaction-error-text response)))
+         (fail (response target)
+           (pichat-sessions--discard-independent-runtime target)
+           (report response target))
+         (attempt (target callback)
+           (condition-case err
+               (funcall callback)
+             (error (fail (list :error (error-message-string err)) target))))
+         (finish (target text _state rebound)
+           (let ((fork-file (pichat-session-session-file target))
+                 (fork-id (pichat-session-id target)))
+             (if (and (eq target rebound)
+                      (pichat-sessions--persisted-path-p fork-file)
+                      (pichat-sessions--persisted-path-p fork-id)
+                      (not (equal file fork-file))
+                      (not (equal id fork-id)))
+                 (pichat-sessions--finish-fork
+                  (plist-put (copy-sequence context) :session target) text)
+               (fail '(:error "Pi did not create a distinct saved session") target))))
+         (forked (response target)
+           (let ((data (plist-get response :data)))
+             (if (plist-get data :cancelled)
+                 (progn
+                   (pichat-sessions--discard-independent-runtime target)
+                   (message "PiChat fork into new chat cancelled"))
+               (attempt target
+                        (lambda ()
+                          (pichat-backend-get-state
+                           target (apply-partially #'finish target (plist-get data :text))
+                           #'fail))))))
+         (ready (target)
+           (attempt target
+                    (lambda ()
+                      (pichat-rpc-fork target (plist-get context :entry-id)
+                                        #'forked #'fail)))))
+      (pichat-sessions-open-file-independently
+       file :cwd (pichat-session-runtime-cwd source)
+       :owner-directory (pichat-session-emacs-cwd source)
+       :owner-scope (list (pichat-session-owner-scope-key source)
+                          owner-directory (pichat-session-owner-scope-label source))
+       :source-session source :expected-session-id id :display-function nil :quiet t
+       :launch-options (list :persistence 'persistent :background t
+                             :preset-spec (pichat-session-preset-spec source)
+                             :tools (pichat-session-tool-selection source)
+                             :extensions (pichat-session-extensions source)
+                             :restore-saved-model t)
+       :ready #'ready :error-callback #'report))))
+
 ;;;###autoload
 (defun pichat-sessions-preview-fork ()
   "Fork from the nearest user prompt in this preview path."
@@ -2637,9 +2706,11 @@ constructs or sends a source path.  Use `pichat-sessions-browse-files' instead."
                'pichat-sessions-browse-files "2026-07-25")
 
 ;;;###autoload
-(defun pichat-sessions-fork-at-point ()
-  "Fork the exact user prompt at point as a complete UI transaction."
-  (interactive)
+(defun pichat-sessions-fork-at-point (&optional independent)
+  "Fork the exact user prompt at point.
+With a prefix argument INDEPENDENT, fork into a new chat instead of
+rebinding the current runtime."
+  (interactive "P")
   (let* ((id (pichat-sessions--entry-id-at-point))
          (entry (and id (pichat-sessions--entry-for-id id))))
     (unless id (user-error "No entry at point"))
@@ -2652,10 +2723,12 @@ constructs or sends a source path.  Use `pichat-sessions-browse-files' instead."
              pichat-sessions--stale-p)
       (pichat-sessions--mark-stale)
       (user-error "Session history is stale; refresh before forking"))
-    (pichat-sessions--request-fork
-     (pichat-sessions--capture-fork-context
-      pichat-sessions-session pichat-sessions--source-token
-      id entry (current-buffer)))))
+    (funcall (if independent
+                 #'pichat-sessions--fork-into-independent-runtime
+               #'pichat-sessions--request-fork)
+             (pichat-sessions--capture-fork-context
+              pichat-sessions-session pichat-sessions--source-token
+              id entry (current-buffer)))))
 
 (defun pichat-sessions--chat-entry-position (chat-buffer id)
   "Return the start of ID's rendered node in CHAT-BUFFER, or nil."

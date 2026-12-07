@@ -5,7 +5,11 @@
 ;;; Code:
 
 (use-package majutsu
-  :ensure (:host github :repo "0WD0/majutsu"))
+  :ensure (:host github :repo "0WD0/majutsu")
+  :init
+  (with-eval-after-load 'magit-section
+    (add-to-list 'magit-section-initial-visibility-alist
+                 '([jj-commit lograph] . hide))))
 
 (use-package git-timemachine
   :after evil

@@ -1,0 +1,85 @@
+# Extending PiChat
+
+Public functions and options for your own configuration and other packages.
+Names with a double dash are private and may change. Defining tools for the
+agent is covered in [Emacs-defined tools](./emacs-tools.md); terms follow
+[GLOSSARY.md](../GLOSSARY.md).
+
+## Header segments
+
+`pichat-chat-header-functions` is a list of functions, global or
+buffer-local, that add segments to the chat header. Each takes
+`(SESSION WINDOW)` and returns nil or a plist:
+
+- `:id`: a unique symbol;
+- `:text`: the segment, one line of at most 256 characters;
+- `:compact`: a shorter form for narrow windows;
+- `:side`: `left` (default) or `right`;
+- `:priority`: higher numbers are kept first (default 0).
+
+Segments never displace context use. A function that fails or returns an
+invalid plist only loses its own segment.
+
+```elisp
+(defvar my-pichat-plan-left nil) ; nil = unavailable; e.g. set to 62
+(defun my-pichat-plan-header (_session _window)
+  (when (numberp my-pichat-plan-left)
+    (list :id 'plan-left
+          :text (format "Plan left %d%%" my-pichat-plan-left)
+          :compact (format "Plan %d%%" my-pichat-plan-left)
+          :priority 10)))
+(add-hook 'pichat-chat-header-functions #'my-pichat-plan-header)
+;; After updating the cache asynchronously:
+;; (pichat-chat-refresh-header session)
+```
+
+The functions run during redisplay: read cached data only, with no network,
+RPC, file access or buffer edits. Fetch data elsewhere and call
+`pichat-chat-refresh-header` afterwards. Key a cache by what it describes:
+account-wide data can be shared, runtime data by SESSION, and data about one
+Pi session must be dropped when the runtime loads another (see the draft
+target functions below for a guard).
+
+## Draft access
+
+To put text into a chat's draft from elsewhere, capture the target first:
+
+- `pichat-chat-draft-capture`: capture the current chat's draft target.
+- `pichat-chat-draft-current-p`: non-nil while the target still belongs to
+  the same chat, runtime and Pi session.
+- `pichat-chat-draft-text`, `pichat-chat-draft-append`,
+  `pichat-chat-draft-replace`: read or change the draft.
+
+These edit the draft only; they never send. They work on a stopped runtime
+and leave images and recoverable submissions alone. A target captured before
+the runtime loads another Pi session is refused afterwards, even if it loads
+the first one again.
+
+## Display
+
+- `pichat-launch-display-chat-function`: how chats started from the launcher
+  are shown.
+- `pichat-session-manager-display-chat-function`: how the runtime manager
+  shows chats. A custom function can select a frame or tab, then call
+  `pichat-session-manager-display-chat-current-tab`.
+- `pichat-session-manager-runtime-label`: the manager's label for a runtime,
+  including its alias, for use in buffer pickers.
+
+## Project commands
+
+PiChat keeps no project registry of its own. To add it to `project.el`:
+
+```elisp
+(defun my/project-pichat ()
+  (interactive)
+  (let ((default-directory (project-root (project-current t))))
+    (pichat-launch)))
+(with-eval-after-load 'project
+  (define-key project-prefix-map (kbd "P") #'my/project-pichat)
+  (add-to-list 'project-switch-commands '(my/project-pichat "PiChat" ?P) t))
+```
+
+## Inspection
+
+`pichat-debug.el` returns runtime state as Lisp data; see
+[Diagnostics](./diagnostics.md).

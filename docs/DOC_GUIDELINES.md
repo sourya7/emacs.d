@@ -16,6 +16,7 @@ One fact, one place. Pick by reader, not by convenience.
 | `CLAUDE.md`             | agent commands, conventions, boundaries         | feature descriptions           |
 | `docs/`                 | repo-wide guidelines, cross-package topics      | one package's details          |
 | `<pkg>/README.md`       | purpose, getting started, commands by task      | internals, test lists          |
+| `<pkg>/docs/<topic>.md` | one feature's guide, in the overview shape      | internals, test lists          |
 | `<pkg>/ARCHITECTURE.md` | modules, dependency direction, sources of truth | mechanism detail, behavior     |
 | `<pkg>/GLOSSARY.md`     | terms and their distinctions                    | commands, configuration        |
 | `<pkg>/<TOPIC>.md`      | one procedure, guideline or record              | behavior specifications        |
@@ -43,17 +44,20 @@ name a file, section, command or option, never a line number.
 3. **Guideline** (`docs/*_GUIDELINES.md`, `pichat/TESTING_GUIDELINES.md`).
    Principles, then rules, then a review checklist. No inventory of
    individual scenarios: tests name themselves.
-4. **Glossary.** One table row per term, a sentence or two each.
+4. **Glossary.** One bullet per term, grouped by topic: the term in bold,
+   then a sentence or two.
 5. **Architecture** (`<pkg>/ARCHITECTURE.md`). For agents and contributors:
    one bullet per module or layer, what it owns and what it may depend on,
-   and where each kind of state lives. Mechanism detail stays in the
+   where each kind of state lives, and the invariants every change keeps. Mechanism detail stays in the
    Commentary of the file that implements it.
 6. **Record** (`PI_COMPATIBILITY.md`, dated logs). Append-only entries, each
    with a date or version. Versions and measurements are allowed, because
    the entry bounds what they claim. Entries are not rewritten later.
 
 A document that wants to be two shapes is split. A README that outgrows a few
-screens per feature is usually holding internals.
+screens is split by feature into `<pkg>/docs/<topic>.md` guides, each with
+the overview shape, and the README keeps the overview and an index. A guide
+that outgrows a few screens per feature is usually holding internals.
 
 ## Docstrings
 

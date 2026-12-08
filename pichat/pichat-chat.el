@@ -64,7 +64,8 @@ Faces and help-echo are preserved.  Errors or invalid results omit only that
 segment.  Context usage always takes precedence.
 May be set globally or buffer-locally.  Functions run during redisplay:
 use cached data only, never network, RPC, file access, or buffer edits.
-Integrations own their caches; see the README for lifetime and refresh rules."
+Integrations own their caches; see docs/extending.md for lifetime and
+refresh rules."
   :type '(repeat function)
   :group 'pichat)
 

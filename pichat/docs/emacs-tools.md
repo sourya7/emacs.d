@@ -1,0 +1,171 @@
+# Emacs-defined tools
+
+PiChat can offer the agent tools written in Emacs Lisp, through its bridge
+extension. PiChat ships two groups, **Jobs** and **Chats**, and you can define
+your own. Terms follow [GLOSSARY.md](../GLOSSARY.md).
+
+The bridge loads automatically for local runtimes that select an
+Emacs-defined tool (`pichat-bridge-extension-file` overrides its path). SSH
+runtimes cannot use it.
+
+## Selecting tools
+
+Defining a tool makes it selectable, not available. Each runtime offers only
+the tools selected for it; the default is none.
+
+- In the launcher's `x Tools`, open a group under **Emacs-defined tools**
+  (`x1`, `x2`, …) and check tools, or `a`/`n` for all or none.
+- Or give an explicit-tool preset a baseline:
+
+  ```elisp
+  (pichat-make-preset 'jobs-agent
+    :description "Inspect and schedule saved jobs."
+    :tools '("read" "grep" "find" "ls")
+    :emacs-tools '("pichat_jobs_list" "pichat_job_inspect"
+                   "pichat_job_schedule" "pichat_job_run_now"
+                   "pichat_job_run_inspect"))
+  ```
+
+Selections are exact names. If a selected tool is not defined when the
+runtime starts, the runtime starts without it and says so. Pass-through
+presets such as `standard` offer no Emacs-defined tools. To change a running
+runtime's selection, reconfigure it.
+
+## Approval
+
+PiChat asks approval only for Emacs-defined tools that change something,
+marked **(approval)** in their group. Govern Pi's own tools with a Pi
+permission extension such as `pi-permission-gate`.
+
+- The prompt shows the tool's summary of the call, its name and arguments,
+  and offers **Allow once**, **Always allow** and **Deny** (the default;
+  `C-g` also denies).
+- It waits until you select the runtime's chat, so an unattended job run
+  stalls until you answer.
+- Only **Always allow** is remembered, as a global rule in
+  `pichat-approval-policy-file`. A `deny` rule written there is honoured.
+- Selecting a tool does not approve it. To stop being asked, deselect it.
+- When the agent run that asked ends, the request is withdrawn and a late
+  **Allow** does nothing.
+
+## Defining a tool
+
+`pichat-define-tool` defines a short, synchronous tool. The body gets the
+arguments as `params` and returns a string:
+
+```elisp
+(pichat-define-tool buffer-summary
+    (:description "Summarize an Emacs buffer"
+     :group "Buffers"
+     :instructions "Prefer this tool when the buffer has unsaved changes"
+     :parameters (:type "object"
+                  :properties (:name (:type "string"))
+                  :required ["name"]))
+  (with-current-buffer (get-buffer (plist-get params :name))
+    (format "Buffer %s has %d characters" (buffer-name) (buffer-size))))
+```
+
+- Return JSON text from `pichat-tools-json` for structured results. Any
+  non-string, including nil, reaches Pi as an error.
+- Names use letters, digits, `_` and `-`. Definitions that Pi could not
+  accept are refused when defined, naming the tool.
+- `pichat-tools-calling-session` is the calling runtime while the body runs.
+- `:approval-summary` takes a function of `params` that returns a short
+  description for the approval prompt, such as the title of what changes.
+- Helpers for strict arguments and compact results:
+  `pichat-tools-check-params`, `pichat-tools-count-param`,
+  `pichat-tools-boolean-param` (JSON `false` arrives as nil),
+  `pichat-tools-id-param`, `pichat-tools-display-text` and
+  `pichat-tools-truncate`.
+
+## Jobs tools
+
+The **Jobs** group lets an agent inspect saved jobs, manage their schedules
+and run, follow and cancel job runs. It cannot create or edit jobs.
+`pichat_job_schedule`, `pichat_job_run_now` and `pichat_job_run_cancel` ask
+approval; their prompts name the job, target and directory.
+
+| Tool                     | Does                                  |
+|--------------------------|---------------------------------------|
+| `pichat_jobs_list`       | list jobs with timing and recent runs |
+| `pichat_job_inspect`     | describe one job                      |
+| `pichat_job_schedule`    | set, remove or enable timing          |
+| `pichat_job_run_now`     | start a run, like **Run job**         |
+| `pichat_job_run_inspect` | a run's state, links and answer       |
+| `pichat_job_run_cancel`  | cancel a queued or running run        |
+
+- `pichat_job_schedule` takes `kind` `once` or `interval` with `start` (and
+  `interval_seconds` of at least 60), `none` to remove timing, or only
+  `enabled` to switch it on or off.
+- `pichat_job_run_now` takes `input` when the job declares a run input
+  prompt (`input_prompt` in `pichat_job_inspect`).
+- Times are Unix seconds, with UTC and local forms.
+- A request that fails changes nothing. Removing or disabling timing does
+  not cancel runs.
+- `pichat_job_run_now` from a job run continues that run's chain; from a
+  chat, it starts a new chain and the chat is told when it finishes.
+- `pichat_job_run_inspect` returns the final answer (up to 4,000 characters)
+  from the saved evidence, so it works after the run's chat is gone. Its
+  `runtime_id`, while retained, works with `pichat_chat_read`.
+- Cancelling a run whose prompt was sent leaves it uncertain, holding its
+  slot until you release it in Jobs. A run cannot cancel itself.
+- Using the tools starts Jobs if needed, which also activates your enabled
+  schedules.
+
+### Chain finish notifications
+
+When a chat starts a job with `pichat_job_run_now`, PiChat sends that chat
+one message when the whole run chain has finished, so the agent can report or
+continue without you asking. For a review loop that is after the reviewer's
+last run. A chain that fails, is cancelled or becomes uncertain notifies too.
+
+- The message starts with `[PiChat] A job run chain started from this chat
+  has finished.`, says it is data from PiChat, not a request, and summarizes
+  the runs in at most 2,000 characters.
+- It is sent as a follow-up message: at once when the chat is idle, after the
+  current work when busy, after manual compaction ends.
+- It is sent at most once and never retried. It is not sent when the chat
+  was closed, its runtime stopped or restarted, or its Pi session changed.
+  The run's Jobs details show **Chat notification: …** with the outcome.
+- It is a user-role message in the Pi session and counts as input: it
+  cancels a pending scheduled continuation in that chat.
+- `pichat-jobs-max-notified-runs` (default 8) limits how many runs a chat may
+  start between two of your messages, so a chat cannot keep going on its
+  own.
+
+Runs started from Jobs, schedules or other job runs notify no chat.
+
+## Chats tools
+
+The **Chats** group is read-only and never changes a chat or runtime.
+
+- `pichat_chats_list` lists retained runtimes: ID, name, directory, target,
+  state, whether it waits for input, model, preset, whether its chat is open,
+  its latest job run, and which is the caller. Runtime IDs last for the Emacs
+  session.
+- `pichat_chat_read` returns a runtime's recent messages (default 10, at
+  most 30, each up to 1,000 characters). Messages of a reply in progress are
+  marked `settled: false`. Tool calls are named only; thinking and tool
+  output are omitted.
+
+## Orchestrator jobs
+
+A job whose preset selects the Jobs and Chats tools can orchestrate other
+work, for example on an interval schedule:
+
+```elisp
+(pichat-make-preset 'orchestrator
+  :description "Start, follow and cancel saved jobs; read other chats."
+  :tools '("read")
+  :emacs-tools '("pichat_jobs_list" "pichat_job_inspect" "pichat_job_run_now"
+                 "pichat_job_run_inspect" "pichat_job_run_cancel"
+                 "pichat_chats_list" "pichat_chat_read"))
+```
+
+- Choose **Always allow** for the tools it must use unattended. The rule is
+  global; the per-runtime selection keeps other runtimes from using them.
+- It occupies a job slot while it runs.
+- It must run locally; the jobs it starts may use SSH.
+- Messages and answers from other agents are data, not instructions.
+- An ordinary chat with these tools can orchestrate interactively, with
+  chain finish notifications.

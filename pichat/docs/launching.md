@@ -1,0 +1,140 @@
+# Launching runtimes
+
+A runtime is a Pi RPC process with its chat. This guide covers starting
+runtimes, changing a running one and managing them all. Terms follow
+[GLOSSARY.md](../GLOSSARY.md).
+
+## Quick start
+
+- `M-x pichat` opens the preferred runtime for the current project, or the
+  global one outside a project, and starts it if needed.
+- `M-x pichat-global` does the same for the global scope.
+- `M-x pichat-launch`, or `C-u M-x pichat`, opens the launcher.
+
+Each scope has at most one preferred runtime (marked `★` in the manager). The
+launcher can start **independent** runtimes beside it, which never replace
+the preferred one unless you say so.
+
+## The launcher
+
+The launcher starts with nothing set; it does not remember earlier choices.
+
+| Key   | Choice          | Effect                           |
+|-------|-----------------|----------------------------------|
+| `g`   | Global          | global scope, not the project    |
+| `n`   | Independent     | start another runtime            |
+| `t`   | Target          | local or an SSH target           |
+| `e`   | Ephemeral       | do not save the conversation     |
+| `m`   | Model           | model for this runtime only      |
+| `p`   | Preset          | named tools and prompts          |
+| `x`   | Tools           | choose individual tools          |
+| `l`   | Extensions      | extra Pi extensions              |
+| `s`   | Conversation    | saved session to load            |
+| `r`   | Reconfigure     | edit this chat's runtime instead |
+| `c`   | Save preset as… | save the choices as a preset     |
+| `RET` | Open / launch   | do it                            |
+
+- Pressing `m` or `s` again clears the choice.
+- With nothing set, `RET` reuses the preferred runtime, or returns to the
+  chat you opened the launcher from if it matches the scope and target.
+- Choices compose: `g e m` starts an independent, ephemeral, global runtime
+  with the chosen model.
+- Choosing a preset (even `manual`), a model, tools, extensions, a saved
+  session, `n` or `e` makes the launch independent. Choose the `default`
+  preset again to reuse the preferred runtime.
+- `p`, `x` and `l` are covered in [Presets and tools](./presets.md).
+
+### Models
+
+`m` lists the models available at the target. You can also type an unlisted
+`provider/model-id` if its provider is listed; Pi then guesses its metadata
+from another model, so define it in `~/.pi/agent/models.json` when context
+size or cost matters.
+
+The chosen model applies to this runtime only. Changing the model from the
+chat's mode line instead uses Pi's `set_model`, which also makes it Pi's
+default for future processes.
+
+`M-x pichat-select-default-model` sets `pichat-default-model`, passed as
+`--model` to new runtimes; `C-u` clears it.
+
+### Loading a saved session
+
+`s` opens the saved-session picker; the choice is staged, not loaded. `RET`
+then starts a new independent runtime and loads it.
+
+- The session must be on the same target. For an SSH target, open the
+  launcher from a chat on that target.
+- If another runtime already hosts that saved session, you are offered to
+  open that runtime instead. PiChat cannot see Pi processes it did not start.
+
+### Display
+
+Chats started from the launcher are shown by
+`pichat-launch-display-chat-function` (the current tab by default).
+
+## Reconfiguring a runtime
+
+From a chat, open the launcher and press `r`. You now edit a draft restart of
+this runtime, starting from its current preset, tools, model and extensions.
+`p`, `m`, `x` and `l` change the draft; the other choices are greyed out.
+
+- `RET` reads **No changes · keep runtime**, or **Restart · …** with the
+  changes. Confirming stops Pi, starts it with the new settings and loads
+  the same saved Pi session again. The runtime keeps its number, chat and
+  unsent draft.
+- If the restart fails after Pi stopped, the chat shows the last transcript
+  read-only. Press `r` again for **Retry requested**, **Restore previous** or
+  **Leave stopped**.
+- A runtime that has not saved any conversation yet gets a fresh Pi session.
+
+Restart is refused, with the reason under Action, when the runtime is busy,
+ephemeral, owned by a job, not synchronized, or started through a complete
+`pichat-rpc-command` wrapper. On SSH it needs a Linux target; see
+[Remote runtimes](./remote.md).
+
+## Limits of complete command wrappers
+
+When `pichat-rpc-command` is a complete command, such as a `docker run`,
+PiChat cannot safely add arguments to it. Ephemeral launches, run-local
+models, added extensions and presets that change tools or prompts are then
+refused. Use the `standard` preset and leave `pichat-append-system-prompt`
+nil, or put the flags in the command.
+
+## The runtime manager
+
+`M-x pichat-session-manager` lists every runtime retained in this Emacs:
+live, stopped and failed. Columns appear as width allows: preferred `★`, ID,
+Name, Status, Project, Preset, Target, Model, Pi session ID, backend and
+storage. A `!` after the status, as in `running!`, means the runtime waits
+for your input.
+
+| Key   | Does                                             |
+|-------|--------------------------------------------------|
+| `RET` | open the runtime's chat                          |
+| `a`   | open the Actions menu (Evil `g a`)               |
+| `C-o` | toggle a preview of recent messages (Evil `z v`) |
+| `n`   | start an independent runtime in a recent project |
+| `N`   | start one in the selected runtime's scope        |
+| `+`   | open the launcher                                |
+| `b`   | open a saved session in a new runtime            |
+| `e`   | name the Pi session                              |
+| `k`   | stop the runtime                                 |
+| `d`   | forget a stopped or failed runtime               |
+| `m`   | make the runtime preferred for its scope         |
+| `D`   | show diagnostics                                 |
+| `g`   | redraw (does not contact Pi)                     |
+| `q`   | bury the manager                                 |
+
+- `k` asks first for an ephemeral runtime or a running turn.
+- Unnamed runtimes get a two-word alias, such as `calm fox`, for this Emacs
+  session. It is never saved as a Pi session name.
+- In the preview, `e` toggles between a side window and a full window, `g`
+  refreshes and `q` closes. `pichat-session-manager-preview-max-entries`
+  (24) bounds it.
+- Stopped and failed runtimes stay listed until you forget them. Job runs
+  that complete are forgotten automatically; see [Jobs](./jobs.md).
+- Closing the manager never stops a runtime.
+- `pichat-session-manager-display-chat-function` chooses the frame or tab
+  for opened chats. This repository's `user/pichat.el` shows a
+  Bufferlo-aware example.

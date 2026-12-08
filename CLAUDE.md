@@ -38,7 +38,8 @@ work; existing code that departs from them is not a template.
 
 Before changing these packages, read their documentation:
 
-- `pichat/README.md` (usage), `pichat/GLOSSARY.md` (terms),
+- `pichat/README.md` and the feature guides in `pichat/docs/` (usage),
+  `pichat/GLOSSARY.md` (terms),
   `pichat/ARCHITECTURE.md` (layers and dependency direction),
   `pichat/TESTING_GUIDELINES.md` (writing tests) and `pichat/TESTING.md`
   (running them)
@@ -48,7 +49,8 @@ and use its precise terms (especially runtime vs. Pi session vs. saved session
 file, open vs. switch, and Session History vs. saved-session browsing).
 Reference the glossary when explaining specific concepts. The glossary defines
 PiChat concepts only; put commands, configuration, and operational detail in
-`pichat/README.md`. Never edit `pichat/GLOSSARY.md` unless the user explicitly
+the matching guide in `pichat/docs/`, and internals in `pichat/ARCHITECTURE.md`.
+Never edit `pichat/GLOSSARY.md` unless the user explicitly
 requests that change: when a change seems warranted (including a definition made
 stale by a behavior change), suggest it and wait for the user to ask for it.
 

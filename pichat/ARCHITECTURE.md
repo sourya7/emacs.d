@@ -24,6 +24,46 @@ follow [GLOSSARY.md](./GLOSSARY.md); user-facing behavior is in
   chat-owned and source-scoped. It is never persisted and never read by the
   canonical transcript or Pi reducer modules.
 
+## Invariants
+
+Rules the code keeps everywhere; a change that breaks one needs a decision.
+
+- **Source scoping.** Anything derived from one Pi session (fold choices,
+  tool locations, notices, draft targets, menus, previews) records the source
+  it was made for and is refused or dropped after source rebinding, including
+  A → B → A.
+- **One writer per saved session.** Before a runtime loads or restarts into a
+  saved session file, PiChat checks that no other runtime it manages hosts or
+  may still write it. A runtime whose exit is unconfirmed keeps that claim.
+- **Confirmed exit before replacement.** Reconfiguration and job cleanup
+  treat a process as gone only on positive evidence. On SSH that is the Pi
+  process identity (PID, procfs start time, boot ID) reported by the bundled
+  helper at startup, plus an observer that sees it disappear; transport EOF
+  is not evidence.
+- **No silent retry.** A submission, job run or notification whose outcome is
+  unknown becomes recoverable or uncertain and waits for the user. Nothing is
+  replayed after an Emacs restart.
+- **Bounded capture.** Process output, diagnostics, archive helper output and
+  evidence are capped when captured, before copying; overflow fails the
+  operation rather than truncating JSON. Canonical RPC transcript data is
+  never capped.
+- **Durable before visible.** Job evidence is written before the job store
+  references it, and a job transition is committed with its successor before
+  any process starts.
+
+## Persistent state
+
+- `pichat-jobs-file`: versioned JSON, replaced atomically, mode 0600, with a
+  foreign-change check instead of a lock. 16 MiB limit.
+- `<pichat-jobs-file>.evidence/`: content-addressed run evidence (exact
+  answer, run-end leaf, structured active-branch entries), 8 MiB per run.
+  Older Markdown-only evidence stays readable.
+- `pichat-approval-policy-file`: Always allow and deny rules.
+- `pichat-saved-presets` and `pichat-recent-extensions`: Custom variables,
+  written only for that variable and refused when `custom-file` changed.
+- Everything else (runtimes, recoverable submissions, notices, aliases,
+  chain notifications) lives only in memory.
+
 ## Chat buffer regions
 
 A chat buffer has, top to bottom: persistent extension status, the canonical

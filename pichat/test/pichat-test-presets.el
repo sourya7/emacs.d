@@ -410,15 +410,23 @@
                      (plist-get (pichat-presets-resolve 'legacy) :extensions))))))
 
 (ert-deftest pichat-presets-readme-examples-validate-and-resolve ()
-  ;; Every `pichat-make-preset' example in the README is a valid definition.
-  (let ((pichat-presets (copy-tree pichat-presets))
-        (pichat-saved-presets nil)
-        (pichat-append-system-prompt nil)
-        (readme (expand-file-name "README.md" (file-name-directory
-                                               (locate-library "pichat"))))
-        names)
+  ;; Every `pichat-make-preset' example in the documentation is a valid
+  ;; definition.
+  (let* ((pichat-presets (copy-tree pichat-presets))
+         (pichat-saved-presets nil)
+         (pichat-append-system-prompt nil)
+         (root (file-name-directory (locate-library "pichat")))
+         (docs (cons (expand-file-name "README.md" root)
+                     (directory-files (expand-file-name "docs" root) t
+                                      "\\.md\\'")))
+         names)
     (with-temp-buffer
-      (insert-file-contents readme)
+      (dolist (doc docs)
+        (goto-char (point-max))
+        (insert-file-contents doc)
+        (goto-char (point-max))
+        (insert "\n"))
+      (goto-char (point-min))
       (while (re-search-forward "^```elisp\n" nil t)
         (let ((start (point)))
           (re-search-forward "^```$")

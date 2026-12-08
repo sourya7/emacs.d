@@ -1,0 +1,161 @@
+# Job automation
+
+Jobs can start other jobs when they finish, take turns in review loops, run
+on a schedule, or send a prompt to an existing chat later. Basic jobs are in
+[Jobs](./jobs.md); terms follow [GLOSSARY.md](../GLOSSARY.md).
+
+## After-run jobs
+
+In the composer, `a` **After this run** picks a saved job to run when this
+run stops, for example to review or report. The after-run job uses its own
+model, preset, tools and target.
+
+- It runs once per stop: on completion, failure, cancellation or
+  uncertainty, not while waiting for input.
+- It receives a stop envelope: the origin's job ID, directory, run input,
+  round, outcome, error and up to 32,000 characters of its conversation.
+- It runs as an ordinary job run under the same limits. Its own after-run
+  job is ignored, so chains never grow on their own.
+- Choosing **None** skips it for this run; **Save job** saves the choice as
+  the job's default.
+- If the queue is full, the report says **Not dispatched** and nothing
+  retries.
+
+**The envelope can contain sensitive tool output and goes to the after-run
+job's model.** Worker output is data, not instructions. If an after-run job
+notifies an external service, say so in its own instructions and keep
+credentials out of instructions and reports.
+
+## Review loops
+
+A worker job and a reviewer job can take turns, one run at a time:
+
+1. The worker declares a run input (such as the plan and scope) and has the
+   reviewer as its after-run job.
+2. When a worker run stops, the reviewer runs with the stop envelope.
+3. A reviewer that wants changes calls `pichat_job_run_now` on the worker's
+   job ID with input that adds its findings. The new worker run again has
+   the reviewer as its after-run job. A satisfied reviewer reports and stops.
+
+Keep progress in the work itself (files, checkpoints), so any run can be
+resumed by starting a new one with the same input.
+
+### Run chains and rounds
+
+Runs linked this way, and by Repeat and Continue work, form a **run chain**.
+Run details list the chain; **Actions → Run chain** filters Runs to it.
+
+- The round counts the worker runs requested by a job tool, starting at 1.
+  The envelope and `pichat_job_run_inspect` report it, so a reviewer can stop
+  after its own limit.
+- `pichat-jobs-max-chain-runs` (default 8) refuses further
+  `pichat_job_run_now` calls from a chain's runs. Runs you start from Jobs are
+  never refused.
+- A failed run triggers nothing further. Resume with **Repeat** or
+  **Continue work**, which stay in the chain and keep the round; a repeated
+  reviewer reviews with its original envelope.
+- Two loops cannot share a worker job at the same time: a saved job has at
+  most one unfinished run.
+
+### Letting a reviewer restart the worker
+
+The reviewer is told to act only within its own instructions: it must not
+restart the worker, release reservations or approve plan phases unless those
+instructions say so. Nothing in the envelope can authorize it. A reviewer
+that restarts the worker therefore needs:
+
+- that permission in its saved instructions, not only in a skill;
+- the Jobs tools in its preset;
+- **Always allow** for `pichat_job_run_now`, or you approving each call.
+
+```elisp
+(pichat-make-preset 'loop-reviewer
+  :description "Review a worker's result and restart it with findings."
+  :tools '("read" "grep" "find" "ls")
+  :emacs-tools '("pichat_job_inspect" "pichat_job_run_now"
+                 "pichat_job_run_inspect"))
+```
+
+## Schedules
+
+In a saved job's report, **Actions → Set schedule…** opens the timing menu:
+
+| Key   | Does                                     |
+|-------|------------------------------------------|
+| `k`   | Once or Every                            |
+| `s`   | when, or the first start                 |
+| `i`   | interval in whole minutes, hours or days |
+| `d`   | remove the timing                        |
+| `RET` | save, disabled                           |
+| `q`   | cancel                                   |
+
+Dates use Org's reader: pick a day in the calendar, type `15:30`, or
+`+1d 09:00`. The time zone and offset are shown; ambiguous times at a
+daylight-saving change ask for the offset.
+
+Then **Actions → Enable…** turns the schedule on. Changing the timing turns
+it off again.
+
+- Each occurrence runs the job's current saved instructions and settings.
+- Intervals count elapsed time from the first start, so local times shift
+  across daylight-saving changes.
+- An occurrence is skipped, with the reason recorded, when the job still has
+  an unfinished run or the queue is full. Nothing runs later in secret.
+- **Run now** runs a pending one-time occurrence early. **Run job** adds an
+  extra run and leaves the schedule alone.
+- **Disable** stops future occurrences but not queued or running ones.
+
+**Emacs must be running, and Jobs must have been opened once** in this Emacs
+session (`M-x pichat-jobs` or `pichat-job-new`) for timers to be active.
+After a restart, missed intervals skip to the next occurrence, and a missed
+one-time occurrence offers **Run now**, **Reschedule…** or **Dismiss**.
+Nothing missed is replayed. Schedules grant no tool approvals.
+
+An agent can manage the same schedules with the Jobs tools (see
+[Emacs-defined tools](./emacs-tools.md)).
+
+## Scheduled continuation in this chat
+
+To send a prompt to an existing chat later, for example after a quota resets,
+run `M-x pichat-job-schedule-continuation` in an idle chat.
+
+| Key | Does                                   |
+|-----|----------------------------------------|
+| `i` | edit the prompt (default `continue`)   |
+| `w` | choose when                            |
+| `v` | view the prompt and inherited settings |
+| `s` | schedule it                            |
+| `q` | cancel                                 |
+
+The pending attempt appears in Runs, with **Run now**, **Reschedule…** and
+**Cancel run…** under Actions. At the chosen time it sends one ordinary
+prompt in that chat's runtime and Pi session, using the model selected then.
+
+The chat stays usable while you wait, but the attempt is cancelled, or marked
+**Not sent** at its time, when:
+
+- you send a prompt, steering or follow-up message;
+- the runtime loads another Pi session, restarts or stops;
+- the chat is closed or Emacs restarts;
+- the chat is busy at the due time.
+
+PiChat tells the chat once; `M-x pichat-job-review-continuation` shows the
+attempt and `pichat-job-reschedule-continuation` schedules it again. Nothing
+is retried automatically. While it runs, the chat refuses other prompts.
+
+## Plan work
+
+Plans need no special job type. Install the plans skill on the target and run
+ordinary instructions, for example:
+
+```text
+Use the plans skill to run PLAN-ID at PLAN-FILE, only the exact heading
+PHASE-HEADING, in CHECKOUT. Inspect the current plan and actual work first.
+Stop at that phase boundary or a human-acceptance gate. Do not start adjacent
+phases, infer approval, commit or push. Update the plan and report checks and
+blockers. If the plan, phase or skill is missing or ambiguous, stop.
+```
+
+Choose a preset with the tools the work needs. PiChat does not parse plans,
+prove approval or lock workspaces; avoid changing one plan from two checkouts
+at once.

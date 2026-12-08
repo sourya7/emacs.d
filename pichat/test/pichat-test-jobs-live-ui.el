@@ -3,7 +3,7 @@
 ;;; Commentary:
 ;; Opt-in separate Emacs only; not loaded by the regular suite.  No user state,
 ;; real provider, or user's live Emacs is used.  These drive controls/geometry;
-;; they do not replace visible human layout review.  See TESTING_GUIDELINES.md.
+;; they do not replace visible human layout review.  See TESTING.md.
 
 ;;; Code:
 (require 'pichat-test-job-support)

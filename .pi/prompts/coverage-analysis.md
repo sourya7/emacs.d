@@ -4,7 +4,8 @@ argument-hint: "[--full]"
 ---
 Run and analyze the PiChat ERT coverage report.
 
-1. Read `pichat/TESTING_GUIDELINES.md` before running the coverage workflow.
+1. Read `pichat/TESTING.md` (Coverage) and `pichat/TESTING_GUIDELINES.md` before
+   running the coverage workflow.
 2. Run:
 
    ```sh

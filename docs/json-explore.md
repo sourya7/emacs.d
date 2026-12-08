@@ -7,7 +7,8 @@ Elpaca activates the installed `vui` package.
 
 ## Browse JSON
 
-- `M-x json-explore-buffer` parses the current buffer, or just the active region.
+- `M-x json-explore-buffer` parses the current buffer, or just the active
+  region.
   Run it again to take a new snapshot after editing the input.
 - `M-x json-explore-run-command` prompts separately for an executable and its
   arguments. For example, use `jq` with arguments `. data.json` from the file's
@@ -82,12 +83,14 @@ overrides):
   expansions, table layout overrides, sort order, cell and scroll position.
   Like Evil Collection's
   `eww` bindings, `H`/`L` replace Evil's window-top/bottom motions, but only
-  in explorer buffers. Customize both pairs via `history-previous`/`history-next`.
+  in explorer buffers. Customize both pairs via
+  `history-previous`/`history-next`.
 - `T` toggles the record array at point between table and stacked layout,
   overriding the width-based choice for that table. It replaces Evil's
   backward-till motion only in explorer buffers; customize `toggle-layout`.
 - `o` sorts the table or field list at point (toggle direction on that column);
-  `O` reverses its sort. `/` and `?` search rendered text; `y` remains Evil yank.
+  `O` reverses its sort. `/` and `?` search rendered text; `y` remains Evil
+  yank.
   `Y` copies the selected cell's jq-compatible bracket path.
 - `gr` refreshes, `g?` describes the mode, and `q`/`ZZ`/`ZQ` quit.
 
@@ -125,14 +128,16 @@ or `json-explore-copy-path`.
 - `plans-explore-program` defaults to `plans` on Emacs's `exec-path`; set it to
   the path of an executable wrapper if needed. `plans-explore-selection`
   defaults to `nil` (normal CLI discovery from the current directory). Set it to
-  a plist with `:root`, `:config`, `:project`, or `:local t` as needed; `:project`
+  a plist with `:root`, `:config`, `:project`, or `:local t` as needed;
+  `:project`
   and `:local` are mutually exclusive. For example:
 
   ```elisp
   (setq plans-explore-selection '(:root "~/src/my-project" :project "my-project"))
   ```
 
-The explorer parses finite JSON values in memory. The row limit limits rendering,
+The explorer parses finite JSON values in memory. The row limit limits
+rendering,
 not input size. No streaming or TRAMP command execution is supported.
 
 ## Writing an adapter
@@ -144,7 +149,8 @@ explorer state. Plans is one adapter; the explorer does not depend on it.
 
 ### Sources and history
 
-- `json-explore-make-source` accepts `:program`, `:argv`, `:directory`, `:label`,
+- `json-explore-make-source` accepts `:program`, `:argv`, `:directory`,
+  `:label`,
   and opaque `:context`. Without a program, pass parsed JSON as `:value` for a
   static source. Treat sources, contexts and typed values as read-only.
 - `:success-codes` defaults to `(0)`. `:validate` is called with the parsed root
@@ -160,7 +166,8 @@ explorer state. Plans is one adapter; the explorer does not depend on it.
   `json-explore-source-context`, `json-explore-source-success-codes`,
   `json-explore-source-validate`, `json-explore-source-columns`,
   `json-explore-source-view`, and `json-explore-source-value`.
-- `json-explore-open-source` takes a source and optional `:buffer-name`, `:mode`,
+- `json-explore-open-source` takes a source and optional `:buffer-name`,
+  `:mode`,
   and `:no-display`. It returns the explorer buffer immediately and starts a
   command asynchronously. By default the name uses the label plus a hash of
   executable, directory and arguments. Reopening resets that buffer's history.
@@ -169,7 +176,8 @@ explorer state. Plans is one adapter; the explorer does not depend on it.
   fetch. Back/forward reuse snapshots; refreshing runs only the active source.
 - `json-explore-show-message` takes a label and text plus the same options as
   `json-explore-open-source`. It shows a non-refreshable message, not an empty
-  JSON result. Unknown keyword arguments to the adapter entry points are ignored.
+  JSON result. Unknown keyword arguments to the adapter entry points are
+  ignored.
 
 ### Queries and actions
 
@@ -192,7 +200,8 @@ explorer state. Plans is one adapter; the explorer does not depend on it.
   (an absolute local file) or `:buffer` (a live buffer), and optional `:line`
   (one-based). Use `:buffer` with `:line` when the handler needs to control
   how the file is opened. `json-explore-visit` opens the first location in
-  View mode and jumps to the supplied line, or reports that there is no location.
+  View mode and jumps to the supplied line, or reports that there is no
+  location.
   Both hooks also accept global handlers; the usual `add-hook` ordering applies.
 - `json-explore-inspect-text` takes a string and optional `:mode`, `:stay`, and
   `:label`; `json-explore-inspect-value` takes typed JSON and optional `:stay`.
@@ -296,7 +305,9 @@ unrelated user modules. It checks cell navigation, fold keys, inline tables,
 scroll and history, the breadcrumb and pinned column headers, reflow of
 fields, stacked records (including Plans list ID headings) and the
 breadcrumb in a 40-column window, refresh
-diagnostics and read-only visits through the real `plans` CLI. It needs `plans` on PATH and a centrally mapped
+diagnostics and read-only visits through the real `plans` CLI. It needs `plans`
+on PATH and a centrally mapped
 checkout. Set
-`EXPLORER_PLAN` to a valid active-inventory ID with tasks if `json-data-explorer`
+`EXPLORER_PLAN` to a valid active-inventory ID with tasks if
+`json-data-explorer`
 is not in that checkout's inventory. No plans or workspace state is written.

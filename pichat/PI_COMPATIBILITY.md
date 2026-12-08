@@ -32,7 +32,8 @@ a version alone cannot distinguish a moved tag or an unchanged RPC document.
   suite passed with 1723 expected results, zero unexpected results, and only
   two explicitly opted-in Docker skips (1725 total). No production changes
   were required.
-- The persisted-session fixture baseline is Pi 0.80.6; this is fixture provenance,
+- The persisted-session fixture baseline is Pi 0.80.6; this is fixture
+  provenance,
   not proof that the current complete suite passed on that release.
 - RPC overview, command, and event documentation changes through Pi 1.6.0
   have been reviewed. The expanded session-format/compaction audit includes the
@@ -49,7 +50,8 @@ a version alone cannot distinguish a moved tag or an unchanged RPC document.
 
 ## RPC change ledger
 
-Every upstream RPC, session-format, or compaction contract change between two reviewed versions must appear
+Every upstream RPC, session-format, or compaction contract change between two
+reviewed versions must appear
 here. Use one of these dispositions:
 
 - `implemented` — PiChat has explicit behavior and tests for the change.
@@ -99,7 +101,8 @@ feature.
 Behavior checked in a shipped release rather than documented upstream. Recheck
 it when upgrading.
 
-- **RPC `ui.editor` ignores dialog options (Pi 1.5.1; rechecked on 1.6.0).** In RPC mode,
+- **RPC `ui.editor` ignores dialog options (Pi 1.5.1; rechecked on 1.6.0).** In
+  RPC mode,
   `select`, `confirm` and `input` resolve with their default value when
   `opts.signal` aborts, but `editor(title, prefill)` takes no options and waits
   for an `extension_ui_response` indefinitely. Pi sends the client no notice

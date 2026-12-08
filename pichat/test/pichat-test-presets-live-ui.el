@@ -6,7 +6,7 @@
 ;; `custom-file', isolated Pi state, the offline fake provider and the offline
 ;; MCP fixture.  The indirect MCP scenario also launches a real runtime.
 ;; These are programmatic checks, not human visual review.
-;; See TESTING_GUIDELINES.md.
+;; See TESTING.md.
 
 ;;; Code:
 

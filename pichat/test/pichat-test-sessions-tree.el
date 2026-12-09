@@ -286,8 +286,9 @@
            (pichat-test-sessions-tree--response (list node) "deep-leaf")
            (pichat-session-make) (current-buffer))
           (pichat-sessions--goto-id "deep-parent-219")
-          (cl-letf (((symbol-function 'pop-to-buffer) #'ignore))
-            (pichat-sessions-show-details-at-point))
+          (save-window-excursion
+            (pichat-test-with-display-category 'pichat-details
+              (pichat-sessions-show-details-at-point)))
           (with-current-buffer details-buffer-name
             (should (derived-mode-p 'pichat-view-mode))
             (should (string-match-p "ID: deep-parent-219" (buffer-string)))

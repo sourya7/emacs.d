@@ -368,7 +368,8 @@
               (switch-to-buffer origin)
               (cl-letf (((symbol-function 'pichat-session-emacs-session-file)
                          (lambda (_) "/emacs/session.jsonl")))
-                (setq report (pichat-show-diagnostics session)))
+                (pichat-test-with-display-category 'pichat-report
+                  (setq report (pichat-show-diagnostics session))))
               (should (string-match-p "^Pi session +pi-source" (buffer-string)))
               (should (string-match-p "^ +runtime /runtime/session.jsonl\n +Emacs /emacs/session.jsonl$"
                                       (buffer-string)))

@@ -526,9 +526,8 @@
                 (backward-char)
                 (should (equal "assistant-first"
                                (get-text-property (point) 'pichat-node-key)))
-                (cl-letf (((symbol-function 'pichat-view-display)
-                           (lambda (buffer &rest _) (setq view buffer))))
-                  (pichat-chat-view-response))))
+                (pichat-test-with-display-category 'pichat-preview
+                  (setq view (pichat-chat-view-response)))))
             (with-current-buffer view
               (should (derived-mode-p 'pichat-response-view-mode))
               (should (equal "assistant-first"

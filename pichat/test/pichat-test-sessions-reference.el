@@ -302,20 +302,24 @@
 
 (ert-deftest pichat-session-history-can-focus-requested-search-entry ()
   (pichat-test-with-unit-session (session)
-    (let (callback focused buffer)
-      (cl-letf (((symbol-function 'pichat-rpc-get-tree)
-                 (lambda (_session cb &optional _error) (setq callback cb)))
-                ((symbol-function 'pichat-sessions--goto-id)
-                 (lambda (id) (setq focused id)))
-                ((symbol-function 'pop-to-buffer)
-                 (lambda (target &rest _args) (setq buffer target))))
-        (pichat-sessions-list session "entry-1")
-        (funcall callback '(:data (:tree nil :leafId nil)) session))
-      (unwind-protect
-          (progn
-            (should (equal "entry-1" focused))
-            (should (buffer-live-p buffer)))
-        (when (buffer-live-p buffer) (kill-buffer buffer))))))
+    (save-window-excursion
+      (let (callback focused buffer)
+        (unwind-protect
+            (cl-letf (((symbol-function 'pichat-rpc-get-tree)
+                       (lambda (_session cb &optional _error) (setq callback cb)))
+                      ((symbol-function 'pichat-sessions--goto-id)
+                       (lambda (id) (setq focused id))))
+              (pichat-sessions-list session "entry-1")
+              (pichat-test-with-display-category 'pichat-details
+                (funcall callback '(:data (:tree nil :leafId nil)) session)
+                (setq buffer (window-buffer (selected-window))))
+              (should (equal "entry-1" focused))
+              (should (with-current-buffer buffer
+                        (derived-mode-p 'pichat-sessions-mode))))
+          (when (and (buffer-live-p buffer)
+                     (with-current-buffer buffer
+                       (derived-mode-p 'pichat-sessions-mode)))
+            (kill-buffer buffer)))))))
 
 (ert-deftest pichat-sessions-fork-and-clone-cancellation-do-not-refresh ()
   (let ((session (pichat-session-make))

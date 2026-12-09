@@ -376,12 +376,18 @@
            (pichat-pi-extra-env nil)
            (process-environment (copy-sequence process-environment))
            (buffers nil)
+           (pop-to-buffer-function (symbol-function 'pop-to-buffer))
            first)
       (unwind-protect
           (cl-letf (((symbol-function 'pop-to-buffer)
-                     (lambda (buffer &rest _) (cl-pushnew buffer buffers) buffer)))
+                     (lambda (buffer &rest args)
+                       (cl-pushnew buffer buffers)
+                       (if first buffer
+                         (apply pop-to-buffer-function buffer args)))))
             ;; Real inert terminal processes: never invoke Pi or user config.
-            (setq first (pichat-diagnostics-open-interactive-pi session))
+            (save-window-excursion
+              (pichat-test-with-display-category 'pichat-report
+                (setq first (pichat-diagnostics-open-interactive-pi session))))
             (should (process-live-p (get-buffer-process first)))
             (should (eq first (pichat-diagnostics-open-interactive-pi session)))
             (should (eq first (pichat-diagnostics-open-interactive-pi other)))

@@ -1120,8 +1120,9 @@
       (let ((manager (get-buffer-create pichat-session-manager-buffer-name))
             (display-buffer-alist
              '(((category . pichat-preview) display-buffer-same-window))))
-        (switch-to-buffer manager)
-        (pichat-session-manager-mode)
+        (let ((display-buffer-base-action '((display-buffer-same-window))))
+          (pichat-test-with-display-category 'pichat-manager
+            (should (eq manager (pichat-session-manager)))))
         (let ((window (selected-window))
               (session (pichat-session-make :name "Previewed" :state 'stopped)))
           (pichat-session-manager-toggle-preview session)

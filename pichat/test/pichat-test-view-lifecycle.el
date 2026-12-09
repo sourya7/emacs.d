@@ -121,6 +121,23 @@
         (dolist (buffer (list target view unrelated))
           (when (buffer-live-p buffer) (kill-buffer buffer)))))))
 
+(ert-deftest pichat-view-return-redisplays-a-hidden-chat-by-category ()
+  (pichat-test-view--with-windows
+    (let ((chat (generate-new-buffer " *pichat-view-hidden-chat*"))
+          (view (generate-new-buffer " *pichat-view-details*"))
+          (origin (generate-new-buffer " *pichat-view-other-origin*")))
+      (unwind-protect
+          (progn
+            (with-current-buffer chat (pichat-chat-mode))
+            (switch-to-buffer origin)
+            (pichat-view-display view 'pichat-details)
+            (should-not (get-buffer-window chat t))
+            (pichat-test-with-display-category 'pichat-chat
+              (pichat-view-return chat))
+            (should (eq chat (window-buffer))))
+        (dolist (buffer (list chat view origin))
+          (kill-buffer buffer))))))
+
 (ert-deftest pichat-view-lifecycle-handles-dead-origin-and-kill-policy ()
   (pichat-test-view--with-windows
     (let ((origin (generate-new-buffer " *pichat-view-dead-origin*"))

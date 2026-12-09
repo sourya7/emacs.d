@@ -30,8 +30,9 @@
     (unwind-protect
         (progn
           (when-let* ((buffer (get-buffer name))) (kill-buffer buffer))
-          (cl-letf (((symbol-function 'pop-to-buffer) #'ignore))
-            (pichat-path-validate-mappings))
+          (save-window-excursion
+            (pichat-test-with-display-category 'pichat-report
+              (pichat-path-validate-mappings)))
           (with-current-buffer name
             (should (derived-mode-p 'pichat-view-mode))
             (should buffer-read-only)))

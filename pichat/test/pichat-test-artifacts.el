@@ -666,7 +666,8 @@ The whole buffer becomes the canonical transcript; point moves to its start."
       (unwind-protect
           (progn
             (switch-to-buffer origin)
-            (setq preview (pichat-artifacts-embark-preview target))
+            (pichat-test-with-display-category 'pichat-preview
+              (setq preview (pichat-artifacts-embark-preview target)))
             (should (pichat-view-presentation preview))
             (with-current-buffer preview
               (should (eq (key-binding (kbd "q")) #'pichat-view-quit))

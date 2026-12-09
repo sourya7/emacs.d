@@ -294,7 +294,7 @@
               (let ((block (gethash "details-tool" pichat-chat--tool-blocks)))
                 (should block)
                 (goto-char (marker-position (plist-get block :start)))
-                (cl-letf (((symbol-function 'pop-to-buffer) #'ignore))
+                (pichat-test-with-display-category 'pichat-details
                   (pichat-chat-show-tool-details))))
             (with-current-buffer details-buffer-name
               (should (derived-mode-p 'pichat-view-mode))

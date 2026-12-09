@@ -103,7 +103,8 @@
         (switch-to-buffer history)
         (dolist (id '("alternate-leaf" "assistant" "result" "active-leaf"))
           (pichat-sessions--goto-id id)
-          (pichat-sessions-preview-branch-at-point)
+          (pichat-test-with-display-category 'pichat-preview
+            (pichat-sessions-preview-branch-at-point))
           (should (equal "*PiChat Branch Preview*" (buffer-name)))
           (if (equal id "result")
               (should (equal '("assistant" . "call-1")
@@ -237,8 +238,9 @@
                    (lambda (buffer &rest _args) (setq returned buffer))))
           (pichat-sessions-preview-return-to-history))
         (should (eq origin returned))
-        (cl-letf (((symbol-function 'pop-to-buffer) #'ignore))
-          (pichat-sessions-preview-show-details))
+        (save-window-excursion
+          (pichat-test-with-display-category 'pichat-details
+            (pichat-sessions-preview-show-details)))
         (with-current-buffer "*PiChat Session Entry*"
           (should (derived-mode-p 'pichat-view-mode))
           (should (string-match-p "ID: alternate-leaf" (buffer-string))))))

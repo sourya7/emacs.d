@@ -12,6 +12,20 @@
 (require 'subr-x)
 (require 'pichat)
 
+(defmacro pichat-test-with-display-category (category &rest body)
+  "Run BODY and check that CATEGORY matched the displayed destination.
+CATEGORY is a window display category.  BODY must leave its destination
+in the selected window."
+  (declare (indent 1) (debug (form body)))
+  (let ((matched (make-symbol "matched")))
+    `(let* ((,matched nil)
+            (display-buffer-alist
+             (cons (list (cons 'category ,category)
+                         (lambda (buffer _alist) (push buffer ,matched) nil))
+                   display-buffer-alist)))
+       (prog1 (progn ,@body)
+         (should (memq (window-buffer (selected-window)) ,matched))))))
+
 (defvar pichat-test-include-integration nil
   "When non-nil, load and run real Pi integration tests.")
 

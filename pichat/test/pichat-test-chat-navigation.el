@@ -452,14 +452,16 @@
           chat compose attachment)
       (unwind-protect
           (progn
-            (setq chat (pichat-chat-open session)
-                  attachment (list :id "keep-attachment"))
+            (pichat-test-with-display-category 'pichat-chat
+              (setq chat (pichat-chat-open session)))
+            (setq attachment (list :id "keep-attachment"))
             (with-current-buffer chat
               (pichat-chat--set-input-text "  existing input  ")
               (setq pichat-chat--pending-attachments (list attachment))
               (goto-char (+ (marker-position pichat-chat--input-start) 7))
-              (pichat-chat-open-compose-buffer))
-            (setq compose (window-buffer (selected-window)))
+              (pichat-test-with-display-category 'pichat-compose
+                (pichat-chat-open-compose-buffer)
+                (setq compose (window-buffer (selected-window)))))
             (with-current-buffer compose
               (should (derived-mode-p 'pichat-chat-compose-mode))
               (should (equal "existing input" (buffer-string)))
@@ -711,9 +713,8 @@
               (pichat-chat--with-buffer-edit
                 (goto-char (marker-position pichat-chat--canonical-start))
                 (insert "misleading truncated display"))
-              (cl-letf (((symbol-function 'pop-to-buffer)
-                         (lambda (buffer &rest _) (setq export buffer))))
-                (pichat-chat-export-transcript-to-markdown)))
+              (pichat-test-with-display-category 'pichat-result
+                (setq export (pichat-chat-export-transcript-to-markdown))))
             (with-current-buffer export
               (should (string-match-p "authoritative full text"
                                       (buffer-string)))

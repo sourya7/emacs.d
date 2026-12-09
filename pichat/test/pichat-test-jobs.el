@@ -1169,14 +1169,16 @@
                  (lambda (&rest args) (setq submitted args)))
                 ((symbol-function 'pichat-job--compose)
                  (lambda (&rest args) (setq edited args))))
-        (pichat-jobs)
+        (pichat-test-with-display-category 'pichat-jobs
+          (pichat-jobs))
         (should (eq pichat-jobs--kind 'jobs))
         (should (search-forward "Waiting" nil t))
         (should-not (assoc "Schedule" (append tabulated-list-format nil)))
         (goto-char (point-min))
         (forward-line 1)
         (should (equal (tabulated-list-get-id) id))
-        (pichat-jobs-details)
+        (pichat-test-with-display-category 'pichat-report
+          (pichat-jobs-details))
         (should (string-prefix-p (plist-get spec :title) header-line-format))
         (should (string-prefix-p (plist-get spec :instructions) (buffer-string)))
         (should (string-match-p "Workspace: .* · local" (buffer-string)))
@@ -1198,7 +1200,8 @@
         (pichat-jobs-toggle)
         (goto-char (point-min))
         (should (equal (tabulated-list-get-id) run))
-        (pichat-jobs-details)
+        (pichat-test-with-display-category 'pichat-report
+          (pichat-jobs-details))
         (should (search-forward "Waiting reason:" nil t))
         (should (equal (plist-get (pichat-job-record store 'runs run) :state) "queued"))
         (should-not (pichat-session-list))))))
@@ -2382,7 +2385,8 @@
             (should (string-prefix-p "Run conversation\nCaptured run-end snapshot · Read-only\n\n"
                                     (buffer-string)))
             (let ((preview (current-buffer)))
-              (pichat-transcript-view-tool-details)
+              (pichat-test-with-display-category 'pichat-details
+                (pichat-transcript-view-tool-details))
               (should (string-match-p "Captured tool output" (buffer-string)))
               (should (string-match-p "\\\"dryRun\\\"[[:space:]]*:[[:space:]]*false" (buffer-string)))
               (call-interactively (key-binding (kbd "q")))
@@ -2561,7 +2565,8 @@
       (cl-letf (((symbol-function 'pichat-rpc-send) (lambda (&rest _) (ert-fail "Sent RPC")))
                 ((symbol-function 'pichat-start-prepared-session) (lambda (&rest _) (ert-fail "Started Pi")))
                 ((symbol-function 'pichat-job-executor-submit-options) (lambda (&rest _) (ert-fail "Submitted work"))))
-        (pichat-job-edit-text)
+        (pichat-test-with-display-category 'pichat-compose
+          (pichat-job-edit-text))
         (should (derived-mode-p 'text-mode))
         (should-not (eq (key-binding (kbd "TAB")) #'pichat-jobs-detail-tab))
         (goto-char (point-max))
@@ -2811,7 +2816,8 @@
               (should (member label (pichat-test-job-actions))))
             (pichat-test-job-press "Copy response Markdown")
             (should (equal (current-kill 0) markdown))
-            (pichat-test-job-press "View response source")
+            (pichat-test-with-display-category 'pichat-details
+              (pichat-test-job-press "View response source"))
             (should buffer-read-only)
             (should (equal (buffer-string) markdown))
             (pichat-view-quit)
@@ -3283,7 +3289,8 @@
           (should-not pichat-job--draft)
           (should (equal (plist-get (plist-get settings-scope :draft) :instructions)
                          (plist-get spec :instructions)))
-          (pichat-job-composer-inspect)
+          (pichat-test-with-display-category 'pichat-details
+            (pichat-job-composer-inspect))
           (should (string-match-p (regexp-quote (plist-get spec :instructions)) (buffer-string)))
           (call-interactively (key-binding (kbd "q")))
           (should (eq origin (current-buffer)))
@@ -4034,7 +4041,8 @@ Only an explicit replacement restores the authored value."
                 ((symbol-function 'pichat-job-executor-open) (lambda (&rest _) (ert-fail "executor")))
                 ((symbol-function 'make-process) (lambda (&rest _) (ert-fail "process")))
                 ((symbol-function 'transient-setup) #'ignore))
-        (pichat-job-definitions project-dir)
+        (pichat-test-with-display-category 'pichat-jobs
+          (pichat-job-definitions project-dir))
         (should (derived-mode-p 'tabulated-list-mode))
         (should (= (length tabulated-list-entries) 2))
         (should header-line-format)
@@ -4045,7 +4053,8 @@ Only an explicit replacement restores the authored value."
         (should-not (string-match-p "Scope:\\|Authored ID:\\|Discovery and Preview" (buffer-string)))
         (should-not (string-match-p "bad.json" (buffer-string)))
         (let ((discovery (current-buffer)))
-          (call-interactively (key-binding (kbd "D")))
+          (pichat-test-with-display-category 'pichat-report
+            (call-interactively (key-binding (kbd "D"))))
           (should (string-match-p "bad.json" (buffer-string)))
           (should (string-match-p (regexp-quote project-dir) (buffer-string)))
           (cl-letf (((symbol-function 'pichat-job-definition-discover)
@@ -4064,7 +4073,8 @@ Only an explicit replacement restores the authored value."
           (should (eq (current-buffer) discovery))
           (should (string-match-p "pichat-fake/pichat-fake"
                                   (pichat-job-definition-ui--field :model pichat-job-definition-ui--session)))
-          (pichat-job-definition-inspect)
+          (pichat-test-with-display-category 'pichat-details
+            (pichat-job-definition-inspect))
           (should-not (string-match-p "Scope:\\|Authored ID:\\|^Root:" (buffer-string)))
           (should (string-match-p (regexp-quote (plist-get record :file)) (buffer-string)))
           (should-not (string-match-p ":version" (buffer-string)))

@@ -15,6 +15,14 @@
   "Stand-in for another package's menu, such as Magit's."
   [["Left" ("1" "one" ignore)] ["Right" ("2" "two" ignore)]])
 
+(defclass pichat-test-transient-prefix (pichat-transient-prefix) ()
+  "A prefix that inherits PiChat menu behavior.")
+
+(transient-define-prefix pichat-test-derived-menu ()
+  "Open a menu that inherits PiChat menu behavior."
+  :class pichat-test-transient-prefix
+  [["Left" ("1" "one" ignore)] ["Right" ("2" "two" ignore)]])
+
 (defun pichat-test-transient--text ()
   "Return the text of the open Transient menu."
   (with-current-buffer (get-buffer transient--buffer-name) (buffer-string)))
@@ -140,6 +148,22 @@ START is `last' (the last entry) or `first' (the first entry)."
       (list (progn (goto-char (point-min)) (forward-button 1) (point))
             (progn (goto-char (point-max)) (backward-button 1) (point))
             (point-min) (point-max)))))
+
+(ert-deftest pichat-transient-derived-prefix-inherits-layout-and-navigation ()
+  (let ((pichat-transient-single-column-width 80)
+        (transient-force-single-column nil)
+        (transient-enable-menu-navigation t))
+    (dolist (width '(79 80))
+      (pichat-test-with-frame-width width
+        (transient-setup 'pichat-test-derived-menu)
+        (if (< width 80)
+            (should-not (pichat-test-transient--same-line-p "Left" "Right"))
+          (should (pichat-test-transient--same-line-p "Left" "Right")))
+        (pcase-let ((`(,first ,last ,min ,max)
+                     (pichat-test-transient--entry-bounds)))
+          (should (< first last))
+          (should (= max (pichat-test-transient--move [down] 'last)))
+          (should (= min (pichat-test-transient--move [up] 'first))))))))
 
 (ert-deftest pichat-transient-entry-navigation-stops-at-menu-ends ()
   ;; A swipe in a phone terminal sends <down>/<up>; wrapping to the other

@@ -8,6 +8,7 @@
 (require 'pichat-jobs)
 (require 'pichat-job-import)
 (require 'pichat-buffer-name)
+(require 'pichat-transient)
 
 (defvar-local pichat-job-definition-ui--roots nil)
 (defvar-local pichat-job-definition-ui--definitions nil)
@@ -447,6 +448,7 @@ STORE names after-run jobs; without it the field shows the saved job ID."
 
 (transient-define-prefix pichat-job-definition-menu ()
   "Review an authored job; imported fields are read-only until edited in JSON."
+  :class pichat-transient-prefix
   [(:info (lambda () (pichat-job-definition-ui--summary)))]
   [["Job"
     (:info (lambda () (pichat-job-definition-ui--field :directory)))]

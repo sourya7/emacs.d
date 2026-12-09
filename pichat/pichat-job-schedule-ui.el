@@ -191,6 +191,7 @@ The current selection is the default.  This stages timing only."
 
 (transient-define-prefix pichat-job-schedule-menu ()
   "Edit when a saved job is scheduled to run."
+  :class pichat-transient-prefix
   [["Schedule"
     ("k" pichat-job-schedule-kind :description (lambda () (pichat-job-schedule-ui--description 'kind)))
     ("s" pichat-job-schedule-start :description (lambda () (pichat-job-schedule-ui--description 'start)))

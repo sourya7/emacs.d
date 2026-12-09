@@ -51,8 +51,9 @@ Common options, all in the `pichat` Customize group:
 - `pichat-targets` and `pichat-project-target-alist`: run Pi over SSH; see
   [remote runtimes](./docs/remote.md).
 - `pichat-transient-single-column-width`: PiChat menus stack their columns in
-  frames narrower than this (default 80; 0 never stacks). In PiChat menus,
-  `<down>` and `<up>` stop at the last and first entry instead of wrapping.
+  frames narrower than this. Set it to 0 to use Transient's own column
+  setting at every width. When menu navigation is enabled, `<down>` and
+  `<up>` stop at the menu boundaries instead of wrapping.
 
 ### Evil
 

@@ -355,6 +355,7 @@ to the ready discovery."
 
 (transient-define-prefix pichat-launch-extensions-menu ()
   "Choose extensions added for this launch."
+  :class pichat-transient-prefix
   ["Added for this launch" :class transient-column
    :setup-children pichat-launch-extensions--added-entries]
   [:description pichat-launch-extensions--recent-heading :class transient-column

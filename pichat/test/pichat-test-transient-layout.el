@@ -27,8 +27,7 @@
 
 (defun pichat-test-transient--exit ()
   "Leave the open Transient menu as an ordinary suffix would.
-The layout is decided when the Transient buffer is created, so a menu or
-buffer left behind by an earlier test must not survive into the next."
+Remove any popup buffer left behind by the menu."
   (when transient--prefix
     (transient--pre-exit)
     (transient--post-exit))
@@ -96,26 +95,43 @@ Any menu left open is closed first: its exit hook clears the picker state."
     (pichat-test-with-frame-width width
       (transient-setup 'pichat-test-foreign-menu)
       (should (pichat-test-transient--same-line-p "Left" "Right"))))
-  ;; Also right after a stacked PiChat menu in the same session.
+  ;; The active prefix owns layout even when both menus reuse the popup.
   (pichat-test-with-tool-picker-state
     (pichat-test-with-frame-width 42
       (transient-setup 'pichat-tool-picker)
       (should-not (pichat-test-transient--same-line-p "Selection" "Action"))
-      (pichat-test-transient--exit)
-      (transient-setup 'pichat-test-foreign-menu)
-      (should (pichat-test-transient--same-line-p "Left" "Right"))))
+      (let ((popup (get-buffer transient--buffer-name)))
+        (transient-setup 'pichat-test-foreign-menu)
+        (should (eq popup (get-buffer transient--buffer-name)))
+        (should (pichat-test-transient--same-line-p "Left" "Right")))))
   (should-not transient-force-single-column))
 
-(defun pichat-test-transient--move (command start)
-  "Put point at START in the open menu, run COMMAND once, return point.
+(ert-deftest pichat-transient-respects-global-single-column-setting ()
+  (pichat-test-with-tool-picker-state
+    (let ((transient-force-single-column t))
+      (pichat-test-with-frame-width 120
+        (transient-setup 'pichat-tool-picker)
+        (should-not (pichat-test-transient--same-line-p "Selection" "Action"))))))
+
+(ert-deftest pichat-transient-respects-disabled-menu-navigation ()
+  (pichat-test-with-tool-picker-state
+    (let ((transient-enable-menu-navigation nil))
+      (pichat-test-with-frame-width 42
+        (transient-setup 'pichat-tool-picker)
+        (should-not (command-remapping 'transient-forward-button))
+        (should-not (command-remapping 'transient-backward-button))))))
+
+(defun pichat-test-transient--move (key start)
+  "Put point at START, call KEY's command, and return the menu position.
 START is `last' (the last entry) or `first' (the first entry)."
-  (with-selected-window transient--window
-    (goto-char (point-min))
-    (if (eq start 'last)
-        (progn (goto-char (point-max)) (backward-button 1))
-      (forward-button 1))
-    (funcall command 1)
-    (point)))
+  (let ((command (key-binding key)))
+    (with-selected-window transient--window
+      (goto-char (point-min))
+      (if (eq start 'last)
+          (progn (goto-char (point-max)) (backward-button 1))
+        (forward-button 1))
+      (funcall command 1)
+      (point))))
 
 (defun pichat-test-transient--entry-bounds ()
   "Return (FIRST LAST POINT-MIN POINT-MAX) positions in the open menu."
@@ -134,53 +150,44 @@ START is `last' (the last entry) or `first' (the first entry)."
         (transient-setup 'pichat-tool-picker)
         (pcase-let ((`(,first ,last ,min ,max) (pichat-test-transient--entry-bounds)))
           (should (< first last))
-          (should (= max (pichat-test-transient--move
-                          #'transient-forward-button 'last)))
-          (should (= min (pichat-test-transient--move
-                          #'transient-backward-button 'first)))
-          ;; Ordinary moves inside the menu still go to the next entry.
-          (should (< first (pichat-test-transient--move
-                            #'transient-forward-button 'first)))
-          (should (> last (pichat-test-transient--move
-                           #'transient-backward-button 'last))))
+          (should (= max (pichat-test-transient--move [down] 'last)))
+          (should (= min (pichat-test-transient--move [up] 'first)))
+          (should (< first (pichat-test-transient--move [down] 'first)))
+          (should (> last (pichat-test-transient--move [up] 'last))))
         ;; In-place sub-pickers share the buffer and the behavior.
         (setf (plist-get pichat-tool-picker--state :emacs-group) "Jobs")
         (transient-setup 'pichat-tool-picker-emacs-group)
         (should (= (nth 3 (pichat-test-transient--entry-bounds))
-                   (pichat-test-transient--move
-                    #'transient-forward-button 'last)))))))
+                   (pichat-test-transient--move [down] 'last)))))))
 
-(defun pichat-test-transient--echo-count (command)
-  "Move with COMMAND from the first entry; return the number of echoes.
+(defun pichat-test-transient--echo-count (key)
+  "Move with KEY from the first entry and return the number of echoes.
 Navigation echo is forced on, as with `force-verbose'."
   (let ((transient-enable-menu-navigation 'force-verbose)
         (count 0))
     (cl-letf (((symbol-function 'transient--button-move-echo)
                (lambda () (setq count (1+ count)))))
-      (pichat-test-transient--move command 'first))
+      (pichat-test-transient--move key 'first))
     count))
 
 (ert-deftest pichat-transient-entry-navigation-echoes-only-outside-pichat ()
   (pichat-test-with-tool-picker-state
     (pichat-test-with-frame-width 42
       (transient-setup 'pichat-tool-picker)
-      (should (= 0 (pichat-test-transient--echo-count #'transient-forward-button)))
-      (should (= 0 (pichat-test-transient--echo-count #'transient-backward-button)))
+      (should (= 0 (pichat-test-transient--echo-count [down])))
+      (should (= 0 (pichat-test-transient--echo-count [up])))
       (pichat-test-transient--exit)
       (transient-setup 'pichat-test-foreign-menu)
-      (should (= 1 (pichat-test-transient--echo-count #'transient-forward-button))))))
+      (should (= 1 (pichat-test-transient--echo-count [down]))))))
 
 (ert-deftest pichat-transient-other-menus-keep-wrapping-navigation ()
   (pichat-test-with-tool-picker-state
     (pichat-test-with-frame-width 42
       (transient-setup 'pichat-tool-picker)
-      (pichat-test-transient--exit)
       (transient-setup 'pichat-test-foreign-menu)
       (pcase-let ((`(,first ,last . ,_) (pichat-test-transient--entry-bounds)))
-        (should (= first (pichat-test-transient--move
-                          #'transient-forward-button 'last)))
-        (should (= last (pichat-test-transient--move
-                         #'transient-backward-button 'first)))))))
+        (should (= first (pichat-test-transient--move [down] 'last)))
+        (should (= last (pichat-test-transient--move [up] 'first)))))))
 
 (provide 'pichat-test-transient-layout)
 ;;; pichat-test-transient-layout.el ends here

@@ -156,8 +156,8 @@
     (cl-letf (((symbol-function 'frame-width) (lambda (&rest _) 42)))
       (pichat-chat-actions)
       (with-current-buffer (get-buffer transient--buffer-name)
-        (should transient-force-single-column)
-        (should pichat-transient--no-wrap)
+        (should (string-match-p "^Draft\n" (buffer-string)))
+        (should (string-match-p "^Navigate\n" (buffer-string)))
         (should (string-match-p "Compose draft" (buffer-string))))
       (pichat-test-chat-actions--exit))))
 

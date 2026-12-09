@@ -8,6 +8,7 @@
 ;;; Code:
 (require 'pichat-job-executor)
 (require 'pichat-job-schedule-ui)
+(require 'pichat-transient)
 (require 'pichat-view)
 (require 'pichat-buffer-name)
 (require 'pichat-display)
@@ -1422,6 +1423,7 @@ A list scope opened without a row returns nil; it offers only list entries."
 
 (transient-define-prefix pichat-jobs-actions-menu ()
   "Commands for the exact inspected job or run; closing does nothing."
+  :class pichat-transient-prefix
   [["Work" :class transient-column :setup-children (lambda (_) (pichat-jobs--action-suffixes 'work))]
    ["Inspect" :class transient-column :setup-children (lambda (_) (pichat-jobs--action-suffixes 'inspect))]
    ["Navigate" :class transient-column :setup-children (lambda (_) (pichat-jobs--action-suffixes 'navigate))]
@@ -2551,6 +2553,7 @@ read-only execution settings.  Emacs and that chat/runtime must stay alive;
 intervening work invalidates the scheduled continuation.  Sleep may delay
 delivery, and
 quota availability is not checked.  See `pichat-job-schedule-continuation'."
+  :class pichat-transient-prefix
   [:description pichat-job--composer-heading
    ["Job"
     ("n" pichat-job-edit-name :description (lambda () (pichat-job--edit-description 'name))

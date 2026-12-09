@@ -119,6 +119,7 @@
 (transient-define-prefix pichat-session-manager-actions ()
   "Show Actions for the captured runtime, or just Start if there is no row.
 Opening or closing the menu does not contact the runtime."
+  :class pichat-transient-prefix
   [["Runtime" :class transient-column
     :setup-children (lambda (_) (pichat-session-manager-actions--suffixes 'runtime))]
    ["Inspect" :class transient-column

@@ -2359,6 +2359,7 @@ or a changed runtime ignores the result."
 
 (transient-define-prefix pichat-reconfigure-recovery (&optional scope)
   "Recover a failed runtime, retaining a saved source when available."
+  :class pichat-transient-prefix
   [:description pichat--reconfigure-recovery-description
    ("r" "Retry requested" pichat-reconfigure-retry)
    ("o" "Restore previous" pichat-reconfigure-restore)
@@ -2367,6 +2368,7 @@ or a changed runtime ignores the result."
 ;;;###autoload (autoload 'pichat-launch "pichat" nil t)
 (transient-define-prefix pichat-launch (&optional context)
   "Launch a PiChat runtime or reconfigure the runtime owning this chat."
+  :class pichat-transient-prefix
   :init-value #'pichat--launch-transient-init-value
   [["Scope"
     ("g" "Global" "--global" :inapt-if pichat--launch-reconfigure-p)]

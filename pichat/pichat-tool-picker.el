@@ -1000,6 +1000,7 @@ reusing its results."
 
 (transient-define-prefix pichat-tool-picker ()
   "Select tools for this runtime."
+  :class pichat-transient-prefix
   ["Built-in tools" :class transient-column :setup-children pichat-tool-picker--builtins]
   ["Extension tools" :class transient-column :setup-children pichat-tool-picker--extensions]
   [:description pichat-tool-picker--mcp-servers-heading
@@ -1018,6 +1019,7 @@ reusing its results."
   (interactive) (transient-setup 'pichat-tool-picker))
 (transient-define-prefix pichat-tool-picker-emacs-group ()
   "Select Emacs-defined tools in one group."
+  :class pichat-transient-prefix
   [:description pichat-tool-picker--group-description
    :class transient-column :setup-children pichat-tool-picker--emacs-tool-entries]
   [["Selection" ("a" "All in group" pichat-tool-picker-emacs-group-all)
@@ -1027,6 +1029,7 @@ reusing its results."
   (interactive) (transient-setup 'pichat-tool-picker-emacs-group))
 (transient-define-prefix pichat-tool-picker-extension-group ()
   "Select the tools of one extension."
+  :class pichat-transient-prefix
   [:description pichat-tool-picker--extension-group-description
    :class transient-column :setup-children pichat-tool-picker--extension-tool-entries]
   [["Selection" ("a" "All in extension" pichat-tool-picker-extension-group-all)
@@ -1036,6 +1039,7 @@ reusing its results."
   (interactive) (transient-setup 'pichat-tool-picker-extension-group))
 (transient-define-prefix pichat-tool-picker-server ()
   "Select MCP server tools."
+  :class pichat-transient-prefix
   [:description pichat-tool-picker--server-tools-heading
    :class transient-column :setup-children pichat-tool-picker--server-tools]
   [["Selection" ("a" "All eligible" pichat-tool-picker-server-all)

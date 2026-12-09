@@ -2,17 +2,9 @@
 
 ;;; Commentary:
 
-;; PiChat's Transient menus place groups side by side.  In a narrow frame
-;; (for example terminal Emacs on a phone) the right-hand groups end up off
-;; screen, so PiChat menus switch to one column there.  Other packages'
-;; menus are left alone: `transient-force-single-column' is set only
-;; buffer-locally in the Transient buffer of a PiChat menu.
-;;
-;; A tall menu is moved through with <down> and <up> (a phone terminal
-;; sends those for a swipe).  Transient wraps from the last entry to the
-;; first, which looks like the view jumping back to the top; PiChat menus
-;; stop at either end instead.  They also skip Transient's echo-area
-;; summary of the entry reached, which the menu line already describes.
+;; PiChat's prefix class stacks menu columns in narrow frames, including
+;; phone terminals.  Moving through entries stops at the menu boundaries
+;; and leaves the description in the menu instead of echoing it.
 
 ;;; Code:
 
@@ -20,70 +12,58 @@
 
 (defcustom pichat-transient-single-column-width 80
   "Frame width, in columns, below which PiChat menus use one column.
-When a PiChat Transient menu opens in a frame narrower than this, its
-groups are stacked instead of placed side by side.  Wider frames keep
-the normal layout.  Set to 0 to never force one column.  Other
-packages' menus are not affected."
+Set to 0 to defer at every width to `transient-force-single-column'.
+Other packages' menus are not affected."
   :type 'natnum
   :group 'pichat)
 
-(defconst pichat-transient-prefixes
-  '(pichat-launch pichat-reconfigure-recovery
-    pichat-chat-actions pichat-session-manager-actions
-    pichat-jobs-actions-menu pichat-job-edit-menu pichat-job-definition-menu
-    pichat-job-schedule-menu
-    pichat-tool-picker pichat-tool-picker-server pichat-tool-picker-emacs-group
-    pichat-tool-picker-extension-group pichat-launch-extensions-menu)
-  "PiChat Transient prefixes that follow `pichat-transient-single-column-width'.")
+(defclass pichat-transient-prefix (transient-prefix)
+  ((environment :initform #'pichat-transient--environment))
+  "Prefix for PiChat menu layout and navigation.")
 
-(defvar-local pichat-transient--no-wrap nil
-  "Non-nil in the Transient buffer of a PiChat menu.
-There, moving past the last or first entry stops instead of wrapping.")
+(defun pichat-transient--environment (setup)
+  "Call SETUP with PiChat's menu navigation bindings."
+  ;; Transient retains these maps as parents of the active prefix's maps.
+  (let ((transient-popup-navigation-map
+         (make-composed-keymap
+          (define-keymap
+            "<remap> <transient-forward-button>" #'pichat-transient--forward
+            "<remap> <transient-backward-button>" #'pichat-transient--backward)
+          transient-popup-navigation-map))
+        (transient-predicate-map
+         (make-composed-keymap
+          (define-keymap
+            "<pichat-transient--forward>" #'transient--do-move
+            "<pichat-transient--backward>" #'transient--do-move)
+          transient-predicate-map)))
+    (funcall setup)))
 
-(defun pichat-transient--setup-buffer ()
-  "Prepare this Transient buffer when it shows a PiChat menu.
-Stop entry navigation from wrapping, and use one column in a narrow
-frame.  Runs from `transient-setup-buffer-hook' each time the Transient
-buffer is created.  PiChat sub-menus opened in place share the buffer
-and so the decision; any exit kills the buffer, so later menus decide
-afresh."
-  (when (and transient--prefix
-             (memq (oref transient--prefix command) pichat-transient-prefixes))
-    (setq-local pichat-transient--no-wrap t)
-    (when (< (frame-width) pichat-transient-single-column-width)
-      (setq-local transient-force-single-column t))))
+(cl-defmethod transient--insert-group :around ((_group transient-columns)
+                                                &optional _skip-empty)
+  "Stack columns in a narrow frame when rendering a PiChat prefix."
+  ;; Redisplay and in-place submenus can reuse the popup buffer.
+  (let ((transient-force-single-column
+         (or transient-force-single-column
+             (and (cl-typep transient--prefix 'pichat-transient-prefix)
+                  (< (frame-width) pichat-transient-single-column-width)))))
+    (cl-call-next-method)))
 
-(add-hook 'transient-setup-buffer-hook #'pichat-transient--setup-buffer)
+(defun pichat-transient--move (n)
+  "Move N entries in the menu without wrapping or echoing a summary."
+  (with-selected-window transient--window
+    (condition-case nil
+        (forward-button n)
+      (user-error (goto-char (if (< n 0) (point-min) (point-max)))))))
 
-(defun pichat-transient--move-without-wrap (fn n)
-  "Call FN with N, or move N entries without wrapping in a PiChat menu.
-FN is Transient's forward entry navigation with its count already
-signed: negative N moves backward.  In a PiChat menu, moving past the
-last entry stops at the end of the menu and moving before the first
-stops at its start, and no summary of the entry is echoed (Transient
-does that when `transient-enable-menu-navigation' is `verbose').  Other
-menus call FN unchanged."
-  (if (not (and (window-live-p transient--window)
-                (buffer-local-value 'pichat-transient--no-wrap
-                                    (window-buffer transient--window))))
-      (funcall fn n)
-    (with-selected-window transient--window
-      (condition-case nil
-          (forward-button n nil)
-        (error (goto-char (if (< n 0) (point-min) (point-max))))))))
+(defun pichat-transient--forward (n)
+  "Move forward N entries, stopping at the end of the menu."
+  (interactive "p")
+  (pichat-transient--move n))
 
-(defun pichat-transient--forward-without-wrap (fn n)
-  "Around advice for `transient-forward-button' (FN), moving N entries."
-  (pichat-transient--move-without-wrap fn n))
-
-(defun pichat-transient--backward-without-wrap (fn n)
-  "Around advice for `transient-backward-button' (FN), moving N entries."
-  (pichat-transient--move-without-wrap (lambda (m) (funcall fn (- m))) (- n)))
-
-(advice-add 'transient-forward-button :around
-            #'pichat-transient--forward-without-wrap)
-(advice-add 'transient-backward-button :around
-            #'pichat-transient--backward-without-wrap)
+(defun pichat-transient--backward (n)
+  "Move backward N entries, stopping at the start of the menu."
+  (interactive "p")
+  (pichat-transient--move (- n)))
 
 (defun pichat-transient-fill (text)
   "Fill each line of TEXT to fit a menu line in the selected frame.

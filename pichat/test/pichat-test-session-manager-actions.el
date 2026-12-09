@@ -195,7 +195,6 @@
             (with-selected-window transient--window
               (let ((case-fold-search nil)
                     (text (buffer-string)))
-                (should (eq (not (null transient-force-single-column)) stacked))
                 (unless (zerop pichat-transient-single-column-width)
                   (dolist (line (split-string text "\n"))
                     (should (<= (string-width line) width))))
@@ -204,15 +203,14 @@
                       (should (string-match-p
                                "^Runtime\n\\(?:.*\n\\)*?Inspect\n\\(?:.*\n\\)*?Start\n\\(?:.*\n\\)*? q +Close"
                                text))
-                      (should pichat-transient--no-wrap)
                       (goto-char (point-max))
                       (backward-button 1)
-                      (transient-forward-button 1)
-                      (should (= (point) (point-max)))
+                      (call-interactively (key-binding [down]))
+                      (should (eobp))
                       (goto-char (point-min))
                       (forward-button 1)
-                      (transient-backward-button 1)
-                      (should (= (point) (point-min))))
+                      (call-interactively (key-binding [up]))
+                      (should (bobp)))
                   (should (string-match-p "^Runtime.*Inspect.*Start" text)))))
             (pichat-test-manager-actions--close)))))))
 

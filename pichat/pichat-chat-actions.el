@@ -64,6 +64,7 @@ Commands recheck the captured chat/source before dispatch and retain their own
 validation.  Process replacement also invalidates this menu.  Stopped chats
 can still use draft and cached-transcript commands.  Tools and artifacts remain
 point-sensitive direct/Embark actions, not delayed menu actions."
+  :class pichat-transient-prefix
   [["Draft" :class transient-column
     :setup-children (lambda (_)
                       (pichat-chat-actions--suffixes

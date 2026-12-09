@@ -22,11 +22,15 @@
 (defconst pichat-test-transient-width-columns 42
   "Frame width of the narrowest known terminal (iPhone, portrait).")
 
-(defun pichat-test-transient-width--render (prefix scope)
-  "Return PREFIX's menu text for SCOPE in one column in the narrow frame."
+(defun pichat-test-transient-width--render (prefix state)
+  "Return PREFIX's menu text for STATE in one column in the narrow frame."
   (cl-letf (((symbol-function 'frame-width)
              (lambda (&rest _) pichat-test-transient-width-columns)))
-    (let* ((transient--prefix (transient--init-prefix prefix (list :scope scope)))
+    (let* ((transient--prefix
+            (transient--init-prefix
+             prefix (if (memq prefix '(pichat-launch pichat-job-edit-menu))
+                        (list :draft state)
+                      (list :scope state))))
            (transient--layout (transient--init-suffixes prefix))
            (transient--suffixes (transient--flatten-suffixes transient--layout))
            (transient-force-single-column t))
@@ -34,9 +38,9 @@
         (transient--insert-groups)
         (buffer-string)))))
 
-(defun pichat-test-transient-width--check (prefix scope &rest expected)
-  "Render PREFIX with SCOPE; assert it fits and shows each EXPECTED regexp."
-  (let* ((text (pichat-test-transient-width--render prefix scope))
+(defun pichat-test-transient-width--check (prefix state &rest expected)
+  "Render PREFIX with STATE; assert it fits and shows each EXPECTED regexp."
+  (let* ((text (pichat-test-transient-width--render prefix state))
          (wide (seq-filter (lambda (line)
                              (>= (string-width line) pichat-test-transient-width-columns))
                            (split-string text "\n"))))
@@ -47,12 +51,12 @@
     text))
 
 (defmacro pichat-test-transient-width--capturing (var &rest body)
-  "Run BODY with `transient-setup' storing the scope it was given in VAR."
+  "Run BODY with `transient-setup' storing the draft or scope in VAR."
   (declare (indent 1))
   `(let (,var)
      (cl-letf (((symbol-function 'transient-setup)
-                (lambda (_prefix &rest args)
-                  (setq ,var (plist-get (nthcdr 2 args) :scope)))))
+                (lambda (_prefix _layout _edit &rest args)
+                  (setq ,var (or (plist-get args :draft) (plist-get args :scope))))))
        ,@body)))
 
 (ert-deftest pichat-transient-width-launcher-fits-narrow-frame ()
@@ -66,14 +70,15 @@
                           :selection (list :title title :cwd cwd :transport transport
                                            :session-id "01a16663-abcd-7000-8000-123456789abc")))))
       (pichat-test-transient-width--check
-       'pichat-launch (copy-sequence base) "RET Launch preferred (default: ")
+       'pichat-launch (pichat--launcher-draft-create :context base)
+       "RET Launch preferred (default: ")
       (pichat-test-transient-width--check
        'pichat-launch
-       (append (list :launch-args '("--global" "--new" "--ephemeral" "--target=devbox"
-                                    "--preset=coding")
-                     :model "anthropic/claude-sonnet-4-5"
-                     :tool-selection '(:builtins ("read")))
-               base)
+       (pichat--launcher-draft-create
+        :arguments '("--global" "--new" "--ephemeral" "--target=devbox" "--preset=coding")
+        :context (append (list :model "anthropic/claude-sonnet-4-5"
+                               :tool-selection '(:builtins ("read")))
+                         base))
        "RET Launch independent (coding)" "--target=devbox" "--ephemeral"
        "Model anthropic/claude-sonnet-4-5" "Default conversation")
       (cl-letf (((symbol-function 'pichat--resolve-launch-scope)
@@ -82,21 +87,23 @@
                          "/home/user/src/project/" "project"))))
         (pichat-test-transient-width--check
          'pichat-launch
-         (append (list :conversation
-                       (funcall saved "Refactor the session manager and its tests"
-                                "/home/user/src/emacs-packages/pichat/" local))
-                 base)
+         (pichat--launcher-draft-create
+          :context (append (list :conversation
+                                 (funcall saved "Refactor the session manager and its tests"
+                                          "/home/user/src/emacs-packages/pichat/" local))
+                           base))
          "^Selected: Refactor the session" "^ID: 01a16663-ab… · owner: project"
          "^Saved cwd: ….*/pichat/$" "RET Launch independent")
         (pichat-test-transient-width--check
          'pichat-launch
-         (append (list :launch-args '("--ephemeral")
-                       :conversation (funcall saved "Short" "/tmp/" local))
-                 base)
+         (pichat--launcher-draft-create
+          :arguments '("--ephemeral")
+          :context (append (list :conversation (funcall saved "Short" "/tmp/" local)) base))
          "RET Blocked · ephemeral can't load saved")
         (pichat-test-transient-width--check
          'pichat-launch
-         (append (list :conversation (funcall saved "Short" "/tmp/" 'other)) base)
+         (pichat--launcher-draft-create
+          :context (append (list :conversation (funcall saved "Short" "/tmp/" 'other)) base))
          "RET Blocked · session on another target")))))
 
 (ert-deftest pichat-transient-width-launcher-reconfigure-and-recovery-fit-narrow-frame ()
@@ -112,8 +119,10 @@
                (pichat-tool-selection-resolve (pichat-presets-resolve 'manual) '("read")))
     (cl-flet ((check (draft extras &rest expected)
                 (apply #'pichat-test-transient-width--check 'pichat-launch
-                       (list :mode 'reconfigure :reconfigure
-                             (append (list :origin origin :base base :draft draft) extras))
+                       (pichat--launcher-draft-create
+                        :context (list :mode 'reconfigure :reconfigure
+                                       (append (list :origin origin :base base :draft draft)
+                                               extras)))
                        expected)))
       (check (copy-tree base t) '(:blockers ("Checking current Pi state…"))
              "r Reconfigure" "Preset manual" "RET No changes · keep runtime"
@@ -152,9 +161,8 @@
         (pichat-test-transient-width--check
          'pichat-jobs-actions-menu scope "r Run job" "s Set schedule…"))
       (pichat-test-transient-width--capturing scope (pichat-job--edit-saved executor job)
-        (cl-letf (((symbol-function 'transient-scope) (lambda (&rest _) scope)))
-          (pichat-test-transient-width--check
-           'pichat-job-edit-menu scope "Name: Review files" "Model: pichat-fake/" "RET Save")))
+        (pichat-test-transient-width--check
+         'pichat-job-edit-menu scope "Name: Review files" "Model: pichat-fake/" "RET Save"))
       (pichat-test-transient-width--capturing scope (pichat-job-schedule-ui-open executor job)
         (pichat-test-transient-width--check
          'pichat-job-schedule-menu scope "Timing: Once" "When: ")
@@ -180,10 +188,10 @@
       (pichat-test-transient-width--capturing scope (pichat-job--compose executor 'new spec)
         (pichat-test-transient-width--check
          'pichat-job-edit-menu scope "^New job" "r Run once" "s Save job")
-        (let ((schedule (copy-sequence scope)))
-          (setf (plist-get schedule :kind) 'schedule
-                (plist-get schedule :conversation) '(:destination (:session-id "s"))
-                (plist-get schedule :due) (+ (float-time) 3600))
+        (let ((schedule (copy-pichat-job--composer scope)))
+          (setf (pichat-job--composer-kind schedule) 'schedule
+                (pichat-job--composer-conversation schedule) '(:destination (:session-id "s"))
+                (pichat-job--composer-due schedule) (+ (float-time) 3600))
           (pichat-test-transient-width--check
            'pichat-job-edit-menu schedule "^Schedule · This conversation" "When: "))))))
 
@@ -245,8 +253,9 @@
   (with-temp-buffer
     (pichat-test-transient-width--check
      'pichat-launch
-     (list :origin-buffer (current-buffer) :directory "/tmp/" :display-function #'ignore
-           :extensions '(("~/pi-ext/protect-secrets.ts" . t)))
+     (pichat--launcher-draft-create
+      :context (list :origin-buffer (current-buffer) :directory "/tmp/" :display-function #'ignore
+                     :extensions '(("~/pi-ext/protect-secrets.ts" . t))))
      "l Extensions (1 added) →" "RET Launch independent"))
   (let ((pichat-launch-extensions--state
          (list :added '(("~/pi-ext/protect-secrets.ts" . t)

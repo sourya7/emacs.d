@@ -584,7 +584,7 @@
 (ert-deftest pichat-launch-transient-description-shows-normalized-profile ()
   (cl-letf (((symbol-function 'transient-get-value)
              (lambda () '("--global" "--ephemeral" "--model" "--preset=review")))
-            ((symbol-function 'transient-scope) (lambda (&rest _args) nil)))
+            ((symbol-function 'pichat--launch-menu-context) (lambda (&rest _args) nil)))
     (should (equal "Launch independent (review)"
                    (pichat--launch-action-description)))))
 
@@ -594,7 +594,7 @@ checks a saved session's target against its resolved owner scope."
   (let* ((default-directory temporary-file-directory)
          (transport (pichat-transport-resolve default-directory))
          (scope nil))
-    (cl-letf (((symbol-function 'transient-scope) (lambda (&rest _) scope))
+    (cl-letf (((symbol-function 'pichat--launch-menu-context) (lambda (&rest _) scope))
               ((symbol-function 'transient-get-value) (lambda (&rest _) nil)))
       (dolist (case (list (cons transport "Launch independent")
                           (cons 'other "Blocked · session on another target")))
@@ -614,7 +614,7 @@ checks a saved session's target against its resolved owner scope."
          (transient--prefix (transient--init-prefix 'pichat-launch))
          (transient--layout (transient--init-suffixes 'pichat-launch))
          (transient--suffixes (transient--flatten-suffixes transient--layout)))
-    (cl-letf (((symbol-function 'transient-scope)
+    (cl-letf (((symbol-function 'pichat--launch-menu-context)
                (lambda (&rest _) scope))
               ((symbol-function 'transient-get-value)
                (lambda (&rest _) nil))
@@ -643,7 +643,7 @@ checks a saved session's target against its resolved owner scope."
       (should (eq (lookup-key (transient--make-transient-map) (kbd key))
                   'pichat-launch-execute)))
     (with-temp-buffer
-      (cl-letf (((symbol-function 'transient-scope) (lambda (&rest _) nil))
+      (cl-letf (((symbol-function 'pichat--launch-menu-context) (lambda (&rest _) nil))
                 ((symbol-function 'transient-get-value) (lambda (&rest _) nil)))
         (transient--insert-groups))
       (should (string-match-p "s Default conversation" (buffer-string)))
@@ -661,11 +661,37 @@ checks a saved session's target against its resolved owner scope."
                                :type 'user-error)))
         (should (string-match-p "Launcher closed" (error-message-string err)))))))
 
+(defun pichat-test-launch-prefix (context &optional arguments)
+  "Initialize a launcher for CONTEXT with ARGUMENTS without displaying it."
+  (transient--init-prefix
+   'pichat-launch (list :scope (plist-get context :origin-buffer)
+                        :draft (pichat--launcher-draft-create
+                                :context context :arguments arguments))))
+
 (ert-deftest pichat-launch-transient-initializes-with-safe-empty-value ()
   (let ((object (clone (get 'pichat-launch 'transient--prefix))))
     (oset object value '("--ephemeral" "--model" "--preset=manual"))
-    (pichat--launch-transient-init-value object)
+    (transient-init-value object)
     (should-not (oref object value))))
+
+(ert-deftest pichat-launch-transient-keeps-draft-separate-from-target ()
+  (with-temp-buffer
+    (let ((context (pichat--make-launch-context)) first second)
+      (cl-letf (((symbol-function 'transient-setup)
+                 (lambda (prefix _layout _edit &rest params)
+                   (transient--init-prefix prefix params))))
+        (setq first (pichat--launch-show context '("--global"))
+              second (pichat--launch-stage context '("--ephemeral")
+                                           :model "provider/m")))
+      (let ((transient--prefix first) (transient-current-prefix nil))
+        (should (eq (transient-scope 'pichat-launch) (current-buffer)))
+        (should (equal (oref first value) '("--global")))
+        (should-not (plist-get (pichat--launch-menu-context) :model)))
+      ;; The invoking prefix still exists while its replacement is rendered.
+      (let ((transient--prefix second) (transient-current-prefix first))
+        (should (eq (transient-scope 'pichat-launch) (current-buffer)))
+        (should (equal (oref second value) '("--ephemeral")))
+        (should (equal (plist-get (pichat--launch-menu-context) :model) "provider/m"))))))
 
 (ert-deftest pichat-launch-transient-setup-has-no-runtime-side-effects ()
   (let (started)
@@ -711,7 +737,7 @@ checks a saved session's target against its resolved owner scope."
 (defun pichat-test-launch-ret (arguments context)
   "Run the launcher RET suffix for ARGUMENTS and captured CONTEXT."
   (cl-letf (((symbol-function 'transient-args) (lambda (_) arguments))
-            ((symbol-function 'transient-scope) (lambda (&rest _) context)))
+            ((symbol-function 'pichat--launch-menu-context) (lambda (&rest _) context)))
     (call-interactively #'pichat-launch-execute)))
 
 (ert-deftest pichat-launch-untouched-opens-independent-chat-without-rpc ()
@@ -738,7 +764,7 @@ checks a saved session's target against its resolved owner scope."
                    (lambda (&rest _) (ert-fail "Started a runtime")))
                   ((symbol-function 'pichat-backend-get-state)
                    (lambda (&rest _) (ert-fail "Requested RPC state")))
-                  ((symbol-function 'transient-scope) (lambda (&rest _) context))
+                  ((symbol-function 'pichat--launch-menu-context) (lambda (&rest _) context))
                   ((symbol-function 'transient-get-value) (lambda () args)))
           (dolist (case `((nil . ,key)
                           (("--target=local") . ,key)
@@ -877,13 +903,14 @@ checks a saved session's target against its resolved owner scope."
                        "/tmp/example.jsonl" "/tmp" pichat-transport-local))
            (picks 0)
            (reopens 0)
-           accept)
-      (cl-letf (((symbol-function 'transient-scope) (lambda (&rest _) draft))
+           working accept)
+      (cl-letf (((symbol-function 'pichat--launch-menu-context) (lambda (&rest _) draft))
                 ((symbol-function 'transient-args) (lambda (_) args))
                 ((symbol-function 'transient-setup)
                  (lambda (_prefix _child _keys &rest options)
                    (cl-incf reopens)
-                   (setq draft (plist-get options :scope))))
+                   (setq working (plist-get options :draft)
+                         draft (pichat--launcher-draft-context working))))
                 ((symbol-function 'pichat-sessions-select-file)
                  (cl-function
                   (lambda (callback &key session)
@@ -902,14 +929,14 @@ checks a saved session's target against its resolved owner scope."
         (should (= reopens 1))
         (should (equal (list :kind 'saved :selection selection)
                        (plist-get draft :conversation)))
-        (should (equal args (plist-get draft :launch-args)))
+        (should (equal args (pichat--launcher-draft-arguments working)))
         (should-not (plist-get context :conversation))
         (should (equal "Selected saved conversation"
                        (pichat--launch-conversation-description)))
         (call-interactively #'pichat-launch-conversation)
         (should (= picks 2))
         (should (= reopens 2))
-        (should (equal args (plist-get draft :launch-args)))
+        (should (equal args (pichat--launcher-draft-arguments working)))
         (should-not (plist-get draft :conversation))
         (should (equal "Default conversation"
                        (pichat--launch-conversation-description)))))))
@@ -922,7 +949,7 @@ checks a saved session's target against its resolved owner scope."
            (runtime (pichat-session-create :buffer (current-buffer)
                                            :transport transport))
            (picked nil))
-      (cl-letf (((symbol-function 'transient-scope) (lambda (&rest _) context))
+      (cl-letf (((symbol-function 'pichat--launch-menu-context) (lambda (&rest _) context))
                 ((symbol-function 'transient-args) (lambda (_) '("--target=devbox")))
                 ((symbol-function 'pichat--resolve-launch-scope)
                  (lambda (&rest _) '("scope" "/ssh:devbox:/tmp/" "test")))
@@ -1051,7 +1078,7 @@ checks a saved session's target against its resolved owner scope."
          (scope (list :origin (list :session session)
                       :base base :draft draft :blockers '("Pi is busy")))
          (context (list :mode 'reconfigure :reconfigure scope)))
-    (let* ((transient--prefix (transient--init-prefix 'pichat-launch (list :scope context)))
+    (let* ((transient--prefix (pichat-test-launch-prefix context))
            (transient--layout (transient--init-suffixes 'pichat-launch))
            (transient--suffixes (transient--flatten-suffixes transient--layout)))
       (should (string-match-p "Blocked.*Pi is busy"
@@ -1070,7 +1097,7 @@ checks a saved session's target against its resolved owner scope."
     (plist-put tools :tool-selection
                (pichat-tool-selection-resolve
                 (pichat-presets-resolve 'manual) '("read")))
-    (cl-letf (((symbol-function 'transient-scope) (lambda (&rest _) context)))
+    (cl-letf (((symbol-function 'pichat--launch-menu-context) (lambda (&rest _) context)))
       (should (string-match-p "new tools"
                               (pichat--reconfigure-action-description)))
       (plist-put (plist-get definition :preset-spec)
@@ -1085,7 +1112,7 @@ checks a saved session's target against its resolved owner scope."
          (draft (pichat-reconfigure-select-preset base 'coding))
          (scope (list :base base :draft draft :empty-unwritten t))
          (context (list :mode 'reconfigure :reconfigure scope)))
-    (cl-letf (((symbol-function 'transient-scope) (lambda (&rest _) context)))
+    (cl-letf (((symbol-function 'pichat--launch-menu-context) (lambda (&rest _) context)))
       (should (string-match-p "New empty Pi session; keep chat and draft"
                               (pichat--reconfigure-action-heading))))))
 
@@ -1193,7 +1220,7 @@ checks a saved session's target against its resolved owner scope."
                       :base base :draft (copy-tree base t)
                       :blockers nil))
          (context (list :mode 'reconfigure :reconfigure scope))
-         (transient--prefix (transient--init-prefix 'pichat-launch (list :scope context)))
+         (transient--prefix (pichat-test-launch-prefix context))
          (transient--layout (transient--init-suffixes 'pichat-launch))
          (transient--suffixes (transient--flatten-suffixes transient--layout)))
     (dolist (key '("RET" "<return>"))
@@ -1210,11 +1237,11 @@ checks a saved session's target against its resolved owner scope."
           (progn
             (setq buffer (pichat-chat-open session))
             (let ((scope (list :origin-buffer buffer :directory default-directory)))
-              (cl-letf (((symbol-function 'transient-scope)
+              (cl-letf (((symbol-function 'pichat--launch-menu-context)
                          (lambda (&rest _) scope))
                         ((symbol-function 'transient-args) (lambda (&rest _) nil))
                         ((symbol-function 'pichat--reconfigure-show)
-                         (lambda (menu context)
+                         (lambda (menu context _arguments)
                            (should (eq session (plist-get (plist-get menu :origin)
                                                            :session)))
                            (should (eq menu (pichat--launch-reconfigure-scope context)))))
@@ -1232,7 +1259,7 @@ checks a saved session's target against its resolved owner scope."
           (progn
             (setq buffer (pichat-chat-open session))
             (let ((context (list :origin-buffer buffer :directory default-directory)))
-              (cl-letf (((symbol-function 'transient-scope) (lambda (&rest _) context))
+              (cl-letf (((symbol-function 'pichat--launch-menu-context) (lambda (&rest _) context))
                         ((symbol-function 'transient-setup)
                          (lambda (prefix &rest args)
                            (push (cons prefix (plist-get args :scope)) opened))))
@@ -1248,7 +1275,9 @@ checks a saved session's target against its resolved owner scope."
     (let ((pichat-chat-stop-session-on-kill nil)
           (launch-args '("--global" "--target=local" "--preset=coding"))
           (captured (pichat-presets-resolve 'manual))
-          buffer context requests opened)
+          buffer context requests opened
+          (transient--prefix nil)
+          (transient-current-prefix nil))
       (unwind-protect
           (progn
             (setf (pichat-session-preset-spec session) captured
@@ -1257,12 +1286,15 @@ checks a saved session's target against its resolved owner scope."
             (setq buffer (pichat-chat-open session)
                   context (list :origin-buffer buffer :directory default-directory
                                 :model "test/launch" :extensions '(("./launch.ts" . t))))
-            (cl-letf (((symbol-function 'transient-scope) (lambda (&rest _) context))
-                      ((symbol-function 'transient-args) (lambda (&rest _) launch-args))
+            (cl-letf (((symbol-function 'pichat--launch-menu-context) (lambda (&rest _) context))
+                      ((symbol-function 'transient-args)
+                       (lambda (_) (unless (pichat--launch-reconfigure-scope) launch-args)))
                       ((symbol-function 'transient-setup)
-                       (lambda (prefix &rest args)
+                       (lambda (prefix _layout _edit &rest options)
                          (push prefix opened)
-                         (setq context (plist-get args :scope))))
+                         (setq transient--prefix (transient--init-prefix prefix options)
+                               context (pichat--launcher-draft-context
+                                        (plist-get options :draft)))))
                       ((symbol-function 'pichat-reconfigure-request-preflight)
                        (lambda (_origin callback) (push callback requests))))
               (setf (pichat-session-input-guard session) 'job)
@@ -1275,6 +1307,8 @@ checks a saved session's target against its resolved owner scope."
               (let ((scope (pichat--launch-reconfigure-scope))
                     (first-request (car requests)))
                 (should (eq 'pichat-launch (car opened)))
+                (should-not (oref transient--prefix value))
+                (should (equal launch-args (pichat--launch-staged-arguments)))
                 (should (equal captured (plist-get (plist-get scope :draft) :preset-spec)))
                 (should (equal '("./active.ts") (pichat-launch-extensions-checked
                                                    (plist-get scope :extensions))))
@@ -1302,7 +1336,7 @@ checks a saved session's target against its resolved owner scope."
                   (pichat-reconfigure-model))
                 (pichat-launch-reconfigure)
                 (should-not (pichat--launch-reconfigure-scope))
-                (should (equal launch-args (plist-get context :launch-args)))
+                (should (equal launch-args (oref transient--prefix value)))
                 (should (equal "test/launch" (plist-get context :model)))
                 (should (equal '(("./launch.ts" . t)) (plist-get context :extensions)))
                 (pichat-launch-reconfigure)
@@ -1333,7 +1367,7 @@ checks a saved session's target against its resolved owner scope."
            (pichat-presets (copy-tree pichat-presets))
            (context (list :mode 'reconfigure :reconfigure scope)))
       (pichat-make-preset 'pinned :model "test/pinned")
-      (cl-letf (((symbol-function 'transient-scope) (lambda (&rest _) context))
+      (cl-letf (((symbol-function 'pichat--launch-menu-context) (lambda (&rest _) context))
                 ((symbol-function 'pichat--reconfigure-show) #'ignore)
                 ((symbol-function 'pichat--launch-read-model-async)
                  (lambda (_cwd _transport _prompt callback)
@@ -1360,7 +1394,7 @@ checks a saved session's target against its resolved owner scope."
           (cl-flet ((check (origin reason)
                       (let* ((context (list :origin-buffer origin :directory default-directory))
                              (transient--prefix
-                              (transient--init-prefix 'pichat-launch (list :scope context)))
+                              (pichat-test-launch-prefix context))
                              (layout (transient--init-suffixes 'pichat-launch))
                              (toggle (cl-find 'pichat-launch-reconfigure
                                               (transient--flatten-suffixes layout)
@@ -1383,9 +1417,8 @@ checks a saved session's target against its resolved owner scope."
   (let* ((base (list :preset-spec (pichat-presets-resolve 'manual)))
          (scope (list :base base :draft (pichat-reconfigure-select-preset base 'coding)
                       :blockers '("A prompt submission is pending or in flight")))
-         (context (list :mode 'reconfigure :reconfigure scope
-                        :launch-args '("--global" "--target=local")))
-         (transient--prefix (transient--init-prefix 'pichat-launch (list :scope context)))
+         (context (list :mode 'reconfigure :reconfigure scope))
+         (transient--prefix (pichat-test-launch-prefix context '("--global" "--target=local")))
          (transient--layout (transient--init-suffixes 'pichat-launch))
          (transient--suffixes (transient--flatten-suffixes transient--layout))
          (map (transient--make-transient-map)))
@@ -1439,10 +1472,12 @@ checks a saved session's target against its resolved owner scope."
 (ert-deftest pichat-launch-reconfigure-only-redraws-its-visible-draft ()
   (let* ((scope (list :base 'captured))
          (context (list :mode 'reconfigure :reconfigure scope))
-         (transient--prefix (transient--init-prefix 'pichat-launch (list :scope context)))
+         (transient--prefix (pichat-test-launch-prefix context))
          reopened)
     (cl-letf (((symbol-function 'transient-setup)
-               (lambda (prefix &rest args) (push (cons prefix (plist-get args :scope)) reopened))))
+               (lambda (prefix _layout _edit &rest args)
+                 (push (cons prefix (pichat--launcher-draft-context (plist-get args :draft)))
+                       reopened))))
       (pichat--reconfigure-refresh-visible-menu (list :base 'captured))
       (should-not reopened)
       (pichat--reconfigure-refresh-visible-menu scope)

@@ -21,6 +21,18 @@ Other packages' menus are not affected."
   ((environment :initform #'pichat-transient--environment))
   "Prefix for PiChat menu layout and navigation.")
 
+(defclass pichat-transient-draft-prefix (pichat-transient-prefix)
+  ((draft :initarg :draft :initform nil :reader pichat-transient-prefix-draft))
+  "Prefix with a detached draft separate from its target scope.")
+
+(defun pichat-transient-draft (prefix)
+  "Return the live draft for PREFIX, or nil outside that prefix."
+  ;; When a suffix reopens its own prefix, render the replacement draft.
+  (cl-loop for object in (list transient--prefix transient-current-prefix)
+           when (and (cl-typep object 'pichat-transient-draft-prefix)
+                     (eq (oref object command) prefix))
+           return (pichat-transient-prefix-draft object)))
+
 (defun pichat-transient--environment (setup)
   "Call SETUP with PiChat's menu navigation bindings."
   ;; Transient retains these maps as parents of the active prefix's maps.

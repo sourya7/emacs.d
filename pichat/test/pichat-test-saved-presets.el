@@ -312,12 +312,13 @@ The saved preset collection, its Custom properties and FILE are restored."
 Reopening the launcher records its (ARGS . SCOPE) in `staged'."
   (declare (indent 2) (debug t))
   `(let ((staged nil))
-     (cl-letf (((symbol-function 'transient-scope) (lambda (&rest _) ,scope))
+     (cl-letf (((symbol-function 'pichat--launch-menu-context) (lambda () ,scope))
                ((symbol-function 'transient-args) (lambda (&rest _) ,args))
                ((symbol-function 'transient-setup)
                 (lambda (_prefix _layout _edit &rest keys)
-                  (let ((next (plist-get keys :scope)))
-                    (push (cons (plist-get next :launch-args) next) staged))))
+                  (let ((next (plist-get keys :draft)))
+                    (push (cons (pichat--launcher-draft-arguments next)
+                                (pichat--launcher-draft-context next)) staged))))
                ((symbol-function 'pichat-start-session)
                 (lambda (&rest _) (ert-fail "Launcher action started a runtime")))
                ((symbol-function 'pichat--open-launch-profile)
@@ -367,7 +368,8 @@ Reopening the launcher records its (ARGS . SCOPE) in `staged'."
 
 (ert-deftest pichat-saved-presets-selecting-a-preset-restores-its-model ()
   (let* ((scope (list :model "other/model" :tool-selection '(:builtins nil :mcp nil)))
-         (transient--prefix (transient--init-prefix 'pichat-launch (list :scope scope))))
+         (transient--prefix (transient--init-prefix
+                             'pichat-launch (list :draft (pichat--launcher-draft-create :context scope)))))
     (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "review"))
               ((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
       (pichat--launch-read-preset "Preset: " "manual" nil))
@@ -656,7 +658,8 @@ Reopening the launcher records its (ARGS . SCOPE) in `staged'."
                      pichat-saved-presets))
       ;; Selecting another preset discards the recorded sources with Tools.
       (let* ((scope (list :tool-selection '(:builtins nil) :tool-sources '(("a" . "b"))))
-             (transient--prefix (transient--init-prefix 'pichat-launch (list :scope scope))))
+             (transient--prefix (transient--init-prefix
+                                 'pichat-launch (list :draft (pichat--launcher-draft-create :context scope)))))
         (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "review"))
                   ((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
           (pichat--launch-read-preset "Preset: " "manual" nil))
@@ -708,7 +711,8 @@ Reopening the launcher records its (ARGS . SCOPE) in `staged'."
 
 (ert-deftest pichat-saved-presets-launcher-renders-model-and-save-action ()
   (let* ((scope (list :directory "/tmp/" :model "provider/model"))
-         (transient--prefix (transient--init-prefix 'pichat-launch (list :scope scope)))
+         (transient--prefix (transient--init-prefix
+                             'pichat-launch (list :draft (pichat--launcher-draft-create :context scope))))
          (transient--layout (transient--init-suffixes 'pichat-launch))
          (transient--suffixes (transient--flatten-suffixes transient--layout)))
     (cl-letf (((symbol-function 'transient-get-value) (lambda (&rest _) nil)))

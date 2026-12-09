@@ -129,7 +129,7 @@
                 (execute-kbd-macro (kbd "RET"))
                 (pichat-test-presets-live--wait-menu 'pichat-launch "Save preset as" "Tools applied")
                 (should (equal '(("probe" . "search"))
-                               (plist-get (plist-get (transient-scope) :tool-selection) :mcp)))
+                               (plist-get (plist-get (pichat--launch-menu-context) :tool-selection) :mcp)))
                 ;; Tools Cancel keeps the applied selection and writes nothing.
                 (let ((before (pichat-test-presets-live--file custom-file)))
                   (execute-kbd-macro (kbd "x"))
@@ -138,7 +138,7 @@
                   (execute-kbd-macro (kbd "q"))
                   (pichat-test-presets-live--wait-menu 'pichat-launch "Save preset as" "Tools cancelled")
                   (should (equal '(("probe" . "search"))
-                                 (plist-get (plist-get (transient-scope) :tool-selection) :mcp)))
+                                 (plist-get (plist-get (pichat--launch-menu-context) :tool-selection) :mcp)))
                   (should (equal before (pichat-test-presets-live--file custom-file))))
                 ;; m: list real (offline) models and stage a concrete one.
                 (pichat-test-presets-live--expect
@@ -151,7 +151,7 @@
                 (execute-kbd-macro (kbd "c"))
                 (pichat-test-presets-live--wait-menu 'pichat-launch "Launch independent (web-search)"
                                                      "web-search selected")
-                (should-not (plist-get (transient-scope) :tool-selection))
+                (should-not (plist-get (pichat--launch-menu-context) :tool-selection))
                 (should (string-match-p "Model pichat-fake/pichat-fake"
                                         (pichat-test-presets-live--menu)))
                 (should (equal '(("probe" . "search"))
@@ -177,7 +177,7 @@
                  'pichat-launch "Model pichat-fake/pichat-fake" "override staged")
                 (execute-kbd-macro (kbd "m"))
                 (pichat-test-presets-live--wait-menu 'pichat-launch "Model Pi default" "override reset")
-                (should-not (plist-get (transient-scope) :model))
+                (should-not (plist-get (pichat--launch-menu-context) :model))
                 (pichat-test-presets-live--expect "Preset name" "review-fast")
                 (execute-kbd-macro (kbd "c"))
                 (pichat-test-presets-live--wait-menu 'pichat-launch "review-fast" "review-fast selected")
@@ -265,7 +265,7 @@
                 (execute-kbd-macro (kbd "RET"))
                 (pichat-test-presets-live--wait-menu
                  'pichat-launch "Extensions (1 added)" "extension applied")
-                (should (equal (list (cons fixture t)) (plist-get (transient-scope) :extensions)))
+                (should (equal (list (cons fixture t)) (plist-get (pichat--launch-menu-context) :extensions)))
                 ;; x Tools: the fixture's group page, Include future tools on.
                 (execute-kbd-macro (kbd "x"))
                 (pichat-test-presets-live--wait-menu
@@ -279,7 +279,7 @@
                  'pichat-tool-picker "tool-control-extension (all)" "future tools on")
                 (execute-kbd-macro (kbd "RET"))
                 (pichat-test-presets-live--wait-menu 'pichat-launch "Save preset as" "Tools applied")
-                (let ((selection (plist-get (transient-scope) :tool-selection)))
+                (let ((selection (plist-get (pichat--launch-menu-context) :tool-selection)))
                   (should (equal (list fixture) (plist-get selection :all)))
                   (should (member "probe_child" (plist-get selection :extensions))))
                 ;; c: the saved preset loads the fixture and includes its future tools.
@@ -292,7 +292,7 @@
                                  (plist-get definition :tools)))
                   (should (equal (list fixture) (plist-get definition :extensions))))
                 ;; The added entry stays listed, unchecked: the preset loads it.
-                (should (equal (list (cons fixture nil)) (plist-get (transient-scope) :extensions)))
+                (should (equal (list (cons fixture nil)) (plist-get (pichat--launch-menu-context) :extensions)))
                 (should (string-match-p "l Extensions →" (pichat-test-presets-live--menu)))
                 (should-not pichat-test-presets-live--answers)
                 (should-not (pichat-session-list))
@@ -429,7 +429,7 @@
                  'pichat-tool-picker "codemode (required by MCP selection at launch)" "derived route")
                 (execute-kbd-macro (kbd "RET"))
                 (pichat-test-presets-live--wait-menu 'pichat-launch "indirect-fixture" "applied Tools")
-                (let ((selection (plist-get (transient-scope) :tool-selection)))
+                (let ((selection (plist-get (pichat--launch-menu-context) :tool-selection)))
                   (should (equal '(("probe" . "coded")) (plist-get selection :mcp)))
                   (should-not (plist-get selection :extensions)))
                 (execute-kbd-macro (kbd "e"))

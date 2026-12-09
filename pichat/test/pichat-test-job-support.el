@@ -162,9 +162,9 @@ until BODY submits work.  Fixture teardown retires handlers before stopping."
 
 (defun pichat-test-job-composer-spec (scope)
   "Capture SCOPE's staged work through the ordinary submission boundary."
-  (with-current-buffer (plist-get scope :origin)
-    (let ((pichat-job--draft (plist-get scope :draft))
-          (pichat-jobs--owner (plist-get scope :owner)))
+  (with-current-buffer (pichat-job--composer-origin scope)
+    (let ((pichat-job--draft (pichat-job--composer-draft scope))
+          (pichat-jobs--owner (pichat-job--composer-owner scope)))
       (pichat-job--submission-spec))))
 
 (defun pichat-test-start-bridge-chat (directory script status emacs-tools)

@@ -139,8 +139,8 @@
 (ert-deftest pichat-tool-selection-changing-preset-discards-confirmed-customization ()
   (let* ((scope (list :tool-selection '(:builtins ("read") :mcp nil)
                       :tool-target '("/tmp/" current inferred)))
-         (transient--prefix (transient--init-prefix 'pichat-launch
-                                                     (list :scope scope))))
+         (transient--prefix (transient--init-prefix
+                             'pichat-launch (list :draft (pichat--launcher-draft-create :context scope)))))
     (cl-letf (((symbol-function 'completing-read)
                (lambda (&rest _args) "review"))
               ((symbol-function 'yes-or-no-p)

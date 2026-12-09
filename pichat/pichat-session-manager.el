@@ -765,7 +765,7 @@ restoring it when the expanded window no longer shows the preview."
 (defvar pichat-session-manager-preview-mode-map
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map pichat-view-mode-map)
-    (define-key map (kbd "g") #'pichat-session-manager-preview-refresh)
+    (define-key map (kbd "g") #'revert-buffer)
     (define-key map (kbd "e") #'pichat-session-manager-preview-toggle-expand)
     (define-key map (kbd "q") #'pichat-session-manager-preview-quit)
     map)
@@ -776,6 +776,8 @@ restoring it when the expanded window no longer shows the preview."
   "Display a bounded active-branch preview for one retained runtime.
 
 Press e to toggle expansion, g to refresh, or q to return to the manager."
+  (setq-local revert-buffer-function
+              (lambda (&rest _) (pichat-session-manager-preview-refresh)))
   (setq-local truncate-lines nil))
 
 (defun pichat-session-manager--handle-runtime-event
@@ -1043,7 +1045,7 @@ SESSION defaults to the runtime at point."
     (define-key map (kbd "k") #'pichat-session-manager-stop)
     (define-key map (kbd "d") #'pichat-session-manager-forget)
     (define-key map (kbd "m") #'pichat-session-manager-make-default)
-    (define-key map (kbd "g") #'pichat-session-manager-refresh)
+    (define-key map (kbd "g") #'revert-buffer)
     (define-key map (kbd "D") #'pichat-session-manager-diagnostics)
     (define-key map (kbd "q") #'pichat-session-manager-quit)
     (define-key map (kbd "?") #'describe-mode)

@@ -1055,8 +1055,7 @@
             (when-let* ((details (get-buffer "*PiChat Transcript Tool Details*")))
               (kill-buffer details)))
           (should (string-match-p "Cached source" (buffer-string)))
-          (should (eq #'pichat-session-manager-preview-refresh
-                      (key-binding (kbd "g")))))
+          (should (eq #'revert-buffer (key-binding (kbd "g")))))
         (let ((pichat-session-manager-preview-max-entries 1))
           (pichat-session-manager--render-preview session (list :entries entries)))
         (with-current-buffer pichat-session-manager-preview-buffer-name

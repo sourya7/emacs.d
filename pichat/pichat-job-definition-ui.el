@@ -20,28 +20,26 @@
     (define-key map (kbd "RET") #'push-button)
     (define-key map (kbd "TAB") #'forward-button)
     (define-key map (kbd "<backtab>") #'backward-button)
-    (define-key map (kbd "g") #'pichat-job-definition-ui-refresh)
+    (define-key map (kbd "g") #'revert-buffer)
     map))
 
 (define-derived-mode pichat-job-definition-ui-mode pichat-view-mode "PiChat-Job-Files"
-  "Read authored job files; importing and running are separate operations.")
-
-(defvar pichat-job-definition-diagnostics-mode-map
-  (let ((map (make-sparse-keymap)))
-    (set-keymap-parent map pichat-job-definition-ui-mode-map)
-    (define-key map (kbd "g") #'pichat-job-definition-ui--render-diagnostics)
-    map))
+  "Read authored job files; importing and running are separate operations."
+  (setq-local revert-buffer-function
+              (lambda (&rest _) (pichat-job-definition-ui-refresh))))
 
 (define-derived-mode pichat-job-definition-diagnostics-mode
   pichat-job-definition-ui-mode "PiChat Job File Diagnostics"
-  "Inspect a cached discovery snapshot; g redraws without reading files.")
+  "Redraw cached discovery diagnostics without reading job files."
+  (setq-local revert-buffer-function
+              (lambda (&rest _) (pichat-job-definition-ui--render-diagnostics))))
 
 (defvar pichat-job-definitions-mode-map
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map tabulated-list-mode-map)
     (define-key map (kbd "RET") #'pichat-job-definition-preview)
     (define-key map (kbd "D") #'pichat-job-definition-diagnostics)
-    (define-key map (kbd "g") #'pichat-job-definition-ui-refresh)
+    (define-key map (kbd "g") #'revert-buffer)
     (define-key map (kbd "q") #'pichat-view-quit)
     map))
 
@@ -475,7 +473,6 @@ STORE names after-run jobs; without it the field shows the saved job ID."
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map pichat-job-definition-ui-mode-map)
     (define-key map (kbd "q") #'pichat-job-definition-inspector-quit)
-    (define-key map (kbd "g") #'pichat-job-definition-ui--render-inspector)
     (define-key map (kbd "TAB") #'pichat-jobs-detail-tab)
     (define-key map (kbd "<tab>") #'pichat-jobs-detail-tab)
     map))
@@ -485,6 +482,8 @@ STORE names after-run jobs; without it the field shows the saved job ID."
   "Inspect a cached authored import; q returns to the unchanged staged menu.
 Technical details disclose the exact cached capture.
 This view never recaptures."
+  (setq-local revert-buffer-function
+              (lambda (&rest _) (pichat-job-definition-ui--render-inspector)))
   (setq-local truncate-lines nil truncate-partial-width-windows nil)
   (visual-line-mode 1))
 

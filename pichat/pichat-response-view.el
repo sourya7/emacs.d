@@ -453,7 +453,7 @@ Leave the current snapshot untouched on a boundary or failure."
 (defvar pichat-response-view-mode-map
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map pichat-view-mode-map)
-    (define-key map (kbd "g") #'pichat-response-view-refresh)
+    (define-key map (kbd "g") #'revert-buffer)
     (define-key map (kbd "n") #'pichat-response-view-next)
     (define-key map (kbd "p") #'pichat-response-view-previous)
     (define-key map (kbd "t") #'pichat-response-view-return-to-origin)
@@ -464,6 +464,8 @@ Leave the current snapshot untouched on a boundary or failure."
 (define-derived-mode pichat-response-view-mode pichat-view-mode
   "PiChat-Response"
   "Read-only rendered view of one settled canonical assistant response."
+  (setq-local revert-buffer-function
+              (lambda (&rest _) (pichat-response-view-refresh)))
   (setq-local truncate-lines nil)
   (visual-line-mode 1)
   (pichat-response-view-install-faces))

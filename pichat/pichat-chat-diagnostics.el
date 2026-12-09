@@ -89,7 +89,7 @@ command is not safe."
 
 (defvar pichat-diagnostics-mode-map
   (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "g") #'pichat-diagnostics-refresh)
+    (define-key map (kbd "g") #'revert-buffer)
     (define-key map (kbd "TAB") #'pichat-diagnostics-toggle-section)
     (define-key map (kbd "<tab>") #'pichat-diagnostics-toggle-section)
     (define-key map (kbd "RET") #'pichat-diagnostics-toggle-section)
@@ -129,7 +129,9 @@ Related standalone commands (explicit side effects, never run by this report):
 `pichat-diagnostics-open-interactive-pi' starts a separate setup terminal;
 `pichat-diagnostics-probe-pi' starts a version probe, reporting only in
  the echo area and *Messages*, not this report.
-\n\\{pichat-diagnostics-mode-map}")
+\n\\{pichat-diagnostics-mode-map}"
+  (setq-local revert-buffer-function
+              (lambda (&rest _) (pichat-diagnostics-refresh))))
 
 (defun pichat-chat-diagnostics--session (&optional session)
   "Resolve SESSION, honoring inspector ownership before ordinary context.

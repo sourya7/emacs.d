@@ -218,7 +218,7 @@ of the same saved session file match.  Reading never starts Jobs execution."
     (define-key map (kbd "<") #'pichat-sessions-first-entry)
     (define-key map (kbd ">") #'pichat-sessions-last-entry)
     (define-key map (kbd "v") #'pichat-sessions-preview-branch-at-point)
-    (define-key map (kbd "g") #'pichat-sessions-list-refresh)
+    (define-key map (kbd "g") #'revert-buffer)
     (define-key map (kbd "d") #'pichat-sessions-show-details-at-point)
     (define-key map (kbd "b") #'pichat-sessions-browse-files)
     (define-key map (kbd "q") #'pichat-sessions-return-to-chat)
@@ -260,6 +260,8 @@ in the current chat, C-u f forks in a new chat, v previews, d shows details,
 C clones the active branch, b browses saved sessions, q returns to chat,
 and ? describes the complete mode bindings.
 TAB folds branches, F cycles filters, / searches, and g refreshes history."
+  (setq-local revert-buffer-function
+              (lambda (&rest _) (pichat-sessions-list-refresh)))
   (setq-local truncate-lines t)
   (setq-local bookmark-make-record-function
               #'pichat-sessions--bookmark-make-record)

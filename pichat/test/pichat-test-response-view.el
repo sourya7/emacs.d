@@ -73,7 +73,7 @@
     (should visual-line-mode)
     (should-not truncate-lines)
     (should (eq (lookup-key pichat-response-view-mode-map (kbd "g"))
-                #'pichat-response-view-refresh))
+                #'revert-buffer))
     (should (eq (lookup-key pichat-response-view-mode-map (kbd "n"))
                 #'pichat-response-view-next))
     (should (eq (lookup-key pichat-response-view-mode-map (kbd "p"))

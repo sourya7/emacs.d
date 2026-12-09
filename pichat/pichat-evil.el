@@ -17,20 +17,15 @@
 
 (defvar pichat-job-definitions-mode-map)
 (defvar pichat-job-definition-ui-mode-map)
-(defvar pichat-job-definition-diagnostics-mode-map)
 (defvar pichat-job-definition-inspector-mode-map)
 (declare-function pichat-job-definition-inspector-quit "pichat-job-definition-ui" ())
-(declare-function pichat-job-definition-ui--render-inspector "pichat-job-definition-ui" ())
 (declare-function pichat-job-definition-diagnostics "pichat-job-definition-ui" ())
-(declare-function pichat-job-definition-ui--render-diagnostics "pichat-job-definition-ui" ())
 (declare-function pichat-job-definition-preview "pichat-job-definition-ui" (&optional record))
-(declare-function pichat-job-definition-ui-refresh "pichat-job-definition-ui" ())
 (defvar pichat-jobs-mode-map)
 (defvar pichat-job-composer-review-mode-map)
 (declare-function pichat-job-composer-inspection-return "pichat-jobs" ())
 (defvar pichat-jobs-detail-mode-map)
 (declare-function pichat-jobs-preview "pichat-jobs" ())
-(declare-function pichat-jobs-refresh "pichat-jobs" ())
 (declare-function pichat-jobs-details "pichat-jobs" ())
 (declare-function pichat-jobs-toggle "pichat-jobs" ())
 (declare-function pichat-jobs-run "pichat-jobs" ())
@@ -42,7 +37,6 @@
 (declare-function pichat-jobs-unmark "pichat-jobs" ())
 (declare-function pichat-jobs-unmark-all "pichat-jobs" ())
 (declare-function pichat-jobs-delete-marked "pichat-jobs" ())
-(declare-function pichat-jobs-detail-refresh "pichat-jobs" ())
 (declare-function pichat-jobs-actions "pichat-jobs" ())
 (declare-function pichat-jobs-detail-tab "pichat-jobs" ())
 (declare-function pichat-jobs-copy-response "pichat-jobs" ())
@@ -157,13 +151,13 @@ remain in their original mode maps."
     (kbd "k") #'pichat-sessions-previous-entry
     (kbd "z a") #'pichat-sessions-toggle-fold-at-point
     (kbd "z v") #'pichat-sessions-preview-branch-at-point
-    (kbd "g r") #'pichat-sessions-list-refresh)
+    (kbd "g r") #'revert-buffer)
   (evil-define-key* 'normal pichat-session-manager-mode-map
     (kbd "g a") #'pichat-session-manager-actions
     (kbd "q") #'pichat-session-manager-quit
     (kbd "RET") #'pichat-session-manager-open-chat
     (kbd "z v") #'pichat-session-manager-toggle-preview
-    (kbd "g r") #'pichat-session-manager-refresh
+    (kbd "g r") #'revert-buffer
     (kbd "g c") #'pichat-session-manager-new
     (kbd "g C") #'pichat-session-manager-new-in-scope
     (kbd "g L") #'pichat-session-manager-launch
@@ -176,13 +170,13 @@ remain in their original mode maps."
   (evil-define-key* 'normal pichat-session-manager-preview-mode-map
     (kbd "z e") #'pichat-session-manager-preview-toggle-expand
     (kbd "q") #'pichat-session-manager-preview-quit
-    (kbd "g r") #'pichat-session-manager-preview-refresh)
+    (kbd "g r") #'revert-buffer)
   (evil-define-key* 'normal pichat-transcript-view-mode-map
     (kbd "z a") #'pichat-transcript-view-toggle)
   ;; Callers enable the component after their major mode has selected Normal.
   (add-hook 'pichat-transcript-view-mode-hook #'evil-normalize-keymaps)
   (evil-define-key* 'normal pichat-diagnostics-mode-map
-    (kbd "g r") #'pichat-diagnostics-refresh
+    (kbd "g r") #'revert-buffer
     (kbd "TAB") #'pichat-diagnostics-toggle-section
     (kbd "<tab>") #'pichat-diagnostics-toggle-section
     (kbd "RET") #'pichat-diagnostics-toggle-section
@@ -198,7 +192,7 @@ remain in their original mode maps."
                  (bound-and-true-p evil-local-mode))
         (evil-normalize-keymaps))))
   (evil-define-key* 'normal pichat-response-view-mode-map
-    (kbd "g r") #'pichat-response-view-refresh
+    (kbd "g r") #'revert-buffer
     (kbd "]r") #'pichat-response-view-next
     (kbd "[r") #'pichat-response-view-previous)
   (with-eval-after-load 'pichat-jobs
@@ -208,7 +202,7 @@ remain in their original mode maps."
       (kbd "TAB") #'pichat-jobs-toggle
       (kbd "<tab>") #'pichat-jobs-toggle
       (kbd "z v") #'pichat-jobs-preview
-      (kbd "g r") #'pichat-jobs-refresh
+      (kbd "g r") #'revert-buffer
       (kbd "g c") #'pichat-job-new
       (kbd "g i") #'pichat-job-definitions
       (kbd "g x") #'pichat-jobs-run
@@ -231,7 +225,7 @@ remain in their original mode maps."
       (kbd "<backtab>") #'backward-button
       (kbd "S-TAB") #'backward-button
       (kbd "S-<tab>") #'backward-button
-      (kbd "g r") #'pichat-jobs-detail-refresh
+      (kbd "g r") #'revert-buffer
       (kbd "g a") #'pichat-jobs-actions
       (kbd "g y") #'pichat-jobs-copy-response))
   (with-eval-after-load 'pichat-job-definition-ui
@@ -239,20 +233,17 @@ remain in their original mode maps."
       (kbd "RET") #'pichat-job-definition-preview
       (kbd "q") #'pichat-view-quit
       (kbd "g D") #'pichat-job-definition-diagnostics
-      (kbd "g r") #'pichat-job-definition-ui-refresh)
-    (evil-define-key* 'normal pichat-job-definition-diagnostics-mode-map
-      (kbd "g r") #'pichat-job-definition-ui--render-diagnostics)
+      (kbd "g r") #'revert-buffer)
     (evil-define-key* 'normal pichat-job-definition-inspector-mode-map
       (kbd "TAB") #'pichat-jobs-detail-tab
       (kbd "<tab>") #'pichat-jobs-detail-tab
-      (kbd "q") #'pichat-job-definition-inspector-quit
-      (kbd "g r") #'pichat-job-definition-ui--render-inspector)
+      (kbd "q") #'pichat-job-definition-inspector-quit)
     (evil-define-key* 'normal pichat-job-definition-ui-mode-map
       (kbd "RET") #'push-button
       (kbd "TAB") #'forward-button
       (kbd "<tab>") #'forward-button
       (kbd "<backtab>") #'backward-button
-      (kbd "g r") #'pichat-job-definition-ui-refresh))
+      (kbd "g r") #'revert-buffer))
   (with-eval-after-load 'pichat-artifact-result
     (evil-define-key* 'normal pichat-artifact-result-mode-map
       (kbd "s") #'pichat-artifact-result-share

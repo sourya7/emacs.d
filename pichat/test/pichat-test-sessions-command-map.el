@@ -20,7 +20,7 @@
              ("M-p" . pichat-sessions-previous-branch-segment)
              ("/" . pichat-sessions-search)
              ("F" . pichat-sessions-cycle-filter)
-             ("g" . pichat-sessions-list-refresh)
+             ("g" . revert-buffer)
              ("d" . pichat-sessions-show-details-at-point)
              ("C" . pichat-sessions-clone-current)
              ("b" . pichat-sessions-browse-files)

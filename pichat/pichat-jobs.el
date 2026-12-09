@@ -619,7 +619,7 @@ Keeps files not named by a digest and files modified in the last hour."
     (define-key map (kbd "u") #'pichat-jobs-unmark)
     (define-key map (kbd "U") #'pichat-jobs-unmark-all)
     (define-key map (kbd "x") #'pichat-jobs-delete-marked)
-    (define-key map (kbd "g") #'pichat-jobs-refresh)
+    (define-key map (kbd "g") #'revert-buffer)
     map))
 (define-derived-mode pichat-jobs-mode tabulated-list-mode "PiChat Jobs"
   "Inspect saved jobs and individual attempts; browsing never executes work.
@@ -633,6 +633,8 @@ In Runs, \\[pichat-jobs-mark] marks a run with its whole run chain for deletion,
 \\[pichat-jobs-actions] m marks old runs (`pichat-jobs-mark-old-runs').
 \\[pichat-jobs-release-reservation] releases an uncertain run's scheduling
 reservation after a nonempty inspection note.  With Evil, use g R."
+  (setq-local revert-buffer-function
+              (lambda (&rest _) (pichat-jobs-refresh)))
   (setq-local pichat-view-display-category 'pichat-jobs)
   (setq tabulated-list-padding 1)
   ;; Keep native sortable column headings above the rows, with the compact
@@ -1666,7 +1668,7 @@ group adds view commands; it is offered even when no row is at point."
     (define-key map (kbd "<backtab>") #'backward-button)
     (define-key map (kbd "S-TAB") #'backward-button)
     (define-key map (kbd "S-<tab>") #'backward-button)
-    (define-key map (kbd "g") #'pichat-jobs-detail-refresh)
+    (define-key map (kbd "g") #'revert-buffer)
     (define-key map (kbd "a") #'pichat-jobs-actions)
     (define-key map (kbd "w") #'pichat-jobs-copy-response)
     map))
@@ -1674,6 +1676,8 @@ group adds view commands; it is offered even when no row is at point."
   "Read-only cached job/run details with contextual commands.
 \\<pichat-jobs-detail-mode-map>\\[pichat-jobs-actions] opens Actions.
 With Evil Normal state, use g a."
+  (setq-local revert-buffer-function
+              (lambda (&rest _) (pichat-jobs-detail-refresh)))
   (setq-local truncate-lines nil truncate-partial-width-windows nil)
   (visual-line-mode 1)
   (pichat-response-view-install-faces))

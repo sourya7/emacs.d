@@ -670,7 +670,7 @@ Construction rejection is presented by the shared view, never a runtime notice."
         pichat-session-manager--preview-runtime-id nil))
 
 (defun pichat-session-manager-toggle-preview (&optional session)
-  "Toggle a side preview of SESSION's active branch.
+  "Toggle a preview of SESSION's active branch.
 SESSION defaults to the runtime at point."
   (interactive)
   (if (pichat-session-manager--preview-window-live-p)
@@ -685,8 +685,10 @@ SESSION defaults to the runtime at point."
       ;; A previous expanded layout is stale once its preview window is gone.
       (setq pichat-session-manager--preview-window-configuration nil)
       (setq pichat-session-manager--preview-window
-            (display-buffer-in-side-window
-             buffer '((side . right) (slot . 1) (window-width . 0.45))))
+            (display-buffer
+             buffer '(display-buffer-in-side-window
+                      (category . pichat-preview)
+                      (side . right) (slot . 1) (window-width . 0.45))))
       (if session
           (progn
             ;; The open pane follows the selected row.  Return to the
@@ -715,7 +717,7 @@ restoring it when the expanded window no longer shows the preview."
           (set-window-point pichat-session-manager--preview-window point))))))
 
 (defun pichat-session-manager-preview-toggle-expand ()
-  "Toggle between the side preview and an expanded regular window."
+  "Toggle between the preview's original layout and an expanded window."
   (interactive)
   (let ((manager pichat-session-manager-preview--manager-buffer))
     (unless (buffer-live-p manager)
@@ -730,8 +732,11 @@ restoring it when the expanded window no longer shows the preview."
                (buffer (window-buffer window))
                (point (window-point window))
                (configuration (current-window-configuration)))
-          (delete-window window)
-          (set-window-buffer (selected-window) buffer)
+          (if (window-parameter window 'window-side)
+              (progn
+                (delete-window window)
+                (set-window-buffer (selected-window) buffer))
+            (select-window window))
           (delete-other-windows)
           (set-window-point (selected-window) point)
           (setq pichat-session-manager--preview-window (selected-window)

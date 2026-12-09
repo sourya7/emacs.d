@@ -955,7 +955,7 @@
         (pichat-register-session session)
         (cl-letf (((symbol-function 'pop-to-buffer) (lambda (&rest _args) nil))
                   ((symbol-function 'pichat-session-alive-p) (lambda (_s) t))
-                  ((symbol-function 'display-buffer-in-side-window)
+                  ((symbol-function 'display-buffer)
                    (lambda (preview _action)
                      (set-window-buffer (selected-window) preview)
                      (selected-window)))
@@ -1100,13 +1100,41 @@
           (with-current-buffer manager
             (pichat-session-manager-toggle-preview)))
         (let ((preview (get-buffer pichat-session-manager-preview-buffer-name)))
-          (should (get-buffer-window preview))
-          (select-window (get-buffer-window preview))
+          (let ((window (get-buffer-window preview)))
+            (should (window-live-p window))
+            (should (eq 'right (window-parameter window 'window-side)))
+            (should (eql 1 (window-parameter window 'window-slot)))
+            (should (eq manager (window-buffer (selected-window))))
+            (select-window window))
           (with-current-buffer preview
             (pichat-session-manager-preview-quit))
+          (should-not (get-buffer-window preview))
           (should (eq manager (window-buffer (selected-window))))
           (with-current-buffer manager
             (should-not pichat-session-manager--preview-window)))))))
+
+(ert-deftest pichat-session-manager-preview-category-allows-same-window ()
+  (pichat-test-with-clean-state
+    (save-window-excursion
+      (delete-other-windows)
+      (let ((manager (get-buffer-create pichat-session-manager-buffer-name))
+            (display-buffer-alist
+             '(((category . pichat-preview) display-buffer-same-window))))
+        (switch-to-buffer manager)
+        (pichat-session-manager-mode)
+        (let ((window (selected-window))
+              (session (pichat-session-make :name "Previewed" :state 'stopped)))
+          (pichat-session-manager-toggle-preview session)
+          (let ((preview (get-buffer pichat-session-manager-preview-buffer-name)))
+            (should (eq window (get-buffer-window preview)))
+            (should (one-window-p))
+            (with-current-buffer preview
+              (should (string-prefix-p "Previewed\n" (buffer-string)))
+              (pichat-session-manager-preview-toggle-expand)
+              (pichat-session-manager-preview-toggle-expand)
+              (pichat-session-manager-preview-quit))
+            (should (eq manager (window-buffer window)))
+            (should-not (get-buffer-window preview))))))))
 
 (ert-deftest pichat-session-manager-preview-expansion-restores-layout ()
   (pichat-test-with-clean-state
@@ -1235,7 +1263,7 @@
                          (lambda (&rest _args) nil))
                         ((symbol-function 'pichat-session-alive-p)
                          (lambda (_s) nil))
-                        ((symbol-function 'display-buffer-in-side-window)
+                        ((symbol-function 'display-buffer)
                          (lambda (preview _action)
                            (set-window-buffer (selected-window) preview)
                            (selected-window)))
@@ -1268,7 +1296,7 @@
         (cl-letf (((symbol-function 'pop-to-buffer) (lambda (&rest _args) nil))
                   ((symbol-function 'pichat-session-alive-p) (lambda (_s) t))
                   ((symbol-function 'pichat-rpc-cancel-request) #'ignore)
-                  ((symbol-function 'display-buffer-in-side-window)
+                  ((symbol-function 'display-buffer)
                    (lambda (preview _action)
                      (set-window-buffer (selected-window) preview)
                      (selected-window)))

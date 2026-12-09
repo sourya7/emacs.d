@@ -87,7 +87,9 @@ RELATED names any parent views the action explicitly leaves."
   "Base keymap for read-only PiChat views.")
 
 (define-derived-mode pichat-view-mode special-mode "PiChat-View"
-  "Base major mode for read-only PiChat views.")
+  "Base major mode for read-only PiChat views.
+
+\\{pichat-view-mode-map}")
 
 (provide 'pichat-view)
 ;;; pichat-view.el ends here

@@ -14,9 +14,9 @@
 (require 'pichat-tool-enrichment)
 
 (defcustom pichat-shell-presentation-enable-compilation-rerun nil
-  "When non-nil, allow explicit shell-command reruns via `compilation-start'.
-Reruns execute in Emacs's host environment and current `default-directory';
-they are never sent through Pi RPC and do not inherit Pi container/SSH setup."
+  "Whether to offer shell command reruns in a compilation buffer.
+Reruns use Emacs's host environment and `default-directory', not the
+runtime's container or SSH environment."
   :type 'boolean
   :group 'pichat)
 

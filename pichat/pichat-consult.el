@@ -102,12 +102,14 @@ The archive query protocol limits this value to the inclusive range 1..200."
 
 (define-derived-mode pichat-consult-preview-mode pichat-view-mode
   "PiChat-Search-Preview"
-  "Display a bounded, immutable archive session preview."
+  "Preview a saved session file without switching the runtime's source.
+
+\\{pichat-consult-preview-mode-map}"
   (setq-local truncate-lines nil))
 
 (defun pichat-consult-available-p ()
-  "Return non-nil when Consult UI and Node.js are available.
-This does not assert that the active Pi process has an archive capability."
+  "Return non-nil if Consult and Node.js are available.
+This does not check whether the active runtime offers an archive capability."
   (and (or (featurep 'consult) (require 'consult nil t))
        (fboundp 'consult--read)
        (fboundp 'consult--async-pipeline)

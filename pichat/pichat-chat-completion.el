@@ -51,7 +51,8 @@
 
 (defun pichat-chat-completion--current-request-p
     (session source-generation source-key sequence)
-  "Return non-nil when callback context still identifies the current request."
+  "Return non-nil if the slash command request still matches.
+Match the runtime SESSION, SOURCE-GENERATION, SOURCE-KEY and request SEQUENCE."
   (and (eq session pichat-chat-completion--session)
        (equal source-generation
               pichat-chat-completion--source-generation)
@@ -61,7 +62,9 @@
 (defun pichat-chat-completion--accept-success
     (buffer session source-generation source-key sequence commands
             response-session)
-  "Accept COMMANDS when their captured context is still current."
+  "Set slash COMMANDS in BUFFER if the reply is still current.
+Match SESSION, SOURCE-GENERATION, SOURCE-KEY and request SEQUENCE against
+BUFFER's request, and require RESPONSE-SESSION to match SESSION."
   (when (and (buffer-live-p buffer) (eq session response-session))
     (with-current-buffer buffer
       (when (pichat-chat-completion--current-request-p
@@ -74,7 +77,9 @@
 (defun pichat-chat-completion--accept-failure
     (buffer session source-generation source-key sequence response
             response-session)
-  "Record failed command RESPONSE when its captured context is still current."
+  "Record a failed slash command RESPONSE in BUFFER if it is still current.
+Match SESSION, SOURCE-GENERATION, SOURCE-KEY and request SEQUENCE against
+BUFFER's request, and require RESPONSE-SESSION to match SESSION."
   (when (and (buffer-live-p buffer) (eq session response-session))
     (with-current-buffer buffer
       (when (pichat-chat-completion--current-request-p

@@ -110,8 +110,9 @@ an explicit display function instead of using this default."
       (file-name-as-directory (expand-file-name (project-root project))))))
 
 (defun pichat--scope-for-directory (&optional directory force-global target-id)
-  "Return transport-qualified (KEY CWD LABEL) for DIRECTORY.
-When FORCE-GLOBAL is non-nil, use the selected target's global scope."
+  "Return the owner scope (KEY CWD LABEL) for DIRECTORY and TARGET-ID.
+DIRECTORY defaults to `default-directory'.  TARGET-ID can be a target
+identifier or a transport.  FORCE-GLOBAL skips project scope lookup."
   (let* ((directory (or directory default-directory))
          (transport (if (pichat-transport-p target-id)
                         target-id
@@ -313,7 +314,8 @@ session over the global `pichat-current-session'."
           nil)))))
 
 (defun pichat--preferred-session-for-exact-scope (scope &optional launch-options)
-  "Return the live preferred runtime for exact SCOPE, creating it if needed."
+  "Return the live preferred runtime for owner SCOPE.
+If none exists, start it with LAUNCH-OPTIONS."
   (pcase-let ((`(,key ,cwd ,label) scope))
     (pichat--reject-restarting-preferred-scope key)
     (let ((session (gethash key pichat--sessions-by-scope)))
@@ -687,8 +689,8 @@ tools that added.  A failed probe cancels the launch with a message."
     nil))
 
 (defun pichat--verify-launch-mcp (profile directory continue)
-  "Check PROFILE's preset MCP baseline at its destination, then call CONTINUE.
-Pass the destination catalogue to runtime startup for access-route discovery."
+  "Check MCP tool availability for launch PROFILE from DIRECTORY.
+On success call CONTINUE with no arguments."
   (let* ((destination (pichat--launch-destination profile directory))
          (scope (car destination))
          (transport (cdr destination))
@@ -1021,7 +1023,8 @@ provider represented in MODELS."
             (and pattern (list pattern)))))
 
 (defun pichat--list-models-async (search callback &optional directory target)
-  "List Pi models through TARGET in DIRECTORY, then call CALLBACK."
+  "List Pi models matching SEARCH through TARGET from DIRECTORY.
+Call CALLBACK with the resulting model list."
   (let* ((directory (or directory pichat--model-list-directory))
          (target (or target pichat--model-list-target))
          (emacs-cwd (file-name-as-directory
@@ -1439,7 +1442,9 @@ Return a name without changing state."
     chosen))
 
 (defun pichat--launch-read-preset (prompt initial history)
-  "Read a named preset or default policy with descriptions."
+  "Read a named preset or default policy with descriptions.
+Use PROMPT, start from INITIAL and record choices in HISTORY.  If the
+choice changes, clear Tools customization and the model override."
   (let* ((scope (transient-scope))
          (chosen (pichat--read-configuration-preset
                   prompt initial (plist-get scope :tool-selection) t history)))
@@ -2414,8 +2419,8 @@ or a changed runtime ignores the result."
 ;;;###autoload
 (defun pichat (&optional launch-menu)
   "Open a PiChat chat buffer for the current project or global scope.
-Without a prefix argument, reuse the preferred persistent/default-model runtime.
-With a prefix argument, open `pichat-launch' instead."
+Reuse the preferred runtime if suitable, or start a persistent runtime.
+With a prefix argument, or non-nil LAUNCH-MENU, open `pichat-launch' instead."
   (interactive "P")
   (if launch-menu
       (pichat-launch)

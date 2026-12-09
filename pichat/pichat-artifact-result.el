@@ -93,7 +93,10 @@ Copy remains available while a run is active or its origin has changed."
   "s" #'pichat-artifact-result-share
   "w" #'pichat-artifact-result-copy-report)
 (define-derived-mode pichat-artifact-result-mode pichat-view-mode
-  "PiChat-Code-Result" "Read-only result of an explicit code run.")
+  "PiChat-Code-Result"
+  "Read the result of running a code block.
+
+\\{pichat-artifact-result-mode-map}")
 
 (provide 'pichat-artifact-result)
 ;;; pichat-artifact-result.el ends here

@@ -90,7 +90,10 @@ it need not represent a live RPC process.")
 (defvar-local pichat-artifact-runner--artifact-runtime-path nil)
 
 (define-derived-mode pichat-artifact-runner-result-mode pichat-artifact-result-mode
-  "PiChat-Code-Run" "Read-only output from an explicit code subprocess.")
+  "PiChat-Code-Run"
+  "Read the output and exit status of a code block run in a subprocess.
+
+\\{pichat-artifact-runner-result-mode-map}")
 
 (defun pichat-artifact-runner-select (language)
   "Return runner spec for LANGUAGE, prompting for unknown or missing language."
@@ -362,7 +365,8 @@ it need not represent a live RPC process.")
                      (format "output capture failed: %s" (error-message-string err))))))))
 
 (defun pichat-artifact-runner--filter (process output)
-  "Keep a bounded view preview and spool output truncated in either report or view."
+  "Record PROCESS OUTPUT for the preview and shareable result.
+Keep both bounded and spool output if either exceeds its limit."
   (when (buffer-live-p (process-buffer process))
     (with-current-buffer (process-buffer process)
       (when (and (eq pichat-artifact-runner--status 'running)
@@ -499,7 +503,8 @@ responsibility for executable checks, resource limits, and cancellation."
       (funcall (plist-get (cdr spec) :start) code directory session spec))))
 
 (defun pichat-artifact-runner--elisp (code directory session _spec)
-  "Run CODE in Emacs, rejecting a remote SESSION."
+  "Run CODE in Emacs with DIRECTORY as its working directory.
+Reject the operation if SESSION uses SSH."
   (pcase-let ((`(,transport ,_cwd ,_emacs-cwd)
                (pichat-artifact-runner--context directory session)))
     (when (eq (pichat-transport-kind transport) 'ssh)
@@ -507,14 +512,18 @@ responsibility for executable checks, resource limits, and cancellation."
     (pichat-artifact-elisp-run code directory)))
 
 (defun pichat-artifact-runner--script (code directory session spec)
-  "Run CODE as a script described by SPEC."
+  "Run CODE in DIRECTORY with the interpreter described by SPEC.
+Use SESSION to resolve the execution target and working directory."
   (pcase-let ((`(,transport ,cwd ,emacs-cwd)
                (pichat-artifact-runner--context directory session)))
     (pichat-artifact-runner--run-process code cwd emacs-cwd transport session spec)))
 
 (defun pichat-artifact-runner--run-process (code cwd emacs-cwd transport session spec
                                                 &optional plan)
-  "Run CODE with SPEC on TRANSPORT; PLAN optionally supplies argv and hooks."
+  "Run CODE using runner SPEC on TRANSPORT in runtime directory CWD.
+EMACS-CWD is the corresponding host directory.  SESSION is the runtime
+that supplied the code.  Optional PLAN can override process arguments
+and supply lifecycle hooks."
   (let* ((origin (current-buffer))
          (token (pichat-artifact-result-source-token origin))
          (executable (pichat-artifact-runner--executable

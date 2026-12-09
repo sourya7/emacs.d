@@ -800,7 +800,8 @@ CALLBACK receives normalized data.  ERROR-CALLBACK receives a structured error."
        (plist-get capability :runtime-cwd)))))
 
 (defun pichat-archive--discovery-current-p (token session process buffer)
-  "Return non-nil when discovery TOKEN still owns its initiating context."
+  "Return non-nil if discovery TOKEN still belongs to BUFFER and SESSION.
+PROCESS must still be live and belong to SESSION."
   (and (= token pichat-archive--discovery-sequence)
        (buffer-live-p buffer)
        (eq process (pichat-session-process session))
@@ -816,7 +817,9 @@ CALLBACK receives normalized data.  ERROR-CALLBACK receives a structured error."
 
 (defun pichat-archive--discover-standalone
     (buffer callback unavailable-callback)
-  "Discover configured standalone archive capability for initiating BUFFER."
+  "Discover standalone archive capability for initiating BUFFER.
+Pass the capability to CALLBACK or an availability failure plist to
+UNAVAILABLE-CALLBACK.  Return the discovery token."
   (let ((token (cl-incf pichat-archive--discovery-sequence))
         (finished nil)
         status-process cancel-function)

@@ -676,7 +676,8 @@ Header properties let a caller implement disclosure without chat-local state."
                    1))))))
 
 (defun pichat-render--logical-fragment (fragment key previous-text desired-newlines)
-  "Label nonempty FRAGMENT with KEY and separate it from PREVIOUS-TEXT."
+  "Label nonempty FRAGMENT with KEY and separate it from PREVIOUS-TEXT.
+DESIRED-NEWLINES is the minimum number of newlines at the boundary."
   (unless (string-empty-p (pichat-render-fragment-text fragment))
     (let ((fragment (pichat-render--wrap-properties
                      fragment (list 'pichat-logical-key key)))
@@ -755,9 +756,10 @@ EXPANDED controls child visibility.  No leading separator is included."
     (nreverse records)))
 
 (defun pichat-render-logical-strings (transcript &optional context)
-  "Return stable logical rendered records for TRANSCRIPT.
-Canonical and logical rendering consume the same presentation sequence, and
-concatenating every returned `:text' exactly equals `pichat-render-canonical'."
+  "Return rendered records with stable logical keys for TRANSCRIPT.
+CONTEXT supplies presentation settings.  Concatenating the records'
+`:text' fields gives the same text as `pichat-render-canonical' with that
+context."
   (let ((context (or context (pichat-render-default-context))))
     (mapcar
      (lambda (record)

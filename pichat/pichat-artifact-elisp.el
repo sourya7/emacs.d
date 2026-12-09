@@ -43,7 +43,8 @@ TEXT is a function to call when capturing is complete; WRITER is suitable for
               (kill-buffer buffer))))))
 
 (defun pichat-artifact-elisp--evaluate (code directory origin token)
-  "Evaluate CODE in this Emacs and return a result tied to ORIGIN and TOKEN."
+  "Evaluate CODE in Emacs with DIRECTORY as the working directory.
+Return a result associated with buffer ORIGIN and its source TOKEN."
   (let* ((scratch (generate-new-buffer " *PiChat Elisp eval*"))
          (output (pichat-artifact-elisp--collector
                   (max 0 pichat-artifact-elisp-output-limit)))
@@ -118,7 +119,10 @@ TEXT is a function to call when capturing is complete; WRITER is suitable for
            (or (pichat-artifact-elisp--outcome-text result) ""))))
 
 (define-derived-mode pichat-artifact-elisp-result-mode pichat-artifact-result-mode
-  "PiChat-Elisp-Result" "Read-only result of an explicit in-process Elisp run.")
+  "PiChat-Elisp-Result"
+  "Read the result of evaluating an Emacs Lisp block in this Emacs.
+
+\\{pichat-artifact-elisp-result-mode-map}")
 
 (defun pichat-artifact-elisp-run (code directory &optional origin)
   "Evaluate CODE in this Emacs, with DIRECTORY as cwd, from ORIGIN chat.

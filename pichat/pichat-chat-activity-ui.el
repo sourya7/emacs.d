@@ -59,10 +59,8 @@
 
 (defun pichat-chat-activity-ui--state-extends-evidence-p
     (state tool-ids tool-source-keys)
-  "Return non-nil when STATE only grows into the supplied tool evidence.
-Source positions remain stable while a streaming tool's provisional ID is
-replaced by its durable Pi tool-call ID.  Older states without source evidence
-retain the prior tool-ID compatibility rule."
+  "Return non-nil if the supplied tool evidence extends STATE.
+Compare TOOL-SOURCE-KEYS, or compare TOOL-IDS if STATE has no source keys."
   (if (plist-member state :tool-source-keys)
       (pichat-chat-activity-ui--tool-ids-extend-p
        (plist-get state :tool-source-keys) tool-source-keys)
@@ -78,8 +76,7 @@ retain the prior tool-ID compatibility rule."
 (defun pichat-chat-activity-ui--compatible-live-state
     (view-states generation group)
   "Return the unique compatible (KEY . STATE) for live GROUP, or nil.
-Direct anchor matches take precedence.  The bounded fallback by stable tool
-source positions handles provisional-to-durable tool-ID refinement."
+Search VIEW-STATES for GENERATION, preferring matches at GROUP's anchors."
   (let* ((anchor (pichat-activity-group-anchor group))
          (live-key
           (pichat-chat-activity-ui-live-view-key generation anchor))
@@ -109,9 +106,9 @@ source positions handles provisional-to-durable tool-ID refinement."
 
 (defun pichat-chat-activity-ui--live-explicit-view
     (view-states generation group)
-  "Return the explicit live view for GROUP without mutating VIEW-STATES.
-A live group may only extend its prior source evidence.  A source-anchored
-choice also follows thought-only activity when it gains its first tool."
+  "Return the explicit view for live GROUP in GENERATION.
+Read but do not change VIEW-STATES.  A choice anchored by source position
+can follow a thought-only group when it gains its first tool."
   (when-let* ((entry (pichat-chat-activity-ui--compatible-live-state
                      view-states generation group)))
     (plist-get (cdr entry) :view)))
@@ -184,7 +181,8 @@ The :views value is a fresh equal-keyed hash table for this render context."
 
 (defun pichat-chat-activity-ui-format-header
     (enrichments generation group expanded _context)
-  "Return enriched header for GROUP with EXPANDED disclosure state."
+  "Return the header for GROUP in disclosure state EXPANDED.
+Look up tool presentation in ENRICHMENTS for GENERATION."
   (let ((summary
          (pichat-activity-format-summary
           group
@@ -313,9 +311,9 @@ LIVE-P and GENERATION determine each block's explicit view-state key."
 
 (defun pichat-chat-activity-ui-refresh-live-views
     (live-blocks view-states generation)
-  "Refresh compatible explicit states from committed LIVE-BLOCKS.
-Tool evidence may grow only by appending IDs.  A source-anchored thought-only
-state migrates to the durable tool anchor after the first tool appears."
+  "Carry compatible display choices forward to updated LIVE-BLOCKS.
+Update VIEW-STATES for GENERATION without carrying choices to an unrelated
+activity group."
   (maphash
    (lambda (_key block)
      (let* ((live-key (plist-get block :view-state-key))
@@ -360,7 +358,8 @@ state migrates to the durable tool anchor after the first tool appears."
 
 (defun pichat-chat-activity-ui-transfer-live-views
     (canonical-blocks view-states generation)
-  "Transfer compatible GENERATION live views to CANONICAL-BLOCKS."
+  "Copy live activity display choices to matching CANONICAL-BLOCKS.
+Read choices for GENERATION from VIEW-STATES and store the new keys there."
   (maphash
    (lambda (_key block)
      (let* ((live-key
@@ -376,7 +375,9 @@ state migrates to the durable tool anchor after the first tool appears."
 
 (defun pichat-chat-activity-ui-prune-views
     (canonical-blocks live-blocks view-states generation)
-  "Prune stale activity VIEW-STATES for current GENERATION and block tables."
+  "Prune stale activity display choices from VIEW-STATES.
+Keep choices for CANONICAL-BLOCKS and LIVE-BLOCKS, and source-anchored
+choices for the current GENERATION."
   (let ((keep (make-hash-table :test #'equal)))
     (dolist (table (list canonical-blocks live-blocks))
       (when (hash-table-p table)

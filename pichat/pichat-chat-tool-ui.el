@@ -169,7 +169,7 @@ the underlying canonical/live source text and block display state are intact."
           (setf (plist-get block :overlay) overlay))))))
 
 (defun pichat-chat-tool-ui-refresh-decorations (blocks enrichments generation)
-  "Recreate location decorations for BLOCKS in GENERATION."
+  "Recreate location decorations for BLOCKS using ENRICHMENTS for GENERATION."
   (when (hash-table-p blocks)
     (maphash (lambda (_id block)
                (pichat-chat-tool-ui-decorate-block
@@ -324,9 +324,11 @@ is a prebuilt index for this region.  Rendered text is never edited."
 
 (defun pichat-chat-tool-ui-text
     (raw status text state max-args max-output notice-format &optional enrichment)
-  "Return rendered tool text for RAW, STATUS, TEXT, and display STATE.
-ENRICHMENT enables kind-specific presentation; it is derived from RAW when
-omitted.  Complete raw values remain available through the block details UI."
+  "Render a tool block from tool call RAW, tool STATUS and output TEXT.
+STATE selects how much to display.  MAX-ARGS and MAX-OUTPUT limit the
+argument and output previews; NOTICE-FORMAT formats output truncation
+notices.  Optional ENRICHMENT supplies tool-specific presentation details.
+The block details view still offers the full arguments and output."
   (let* ((state (or state 'output))
          (enrichment
           (or enrichment

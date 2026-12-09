@@ -11,7 +11,8 @@
   :group 'pichat-artifact-runner)
 (defcustom pichat-artifact-mermaid-image
   "ghcr.io/mermaid-js/mermaid-cli/mermaid-cli:11.12.0"
-  "Pinned Mermaid CLI image. A missing image requires consent before downloading."
+  "Container image used to render Mermaid diagrams.
+If the image is missing, ask before downloading it."
   :type 'string :group 'pichat-artifact-mermaid)
 (defcustom pichat-artifact-mermaid-max-bytes (* 4 1024 1024)
   "Maximum rendered PNG bytes accepted for preview and retention."

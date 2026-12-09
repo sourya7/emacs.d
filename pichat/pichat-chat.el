@@ -5133,7 +5133,8 @@ visible block start without changing the user's disclosure choices."
 
 ;;;###autoload
 (defun pichat-chat-export-transcript-to-markdown ()
-  "Export authoritative canonical transcript data to a Markdown buffer."
+  "Open a Markdown export of the canonical transcript.
+The export excludes live output that has not settled and the unsent draft."
   (interactive)
   (unless (pichat-transcript-p pichat-chat--canonical-transcript)
     (user-error "No synchronized PiChat transcript to export"))

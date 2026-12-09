@@ -498,8 +498,8 @@ During a run, ordinary input queues as a follow-up."
   (pichat-chat-send-input "steer"))
 
 (defun pichat-chat-input-submit (record behavior &optional success failure)
-  "Transfer RECORD to one request with BEHAVIOR and completion callbacks.
-Install ownership before invoking providers, including inline providers."
+  "Submit the draft RECORD with delivery policy BEHAVIOR.
+Call SUCCESS or FAILURE, when supplied, with the corresponding response."
   (let* ((buffer (current-buffer))
          (attachments (plist-get record :attachments))
          (message (string-trim (plist-get record :text)))

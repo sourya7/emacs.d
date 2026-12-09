@@ -216,7 +216,11 @@ signalling a user error.  The predicate expires on timeout, quit or return."
       (setq waiting nil))))
 
 (defun pichat-bookmark--open (transport context file runtime-file id cwd host-cwd)
-  "Reuse or independently open the exact bookmarked Pi session."
+  "Find the runtime hosting a bookmarked Pi session or open it independently.
+TRANSPORT selects the target, and CONTEXT maps host and runtime paths.
+FILE and RUNTIME-FILE name the saved session file in Emacs and Pi,
+respectively.  ID is the Pi session ID; CWD and HOST-CWD are the runtime
+and host working directories."
   (let* ((key (pichat--selected-file-key transport runtime-file context))
          (token (pichat--claim-selected-file key))
          handed-off)
@@ -250,7 +254,9 @@ signalling a user error.  The predicate expires on timeout, quit or return."
       (unless handed-off (pichat--release-selected-file key token)))))
 
 (defun pichat-bookmark--destination (session transport runtime-file id entry)
-  "Return the exact SESSION chat or visible Session History row for ENTRY."
+  "Return the chat for SESSION or the Session History location for ENTRY.
+Require SESSION to use TRANSPORT and host the Pi session with saved file
+RUNTIME-FILE and Pi session ID ID."
   (let ((epoch (pichat-session-diagnostic-source-generation session))
         (process (pichat-session-process session)))
     (cl-labels ((current-p ()

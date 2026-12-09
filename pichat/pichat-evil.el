@@ -107,10 +107,9 @@ BEG, END, TYPE and ARGS are the arguments to `evil-delete'."
 
 ;;;###autoload
 (defun pichat-evil-setup ()
-  "Use Vim navigation and PiChat-specific actions in PiChat buffers.
-Keep Normal-state RET for movement in the chat transcript.  Insert-state RET
-still sends the prompt; C-c C-c sends in either state.  All non-Evil bindings
-remain in their original mode maps."
+  "Use Vim navigation and PiChat actions in PiChat buffers.
+Start chats in Normal state for transcript navigation.  Switch to Insert
+state to edit the draft, and use \\<pichat-chat-mode-map>\\[pichat-chat-send-input] to send it."
   (interactive)
   (unless (require 'evil nil t)
     (user-error "PiChat Evil bindings require Evil"))

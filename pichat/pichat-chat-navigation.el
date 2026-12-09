@@ -122,7 +122,13 @@ no hash-table ordering affects the result."
   "Keymap for `pichat-chat-compose-mode'.")
 
 (define-derived-mode pichat-chat-compose-mode text-mode "PiChat-Compose"
-  "Major mode for composing text for a PiChat input editor.")
+  "Edit an unsent chat draft in a separate buffer.
+
+\\<pichat-chat-compose-mode-map>\\[pichat-chat-compose-apply] returns the
+text to the chat without sending it.  \\[pichat-chat-compose-cancel]
+discards the compose edits.
+
+\\{pichat-chat-compose-mode-map}")
 
 (defun pichat-chat-navigation--compose-buffer (target token)
   "Return an existing compose buffer associated with TARGET and TOKEN."

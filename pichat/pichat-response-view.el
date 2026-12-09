@@ -464,7 +464,12 @@ Leave the current snapshot untouched on a boundary or failure."
 
 (define-derived-mode pichat-response-view-mode pichat-view-mode
   "PiChat-Response"
-  "Read-only rendered view of one settled canonical assistant response."
+  "Read a rendered view of one settled assistant response.
+
+\\<pichat-response-view-mode-map>\\[revert-buffer] refreshes the response
+from its chat.
+
+\\{pichat-response-view-mode-map}"
   (setq-local revert-buffer-function
               (lambda (&rest _) (pichat-response-view-refresh)))
   (setq-local truncate-lines nil)

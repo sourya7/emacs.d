@@ -62,8 +62,14 @@
      "Runtime or action changed; reopen Actions")
     session))
 
-(defun pichat-session-manager-actions--invoke (scope action command)
-  "Run COMMAND for ACTION in the manager captured by SCOPE."
+(defun pichat-session-manager-actions-arguments (action)
+  "Return interactive arguments for manager ACTION from an Actions menu.
+Outside the menu, return nil so the command uses the current manager row."
+  (when-let* ((scope (transient-scope 'pichat-session-manager-actions)))
+    (pichat-session-manager-actions--arguments scope action)))
+
+(defun pichat-session-manager-actions--arguments (scope action)
+  "Read ACTION's arguments from the manager captured by SCOPE."
   (let* ((origin (pichat-session-manager-actions--origin scope))
          (row-action (not (or (memq action '(new launch))
                               (and (eq action 'browse)
@@ -80,66 +86,76 @@
       (pichat-view-pop-to-buffer origin 'pichat-manager)
       (setq session (funcall validate)))
     (pcase action
-      ((or 'new 'launch) (call-interactively command))
-      ((or 'name 'stop) (funcall command session validate))
-      (_ (funcall command session)))))
+      ('new (list (pichat-session-manager--read-project-directory)))
+      ('launch nil)
+      ((or 'name 'stop) (list session validate))
+      (_ (list session)))))
 
-(defun pichat-session-manager-actions--suffixes (group)
-  "Build GROUP's suffixes for the captured manager and runtime."
-  (let* ((scope (transient-scope))
-         (session (plist-get scope :session))
-         (items
-          (pcase group
-            ('runtime
-             `((open "RET" "Open chat" pichat-session-manager-open-chat)
-               (name "e" "Name…" pichat-session-manager-name)
-               (prefer "m" "Make preferred" pichat-session-manager-make-default)
-               (stop "k" ,(if (and session (pichat-session-manager--stop-prompt session))
-                              "Stop…" "Stop") pichat-session-manager-stop)
-               (forget "d" "Forget" pichat-session-manager-forget)))
-            ('inspect
-             '((preview "C-o" "Preview (toggle)" pichat-session-manager-toggle-preview)
-               (diagnostics "D" "Diagnostics (cached)" pichat-session-manager-diagnostics)))
-            ('start
-             '((new "n" "New runtime in project…" pichat-session-manager-new)
-               (new-in-scope "N" "New runtime in this scope" pichat-session-manager-new-in-scope)
-               (launch "+" "Launch menu…" pichat-session-manager-launch)
-               (browse "b" "Open saved session…" pichat-session-manager-browse-saved))))))
-    (transient-parse-suffixes
-     'pichat-session-manager-actions
-     (cl-loop for (action key label command) in items
-              when (or (memq action '(new launch browse))
-                       (pichat-session-manager-actions--available-p action session))
-              collect (let ((operation action) (fn command))
-                        (list (pichat-session-manager-actions--key scope action key)
-                              label
-                              (lambda () (interactive)
-                                (pichat-session-manager-actions--invoke
-                                 scope operation fn))))))))
+(defun pichat-session-manager-actions--offered-p (&optional action)
+  "Return non-nil if the selected runtime offers ACTION."
+  (pichat-session-manager-actions--available-p
+   action (plist-get (transient-scope) :session)))
 
-(defun pichat-session-manager-actions--key (scope action key)
-  "Return ACTION's normal-state key or ordinary KEY for SCOPE's origin."
-  (with-current-buffer (plist-get scope :origin)
-    (if (pichat-view-evil-normal-p)
-        (or (alist-get action '((name . "r") (prefer . "g m") (stop . "g k")
-                                (forget . "g d") (preview . "z v")
-                                (diagnostics . "g D") (new . "g c")
-                                (new-in-scope . "g C") (launch . "g L")
-                                (browse . "g b")))
-            key)
-      key)))
+(defun pichat-session-manager-actions--heading ()
+  "Name the Actions target."
+  (let ((session (plist-get (transient-scope) :session)))
+    (if session
+        (truncate-string-to-width
+         (format "Runtime · %s" (or (pichat-session-name session)
+                                    (pichat-session-runtime-id session)))
+         (max 1 (1- (frame-width))) nil nil "…")
+      "Runtime manager")))
+
+(defun pichat-session-manager-actions--stop-label ()
+  "Label Stop according to its confirmation requirement."
+  (if (pichat-session-manager--stop-prompt (plist-get (transient-scope) :session))
+      "Stop…" "Stop"))
+
+(defclass pichat-session-manager-action-suffix (transient-suffix)
+  ((evil-key :initarg :evil-key :initform nil))
+  "Manager action with an optional Normal state key.")
+
+(cl-defmethod transient-init-scope ((obj pichat-session-manager-action-suffix))
+  "Use OBJ's alternate key when the manager is in Normal state."
+  (when-let* ((key (oref obj evil-key))
+              (origin (plist-get (transient-scope) :origin)))
+    (when (with-current-buffer origin (pichat-view-evil-normal-p))
+      (oset obj key key))))
 
 ;;;###autoload (autoload 'pichat-session-manager-actions "pichat-session-manager-actions" nil t)
 (transient-define-prefix pichat-session-manager-actions ()
-  "Show Actions for the captured runtime, or just Start if there is no row.
-Opening or closing the menu does not contact the runtime."
+  "Show actions for the selected runtime or for the manager itself."
   :class pichat-transient-prefix
-  [["Runtime" :class transient-column
-    :setup-children (lambda (_) (pichat-session-manager-actions--suffixes 'runtime))]
-   ["Inspect" :class transient-column
-    :setup-children (lambda (_) (pichat-session-manager-actions--suffixes 'inspect))]
-   ["Start" :class transient-column
-    :setup-children (lambda (_) (pichat-session-manager-actions--suffixes 'start))]]
+  [:description pichat-session-manager-actions--heading
+   ["Runtime" :if pichat-session-manager-actions--offered-p
+    ("RET" "Open chat" pichat-session-manager-open-chat)
+    ("e" "Name…" pichat-session-manager-name
+     :class pichat-session-manager-action-suffix :evil-key "r")
+    ("m" "Make preferred" pichat-session-manager-make-default
+     :class pichat-session-manager-action-suffix :evil-key "g m"
+     :if (lambda () (pichat-session-manager-actions--offered-p 'prefer)))
+    ("k" pichat-session-manager-stop :description pichat-session-manager-actions--stop-label
+     :class pichat-session-manager-action-suffix :evil-key "g k"
+     :if (lambda () (pichat-session-manager-actions--offered-p 'stop)))
+    ("d" "Forget" pichat-session-manager-forget
+     :class pichat-session-manager-action-suffix :evil-key "g d"
+     :if (lambda () (pichat-session-manager-actions--offered-p 'forget)))]
+   ["Inspect" :if pichat-session-manager-actions--offered-p
+    ("C-o" "Toggle preview" pichat-session-manager-toggle-preview
+     :class pichat-session-manager-action-suffix :evil-key "z v")
+    ("D" "Diagnostics (cached)" pichat-session-manager-diagnostics
+     :class pichat-session-manager-action-suffix :evil-key "g D"
+     :if (lambda () (pichat-session-manager-actions--offered-p 'diagnostics)))]
+   ["Start"
+    ("n" "New in project…" pichat-session-manager-new
+     :class pichat-session-manager-action-suffix :evil-key "g c")
+    ("N" "New in this scope" pichat-session-manager-new-in-scope
+     :class pichat-session-manager-action-suffix :evil-key "g C"
+     :if pichat-session-manager-actions--offered-p)
+    ("+" "Launch menu ›" pichat-session-manager-launch
+     :class pichat-session-manager-action-suffix :evil-key "g L")
+    ("b" "Open saved session…" pichat-session-manager-browse-saved
+     :class pichat-session-manager-action-suffix :evil-key "g b")]]
   (interactive)
   (transient-setup 'pichat-session-manager-actions nil nil
                    :scope (pichat-session-manager-actions--capture)))

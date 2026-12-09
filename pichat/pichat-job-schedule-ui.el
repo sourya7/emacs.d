@@ -15,6 +15,16 @@
 (declare-function pichat-jobs--display "pichat-jobs")
 (defvar-local pichat-job-schedule-ui--scope nil)
 
+(cl-defstruct (pichat-job-schedule-ui--draft
+               (:constructor pichat-job-schedule-ui--make-draft))
+  target rule)
+
+(defun pichat-job-schedule-ui--read-draft ()
+  "Return the timing draft or ask the user to open one."
+  (pichat-transient-check-target
+   (pichat-transient-draft 'pichat-job-schedule-menu)
+   "Schedule editor closed; reopen it from job details"))
+
 (defun pichat-job-schedule-ui-time (instant)
   "Format INSTANT explicitly in the Emacs host's local timezone."
   (format-time-string "%Y-%m-%d %H:%M %Z (%z)" (seconds-to-time instant)))
@@ -57,21 +67,24 @@
        (and (equal job (plist-get scope :original)) job)
        (if job "Job changed; reopen Schedule" "Job deleted; reopen Jobs")))))
 
-(defun pichat-job-schedule-ui--show (scope)
-  "Redisplay the staged editor for valid SCOPE."
-  (pichat-job-schedule-ui--current scope)
-  (with-current-buffer (plist-get scope :origin)
-    (transient-setup 'pichat-job-schedule-menu nil nil :scope scope)))
+(defun pichat-job-schedule-ui--show (draft)
+  "Redisplay the staged editor for valid DRAFT."
+  (let ((target (pichat-job-schedule-ui--draft-target draft)))
+    (pichat-job-schedule-ui--current target)
+    (with-current-buffer (plist-get target :origin)
+      (transient-setup 'pichat-job-schedule-menu nil nil :scope target :draft draft))))
 
 (defun pichat-job-schedule-ui-open (owner id)
   "Stage timing for saved ID in OWNER without enabling or submitting it."
   (let* ((job (pichat-job-record (pichat-job-executor-store owner) 'jobs id))
          (rule (plist-get (plist-get job :schedule) :rule)))
     (setq pichat-job-schedule-ui--scope
-          (list :origin (current-buffer) :owner owner :id id :original job :closed nil
-                :rule (copy-tree (or rule (list :kind "once" :start
-                                               (* 60 (1+ (floor (float-time) 60))))))))
-    (pichat-job-schedule-ui--show pichat-job-schedule-ui--scope)))
+          (list :origin (current-buffer) :owner owner :id id :original job :closed nil))
+    (pichat-job-schedule-ui--show
+     (pichat-job-schedule-ui--make-draft
+      :target pichat-job-schedule-ui--scope
+      :rule (copy-tree (or rule (list :kind "once" :start
+                                     (* 60 (1+ (floor (float-time) 60))))))))))
 
 (defun pichat-job-schedule-ui--local-candidates (text)
   "Return local instants matching exact YYYY-MM-DD HH:MM TEXT.
@@ -118,11 +131,11 @@ times are rejected.  Returning a time stages it, never schedules work."
              (choice (completing-read "Repeated local time; choose offset: " choices nil t)))
         (cdr (assoc choice choices))))))
 
-(defun pichat-job-schedule-ui--edit (field)
-  "Edit FIELD in a detached timing draft, never the saved definition."
-  (let* ((scope (transient-scope 'pichat-job-schedule-menu))
+(defun pichat-job-schedule-ui--edit (draft field)
+  "Edit FIELD in timing DRAFT, never the saved definition."
+  (let* ((scope (pichat-job-schedule-ui--draft-target draft))
          (_ (pichat-job-schedule-ui--current scope))
-         (rule (copy-tree (plist-get scope :rule))))
+         (rule (copy-tree (pichat-job-schedule-ui--draft-rule draft))))
     (condition-case err
         (progn
           (pcase field
@@ -147,16 +160,16 @@ times are rejected.  Returning a time stages it, never schedules work."
             ('remove (setq rule nil)))
           ;; The minibuffer may have processed timers or definition edits.
           (pichat-job-schedule-ui--current scope)
-          (setf (plist-get scope :rule) rule)
-          (pichat-job-schedule-ui--show scope))
+          (setf (pichat-job-schedule-ui--draft-rule draft) rule)
+          (pichat-job-schedule-ui--show draft))
       ((error quit)
        (when (and (buffer-live-p (plist-get scope :origin)) (not (plist-get scope :closed)))
-         (ignore-errors (pichat-job-schedule-ui--show scope)))
+         (ignore-errors (pichat-job-schedule-ui--show draft)))
        (signal (car err) (cdr err))))))
 
 (defun pichat-job-schedule-ui--description (field)
   "Describe staged timing FIELD inline."
-  (let ((rule (plist-get (transient-scope) :rule)))
+  (let ((rule (pichat-job-schedule-ui--draft-rule (pichat-job-schedule-ui--read-draft))))
     (pcase field
       ('kind (concat "Timing: " (if rule (pichat-job-schedule-ui-rule-label rule) "Remove schedule")))
       ('start (concat (if (equal (plist-get rule :kind) "once") "When: " "Start: ")
@@ -165,28 +178,35 @@ times are rejected.  Returning a time stages it, never schedules work."
                      (concat "Interval: " (pichat-job-schedule-ui-rule-label rule))
                    "Interval (choose Every)")))))
 
-(transient-define-suffix pichat-job-schedule-kind ()
-  "Choose Once or Every." (interactive) (pichat-job-schedule-ui--edit 'kind))
-(transient-define-suffix pichat-job-schedule-start ()
-  "Pick the local date/time with Org's calendar.
-Enter just a time such as 15:30, or +1d 09:00 for tomorrow morning.
+(transient-define-suffix pichat-job-schedule-kind (draft)
+  "Choose Once or Every for timing DRAFT."
+  (interactive (list (pichat-job-schedule-ui--read-draft)))
+  (pichat-job-schedule-ui--edit draft 'kind))
+(transient-define-suffix pichat-job-schedule-start (draft)
+  "Pick the local date/time of DRAFT with Org's calendar.
+Enter a time such as 15:30, or +1d 09:00 for tomorrow morning.
 The current selection is the default.  This stages timing only."
-  (interactive) (pichat-job-schedule-ui--edit 'start))
-(transient-define-suffix pichat-job-schedule-interval ()
-  "Set an elapsed interval." (interactive) (pichat-job-schedule-ui--edit 'interval))
-(transient-define-suffix pichat-job-schedule-remove ()
-  "Mark the schedule for removal when you save the timing changes." (interactive) (pichat-job-schedule-ui--edit 'remove))
-(transient-define-suffix pichat-job-schedule-cancel ()
-  "Close the menu without saving the timing changes."
-  (interactive)
-  (when-let* ((scope (transient-scope 'pichat-job-schedule-menu)))
-    (setf (plist-get scope :closed) t)))
-(transient-define-suffix pichat-job-schedule-apply ()
-  "Save the timing changes without enabling the schedule or running the job."
-  (interactive)
-  (let* ((scope (transient-scope 'pichat-job-schedule-menu))
+  (interactive (list (pichat-job-schedule-ui--read-draft)))
+  (pichat-job-schedule-ui--edit draft 'start))
+(transient-define-suffix pichat-job-schedule-interval (draft)
+  "Set an elapsed interval in timing DRAFT."
+  (interactive (list (pichat-job-schedule-ui--read-draft)))
+  (pichat-job-schedule-ui--edit draft 'interval))
+(transient-define-suffix pichat-job-schedule-remove (draft)
+  "Stage schedule removal in timing DRAFT."
+  (interactive (list (pichat-job-schedule-ui--read-draft)))
+  (pichat-job-schedule-ui--edit draft 'remove))
+(transient-define-suffix pichat-job-schedule-cancel (draft)
+  "Close timing DRAFT without saving."
+  (interactive (list (pichat-job-schedule-ui--read-draft)))
+  (let ((target (pichat-job-schedule-ui--draft-target draft)))
+    (setf (plist-get target :closed) t)))
+(transient-define-suffix pichat-job-schedule-apply (draft)
+  "Save DRAFT without enabling the schedule or running the job."
+  (interactive (list (pichat-job-schedule-ui--read-draft)))
+  (let* ((scope (pichat-job-schedule-ui--draft-target draft))
          (job (pichat-job-schedule-ui--current scope))
-         (rule (plist-get scope :rule)))
+         (rule (pichat-job-schedule-ui--draft-rule draft)))
     (unless (equal rule (plist-get (plist-get job :schedule) :rule))
       (when (and rule (equal (plist-get rule :kind) "once")
                  (<= (plist-get rule :start) (float-time)))
@@ -194,10 +214,16 @@ The current selection is the default.  This stages timing only."
       (pichat-job-executor-schedule-change (plist-get scope :owner) (plist-get scope :id) rule))
     (setf (plist-get scope :closed) t)))
 
+(defun pichat-job-schedule-ui--heading ()
+  "Name the job whose schedule is being edited."
+  (let* ((job (plist-get (transient-scope) :original))
+         (title (pichat-jobs--display (plist-get (plist-get job :spec) :title))))
+    (pichat-transient-fill (concat "Schedule · " title "\nQuitting discards changes"))))
+
 (transient-define-prefix pichat-job-schedule-menu ()
   "Edit when a saved job is scheduled to run."
-  :class pichat-transient-prefix
-  [["Schedule (quitting discards changes)"
+  :class pichat-transient-draft-prefix
+  [[:description pichat-job-schedule-ui--heading
     ("k" pichat-job-schedule-kind :description (lambda () (pichat-job-schedule-ui--description 'kind)))
     ("s" pichat-job-schedule-start :description (lambda () (pichat-job-schedule-ui--description 'start)))
     ("i" pichat-job-schedule-interval :description (lambda () (pichat-job-schedule-ui--description 'interval)))]]

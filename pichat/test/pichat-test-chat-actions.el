@@ -47,21 +47,41 @@
   (pichat-test-chat-actions--with-chat
     (pichat-chat-actions)
     (let ((command (lookup-key transient--transient-map (kbd "D"))) called)
-      (should (commandp command))
-      (pichat-test-chat-actions--exit)
+      (should (eq command 'pichat-chat-actions-diagnostics))
       (cl-letf (((symbol-function 'pichat-show-diagnostics)
                  (lambda () (interactive) (setq called (current-buffer)))))
-        (with-temp-buffer (call-interactively command))
+        (save-window-excursion
+          (with-temp-buffer (call-interactively command)))
         (should (eq called chat))))))
+
+(ert-deftest pichat-chat-actions-suffix-works-without-menu ()
+  (pichat-test-chat-actions--with-chat
+    (let ((target (pichat-chat-actions-target)) called)
+      (cl-letf (((symbol-function 'pichat-show-diagnostics)
+                 (lambda () (interactive) (push (current-buffer) called))))
+        (save-window-excursion
+          (call-interactively #'pichat-chat-actions-diagnostics)
+          (with-temp-buffer (pichat-chat-actions-diagnostics target)))
+        (should (equal called (list chat chat)))))))
+
+(ert-deftest pichat-chat-actions-accepts-insertion-after-static-suffix ()
+  (let ((layout (get 'pichat-chat-actions 'transient--layout)))
+    (unwind-protect
+        (pichat-test-chat-actions--with-chat
+          (transient-append-suffix 'pichat-chat-actions 'pichat-chat-actions-compose
+                                   '("!" "Test action" ignore))
+          (pichat-chat-actions)
+          (should (eq (lookup-key transient--transient-map (kbd "!")) 'ignore)))
+      (put 'pichat-chat-actions 'transient--layout layout))))
 
 (ert-deftest pichat-chat-actions-compose-from-another-buffer-returns-to-owner ()
   (pichat-test-chat-actions--with-chat
-    (let ((scope (pichat-chat-actions--capture))
+    (let ((scope (pichat-chat-actions-target))
           (other (generate-new-buffer " *actions-other*")) compose)
       (unwind-protect
           (save-window-excursion
             (switch-to-buffer other)
-            (pichat-chat-actions--invoke scope #'pichat-chat-open-compose-buffer)
+            (pichat-chat-actions-compose scope)
             (setq compose (current-buffer))
             (should (derived-mode-p 'pichat-chat-compose-mode))
             (pichat-chat-compose-cancel)
@@ -72,7 +92,7 @@
 (ert-deftest pichat-chat-actions-rejects-source-process-and-owner-changes ()
   (dolist (mutation '(generation id file process owner buffer-owner))
     (pichat-test-chat-actions--with-chat
-      (let ((scope (pichat-chat-actions--capture)) called)
+      (let ((scope (pichat-chat-actions-target)) called)
         (pcase mutation
           ('generation (cl-incf pichat-chat--source-generation))
           ('id (setf (pichat-session-id session) "other"))
@@ -87,12 +107,12 @@
 
 (ert-deftest pichat-chat-actions-rejects-away-and-back-and-dead-chat ()
   (pichat-test-chat-actions--with-chat
-    (let ((scope (pichat-chat-actions--capture)))
+    (let ((scope (pichat-chat-actions-target)))
       (pichat-chat--reset-for-source "other" "/other.jsonl" t)
       (pichat-chat--reset-for-source
        (plist-get scope :id) (plist-get scope :file) t)
       (should-error (pichat-chat-actions--buffer scope) :type 'user-error)
-      (setq scope (pichat-chat-actions--capture))
+      (setq scope (pichat-chat-actions-target))
       (kill-buffer chat)
       (should-error (pichat-chat-actions--buffer scope) :type 'user-error))))
 

@@ -179,28 +179,20 @@ disables.
 ## Added extensions
 
 `l Extensions` loads extra extensions for one runtime, on top of those Pi
-loads by itself:
+loads by itself. The list groups rows as Added, Recent and Discovered. It
+opens without running discovery. `r` starts discovery and leaves you in the
+list; the header shows its progress or error.
 
-```text
-Added for this launch
- 1 [✓] ~/pi-ext/protect-secrets.ts
- 2 [ ] git:github.com/owner/pi-sentry@v0.1.0
+| Key             | Does                                                 |
+|-----------------|------------------------------------------------------|
+| `+`             | Add a path, `npm:NAME[@VERSION]` or git source       |
+| `a` / `-`       | Add the recent spec / remove the added spec at point |
+| `m` / `u`       | Mark / unmark the added spec at point                |
+| `t`             | Toggle the mark at point                             |
+| `RET`           | Apply changes to the launcher                        |
+| `q` / `C-c C-k` | Discard changes and return to the launcher           |
 
-Recent (1)
- A ~/pi-ext/read-audit.ts
-
-Discovered (with tools or commands)
-   Pi built-in  builtin:codemode, builtin:tool-search
-```
-
-| Key       | Does                                                     |
-|-----------|----------------------------------------------------------|
-| `+`       | add a spec: a path, `npm:NAME[@VERSION]` or a git source |
-| `1`…`0`   | check or uncheck an added extension                      |
-| `-`       | remove one                                               |
-| `A`…`C`   | add a recent spec                                        |
-| `r`       | discover again                                           |
-| `RET`/`C-g` | apply / discard changes                                  |
+Killing the list buffer also cancels.
 
 - Only checked extensions load, and they make the launch independent.
 - **Recent** keeps the last three specs in `pichat-recent-extensions`.

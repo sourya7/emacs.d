@@ -1441,7 +1441,8 @@ checks a saved session's target against its resolved owner scope."
         (dolist (text '("Back to launch" "Restart · manual → coding"
                         "Blocked: A prompt submission"))
           (should (string-match-p (regexp-quote text) rendered)))
-        (should-not (string-match-p "Pi session:\\|Reconfigure ·" rendered))))))
+        (should (string-match-p "Reconfigure · Current runtime" rendered))
+        (should-not (string-match-p "Pi session:" rendered))))))
 
 (ert-deftest pichat-launch-reconfigure-executes-only-confirmed-changed-draft ()
   (let* ((base (list :preset-spec (pichat-presets-resolve 'manual)))

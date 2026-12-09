@@ -203,7 +203,7 @@ opens the job store, resolves execution settings or initializes the executor."
 
 (defun pichat-job-definition-ui--current ()
   "Return the current staged import or reject a stale menu."
-  (let ((session (or (transient-scope 'pichat-job-definition-menu)
+  (let ((session (or (pichat-transient-draft 'pichat-job-definition-menu)
                      pichat-job-definition-ui--session)))
     (pichat-transient-check-target
      (and (pichat-job-definition-ui--current-p session) session)
@@ -213,7 +213,9 @@ opens the job store, resolves execution settings or initializes the executor."
   "Show SESSION in the same menu, without preparing or recapturing."
   (when (pichat-job-definition-ui--current-p session)
     (with-current-buffer (plist-get session :origin)
-      (transient-setup 'pichat-job-definition-menu nil nil :scope session))))
+      ;; The inspector and prefix share the buffer-owned review, not scope.
+      (transient-setup 'pichat-job-definition-menu nil nil
+                       :scope (plist-get session :record) :draft session))))
 
 (defun pichat-job-definition-ui--close (session)
   "Discard SESSION and its owned inspector without changing saved jobs."
@@ -338,7 +340,8 @@ STORE names after-run jobs; without it the field shows the saved job ID."
 
 (defun pichat-job-definition-ui--summary (&optional session)
   "Describe SESSION or the current menu using cached values only."
-  (let* ((session (or session (transient-scope))) (record (plist-get session :record))
+  (let* ((session (or session (pichat-transient-draft 'pichat-job-definition-menu)))
+         (record (plist-get session :record))
          (data (plist-get record :definition)) (review (plist-get session :review))
          (status (when review
                    (concat " — " (pcase (pichat-job-import-review-action review)
@@ -363,7 +366,7 @@ STORE names after-run jobs; without it the field shows the saved job ID."
 
 (defun pichat-job-definition-ui--field (field &optional session)
   "Describe cached read-only FIELD from SESSION in a native Transient column."
-  (let* ((session (or session (transient-scope)))
+  (let* ((session (or session (pichat-transient-draft 'pichat-job-definition-menu)))
          (record (plist-get session :record)) (data (plist-get record :definition))
          (spec (pichat-job-definition-ui--spec session))
          (config (plist-get spec :configuration))
@@ -384,7 +387,7 @@ STORE names after-run jobs; without it the field shows the saved job ID."
 
 (defun pichat-job-definition-ui--reviewed-p ()
   "Whether the current menu has an explicit prepared review."
-  (plist-get (transient-scope) :review))
+  (plist-get (pichat-transient-draft 'pichat-job-definition-menu) :review))
 
 (defun pichat-job-definition-import (&optional refresh)
   "Prepare this file for review; REFRESH explicitly recaptures settings."
@@ -448,7 +451,7 @@ STORE names after-run jobs; without it the field shows the saved job ID."
 
 (transient-define-prefix pichat-job-definition-menu ()
   "Review an authored job; imported fields are read-only until edited in JSON."
-  :class pichat-transient-prefix
+  :class pichat-transient-draft-prefix
   [(:info (lambda () (pichat-job-definition-ui--summary)))]
   [["Job (quitting discards changes)"
     (:info (lambda () (pichat-job-definition-ui--field :directory)))]

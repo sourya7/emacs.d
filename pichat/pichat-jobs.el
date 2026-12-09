@@ -330,14 +330,15 @@ ends the filter instead of showing an empty list."
   (pichat-jobs-refresh)
   (when (eq pichat-jobs--kind 'jobs) (pichat-jobs--select pichat-jobs--selection)))
 
-(defun pichat-jobs-attention ()
-  "Toggle the filter for job runs needing input or review."
-  (interactive)
-  (when (eq pichat-jobs--kind 'jobs)
-    (setq pichat-jobs--selection (tabulated-list-get-id)))
-  (setq pichat-jobs--kind 'runs pichat-jobs--filter nil pichat-jobs--chain nil
-        pichat-jobs--attention-only (not pichat-jobs--attention-only))
-  (pichat-jobs-refresh))
+(defun pichat-jobs-attention (&optional target)
+  "Toggle the Runs attention filter for TARGET or the current list."
+  (interactive (list (pichat-jobs--menu-target)))
+  (if target (pichat-jobs--action target 'attention)
+    (when (eq pichat-jobs--kind 'jobs)
+      (setq pichat-jobs--selection (tabulated-list-get-id)))
+    (setq pichat-jobs--kind 'runs pichat-jobs--filter nil pichat-jobs--chain nil
+          pichat-jobs--attention-only (not pichat-jobs--attention-only))
+    (pichat-jobs-refresh)))
 
 (defun pichat-jobs-clear-filters ()
   "Show every run again, dropping the job, run chain and attention filters."
@@ -465,13 +466,14 @@ cannot be marked."
     (pichat-jobs--show-marks)
     (forward-line 1)))
 
-(defun pichat-jobs-unmark-all ()
-  "Remove every deletion mark in Runs."
-  (interactive)
-  (pichat-jobs--marks-buffer)
-  (setq pichat-jobs--marks nil)
-  (pichat-jobs--show-marks)
-  (message "Marks cleared"))
+(defun pichat-jobs-unmark-all (&optional target)
+  "Clear deletion marks for TARGET or the current Runs list."
+  (interactive (list (pichat-jobs--menu-target)))
+  (if target (pichat-jobs--action target 'unmark-all)
+    (pichat-jobs--marks-buffer)
+    (setq pichat-jobs--marks nil)
+    (pichat-jobs--show-marks)
+    (message "Marks cleared")))
 
 (defun pichat-jobs--runs-count (count &optional chain)
   "Return \"COUNT run(s)\", noting a run chain when CHAIN and COUNT > 1."
@@ -517,12 +519,13 @@ Nothing is deleted until the marks are executed."
                (format "; skipped %d chain%s with unfinished, scheduled, newer or other runs"
                        (+ blocked mixed) (if (= (+ blocked mixed) 1) "" "s"))))))
 
-(defun pichat-jobs-delete-marked ()
-  "Delete every marked run after one confirmation, in one store transaction.
+(defun pichat-jobs-delete-marked (&optional target)
+  "Delete the marked runs for TARGET or the current list after confirmation.
 Then offer to remove evidence files no remaining run references."
-  (interactive)
-  (pichat-jobs--marks-buffer)
-  (pichat-jobs--delete-marked pichat-jobs--owner))
+  (interactive (list (pichat-jobs--menu-target)))
+  (if target (pichat-jobs--action target 'delete-marked)
+    (pichat-jobs--marks-buffer)
+    (pichat-jobs--delete-marked pichat-jobs--owner)))
 
 (defun pichat-jobs--delete-marked (owner)
   "Delete the current Runs buffer's marked runs belonging to OWNER."
@@ -574,14 +577,15 @@ Keeps files not named by a digest and files modified in the last hour."
       (unless (pichat-job-evidence-unreferenced store)
         (message "No unreferenced evidence")))))
 
-(defun pichat-jobs-history ()
-  "Show job runs for the selected saved job."
-  (interactive)
-  (unless (eq pichat-jobs--kind 'jobs) (user-error "Select a job in Jobs first"))
-  (setq pichat-jobs--selection (or (tabulated-list-get-id) (user-error "No job selected"))
-        pichat-jobs--filter pichat-jobs--selection
-        pichat-jobs--attention-only nil pichat-jobs--chain nil pichat-jobs--kind 'runs)
-  (pichat-jobs-refresh))
+(defun pichat-jobs-history (&optional target)
+  "Show job runs for TARGET or the selected saved job."
+  (interactive (list (pichat-jobs--menu-target)))
+  (if target (pichat-jobs--action target 'history)
+    (unless (eq pichat-jobs--kind 'jobs) (user-error "Select a job in Jobs first"))
+    (setq pichat-jobs--selection (or (tabulated-list-get-id) (user-error "No job selected"))
+          pichat-jobs--filter pichat-jobs--selection
+          pichat-jobs--attention-only nil pichat-jobs--chain nil pichat-jobs--kind 'runs)
+    (pichat-jobs-refresh)))
 
 (defun pichat-jobs--resize (frame)
   "Adapt visible lists to FRAME's new window widths, from cached state only."
@@ -661,13 +665,14 @@ Preserve the caller's directory for project-aware commands in the view."
     (setq pichat-jobs--owner owner)
     (pichat-jobs-refresh)))
 
-(defun pichat-jobs-run ()
-  "Run selected job's current definition, without changing any schedule."
-  (interactive)
-  (unless (eq pichat-jobs--kind 'jobs) (user-error "Use Repeat this run from run details"))
-  (let ((id (or (tabulated-list-get-id) (user-error "No job selected"))))
-    (pichat-jobs--run-saved pichat-jobs--owner id)
-    (message "PiChat job queued; your current chat is unchanged")))
+(defun pichat-jobs-run (&optional target)
+  "Run TARGET or the selected saved job without changing its schedule."
+  (interactive (list (pichat-jobs--menu-target)))
+  (if target (pichat-jobs--action target 'run)
+    (unless (eq pichat-jobs--kind 'jobs) (user-error "Use Repeat this run from run details"))
+    (let ((id (or (tabulated-list-get-id) (user-error "No job selected"))))
+      (pichat-jobs--run-saved pichat-jobs--owner id)
+      (message "PiChat job queued; your current chat is unchanged"))))
 
 (defun pichat-jobs--read-input (spec &optional initial)
   "Read run input for SPEC when it declares a prompt, else return nil.
@@ -688,13 +693,14 @@ before anything is queued; the store checks it again."
          (input (pichat-jobs--read-input (plist-get job :spec))))
     (pichat-job-executor-submit-options owner (list :job-id id :input input))))
 
-(defun pichat-jobs-edit ()
-  "Edit the selected saved job without changing its job run history."
-  (interactive)
-  (unless (eq pichat-jobs--kind 'jobs) (user-error "Select a saved job to edit"))
-  (let ((job (pichat-job-record (pichat-jobs--store) 'jobs
-                               (or (tabulated-list-get-id) (user-error "No job selected")))))
-    (pichat-job--edit-saved pichat-jobs--owner (plist-get job :id))))
+(defun pichat-jobs-edit (&optional target)
+  "Edit TARGET or the selected saved job without changing its history."
+  (interactive (list (pichat-jobs--menu-target)))
+  (if target (pichat-jobs--action target 'edit)
+    (unless (eq pichat-jobs--kind 'jobs) (user-error "Select a saved job to edit"))
+    (let ((job (pichat-job-record (pichat-jobs--store) 'jobs
+                                 (or (tabulated-list-get-id) (user-error "No job selected")))))
+      (pichat-job--edit-saved pichat-jobs--owner (plist-get job :id)))))
 
 (defun pichat-jobs--open-chat (owner id)
   "Open the retained chat for job run ID in OWNER."
@@ -713,13 +719,14 @@ before anything is queued; the store checks it again."
                                (pichat-jobs--display (plist-get (plist-get run :spec) :title))))
       (pichat-job-executor-cancel owner id))))
 
-(defun pichat-jobs-release-reservation ()
-  "Release the selected uncertain run's reservation after manual inspection."
-  (interactive)
-  (unless (eq pichat-jobs--kind 'runs)
-    (user-error "Select a run in Runs first"))
-  (pichat-jobs--resolve pichat-jobs--owner
-                        (or (tabulated-list-get-id) (user-error "No run selected"))))
+(defun pichat-jobs-release-reservation (&optional target)
+  "Release the reservation for uncertain TARGET or the run at point."
+  (interactive (list (pichat-jobs--menu-target)))
+  (if target (pichat-jobs--action target 'release)
+    (unless (eq pichat-jobs--kind 'runs)
+      (user-error "Select a run in Runs first"))
+    (pichat-jobs--resolve pichat-jobs--owner
+                          (or (tabulated-list-get-id) (user-error "No run selected")))))
 
 (defun pichat-jobs--resolve (owner id)
   "Explicitly acknowledge manual inspection of uncertain OWNER/ID.
@@ -987,11 +994,12 @@ navigation live in Actions."
                      (cons key pichat-jobs--expanded)))
              (funcall (or refresh #'pichat-jobs--render-detail)))))
 
-(defun pichat-jobs-copy-response ()
-  "Copy the inspected run's exact response Markdown, never its rendered text."
-  (interactive)
-  (unless (stringp pichat-jobs--response-source) (user-error "No complete captured response"))
-  (kill-new pichat-jobs--response-source))
+(defun pichat-jobs-copy-response (&optional target)
+  "Copy response Markdown for TARGET or the job run report at point."
+  (interactive (list (pichat-jobs--menu-target)))
+  (if target (pichat-jobs--action target 'copy)
+    (unless (stringp pichat-jobs--response-source) (user-error "No complete captured response"))
+    (kill-new pichat-jobs--response-source)))
 
 (defun pichat-jobs--source-view (title text)
   "Display immutable TEXT in a read-only source view named TITLE."
@@ -1250,7 +1258,7 @@ Each entry is (GROUP KEY LABEL ACTION).  This is presentation, not admission."
        (when (and (not (pichat-job-executor-schedules-closed owner))
                   (not (pichat-job-executor-schedule-error owner))
                   (pichat-jobs--reschedule-source owner record))
-         '((work "s" "Reschedule…" conversation-reschedule)))
+         '((work "S" "Reschedule…" conversation-reschedule)))
        (when (pichat-job-continuable-p record) '((work "c" "Continue work…" continue)))
        (when (and finished (not (pichat-job-conversation-p record))) '((work "r" "Repeat…" repeat)))
        (when finished '((work "D" "Delete run…" delete-run)))
@@ -1425,35 +1433,132 @@ KEY is the default when the origin does not require a different binding."
                key))
      (t key))))
 
-(defun pichat-jobs--action-suffixes (group)
-  "Build this report's or list row's command suffixes for GROUP."
+(defun pichat-jobs--action-item (action)
+  "Return ACTION's offered entry during menu setup."
+  (seq-find (lambda (item) (eq (nth 3 item) action))
+            (plist-get (transient-scope) :items)))
+
+(defun pichat-jobs--actions-heading ()
+  "Name the job, job run or list targeted by Actions."
   (let* ((scope (transient-scope))
-         (record (pichat-jobs--actions-current scope)))
+         (record (plist-get scope :original))
+         (jobs (eq (car (plist-get scope :detail)) 'jobs)))
+    (if record
+        (truncate-string-to-width
+         (pichat-jobs--display
+          (if jobs
+              (format "Job · %s" (plist-get (plist-get record :spec) :title))
+            (format "Run %s · %s" (plist-get record :id)
+                    (capitalize (plist-get record :state)))))
+         (max 1 (1- (frame-width))) nil nil "…")
+      (if jobs "Jobs" "Runs"))))
+
+(defclass pichat-jobs-action-suffix (transient-suffix)
+  ((action :initarg :action))
+  "Jobs action with a key that follows the originating view.")
+
+(cl-defmethod transient-init-scope ((obj pichat-jobs-action-suffix))
+  "Give OBJ the key for its originating view."
+  (let ((scope (transient-scope)))
     (with-current-buffer (plist-get scope :origin)
-      (transient-parse-suffixes
-       'pichat-jobs-actions-menu
-       (cl-loop for (section key label action) in (pichat-jobs--menu-items scope record)
-                when (eq section group)
-                collect (let ((operation action))
-                          (list (pichat-jobs--action-key scope action key) label
-                                (lambda () (interactive)
-                                  (pichat-jobs--action scope operation)))))))))
+      (oset obj key (pichat-jobs--action-key scope (oref obj action) (oref obj key))))))
 
-(transient-define-prefix pichat-jobs-actions-menu ()
-  "Commands for the exact inspected job or run; closing does nothing."
-  :class pichat-transient-prefix
-  [["Work" :class transient-column :setup-children (lambda (_) (pichat-jobs--action-suffixes 'work))]
-   ["Inspect" :class transient-column :setup-children (lambda (_) (pichat-jobs--action-suffixes 'inspect))]
-   ["Navigate" :class transient-column :setup-children (lambda (_) (pichat-jobs--action-suffixes 'navigate))]
-   ["Schedule" :class transient-column :setup-children (lambda (_) (pichat-jobs--action-suffixes 'schedule))]
-   ["List" :class transient-column :setup-children (lambda (_) (pichat-jobs--action-suffixes 'list))]])
+(defun pichat-jobs--menu-target ()
+  "Return the action's menu target, or nil outside Actions."
+  (or (transient-scope 'pichat-jobs-actions-menu)
+      (transient-scope 'pichat-job-runs-actions-menu)))
 
-(defun pichat-jobs-actions ()
-  "Open commands for the exact report, or the Jobs/Runs row at point.
-Nothing is executed until a command is chosen; each command rechecks that
-the report or row and its record are still current.  In the list, a List
-group adds view commands; it is offered even when no row is at point."
-  (interactive)
+(defun pichat-jobs--read-actions-target ()
+  "Read the current Actions target or take one at point."
+  (or (pichat-jobs--menu-target) (pichat-jobs-actions-target)))
+
+(defmacro pichat-jobs--define-action (action summary)
+  "Define a command with SUMMARY to dispatch ACTION on a Jobs target."
+  (declare (doc-string 2))
+  `(defun ,(intern (format "pichat-jobs-action-%s" action)) (target)
+     ,(concat summary "\nTARGET is a target from `pichat-jobs-actions-target'.")
+     (interactive (list (pichat-jobs--read-actions-target)))
+     (pichat-jobs--action target ',action)))
+
+(pichat-jobs--define-action delete-job "Delete a saved job after confirmation.")
+(pichat-jobs--define-action schedule "Edit a saved job's timing.")
+(pichat-jobs--define-action enable "Enable a saved job's schedule after confirmation.")
+(pichat-jobs--define-action disable "Disable a saved job's schedule.")
+(pichat-jobs--define-action run-now "Run a scheduled job now.")
+(pichat-jobs--define-action dismiss "Dismiss a missed occurrence.")
+(pichat-jobs--define-action latest "Open a saved job's latest run.")
+(pichat-jobs--define-action last-occurrence "Open the run from the last scheduled occurrence.")
+(pichat-jobs--define-action raw "Inspect the job or job run's settings.")
+(pichat-jobs--define-action conversation-run-now "Run a scheduled continuation now.")
+(pichat-jobs--define-action conversation-reschedule "Reschedule a continuation.")
+(pichat-jobs--define-action continue "Continue work in a linked job run.")
+(pichat-jobs--define-action repeat "Repeat a job run.")
+(pichat-jobs--define-action delete-run "Delete a job run after confirmation.")
+(pichat-jobs--define-action delete-chain "Delete a run chain after confirmation.")
+(pichat-jobs--define-action open-saved "Continue the run's saved conversation in a chat.")
+(pichat-jobs--define-action cancel "Cancel a job run after confirmation.")
+(pichat-jobs--define-action save "Compose a saved job from the run.")
+(pichat-jobs--define-action preview "Preview a run's saved conversation.")
+(pichat-jobs--define-action chat "Open a job run's chat.")
+(pichat-jobs--define-action diagnostics "Open a job run's diagnostics.")
+(pichat-jobs--define-action copy-path "Copy a run's saved session file path.")
+(pichat-jobs--define-action source "Show the response source.")
+(pichat-jobs--define-action recheck "Recheck a remote Pi exit.")
+(pichat-jobs--define-action previous "Open the previous job run.")
+(pichat-jobs--define-action triggered-by "Open the triggering run.")
+(pichat-jobs--define-action requested-by "Open the requesting run.")
+(pichat-jobs--define-action after-run "Open the linked after-run job run.")
+(pichat-jobs--define-action blocking "Open the run blocking dispatch.")
+(pichat-jobs--define-action chain "Open the run chain.")
+(pichat-jobs--define-action definition "Open the saved job.")
+(pichat-jobs--define-action clear-filters "Clear the Runs filters.")
+(pichat-jobs--define-action mark-old "Mark old job runs for deletion.")
+
+(defmacro pichat-jobs--define-actions-menu (prefix doc &rest layout)
+  "Define PREFIX with DOC and static action rows in LAYOUT.
+A row (KEY ACTION) names an anchor `pichat-jobs-action-ACTION'.
+When a row includes COMMAND after ACTION, use that command instead."
+  (declare (doc-string 2) (indent 2))
+  (cl-labels ((expand (node)
+                (cond ((vectorp node) (vconcat (mapcar #'expand node)))
+                      ((and (consp node) (stringp (car node)))
+                       (let ((key (nth 0 node)) (action (nth 1 node))
+                             (command (nth 2 node)))
+                         (list key (or command (intern (format "pichat-jobs-action-%s" action)))
+                               :class 'pichat-jobs-action-suffix :action action
+                               :if `(lambda () (pichat-jobs--action-item ',action))
+                               :description `(lambda () (nth 2 (pichat-jobs--action-item ',action))))))
+                      (t node))))
+    `(transient-define-prefix ,prefix ()
+       ,doc
+       :class pichat-transient-prefix
+       ,@(mapcar #'expand layout))))
+
+(pichat-jobs--define-actions-menu pichat-jobs-actions-menu
+    "Show actions for a saved job."
+  [:description pichat-jobs--actions-heading
+   ["Work" ("r" run pichat-jobs-run) ("e" edit pichat-jobs-edit) ("D" delete-job) ("I" raw)]
+   ["Schedule" ("s" schedule) ("S" disable) ("t" enable) ("n" run-now) ("X" dismiss)]
+   ["Navigate" ("l" latest) ("L" last-occurrence) ("h" history pichat-jobs-history)]]
+  ["List" :if (lambda () (pichat-jobs--action-item 'attention))
+   ("f" attention pichat-jobs-attention)])
+
+(pichat-jobs--define-actions-menu pichat-job-runs-actions-menu
+    "Show actions for a job run."
+  [:description pichat-jobs--actions-heading
+   ["Work" ("n" conversation-run-now) ("S" conversation-reschedule)
+    ("c" continue) ("r" repeat) ("D" delete-run) ("C" delete-chain)
+    ("O" open-saved) ("k" cancel) ("R" release pichat-jobs-release-reservation) ("s" save)]
+   ["Inspect" ("p" preview) ("o" chat) ("G" diagnostics) ("I" raw)
+    ("Y" copy-path) ("w" copy pichat-jobs-copy-response) ("v" source) ("X" recheck)]]
+  [["Navigate" ("P" previous) ("t" triggered-by) ("B" requested-by)
+    ("A" after-run) ("b" blocking) ("l" chain) ("h" history pichat-jobs-history) ("j" definition)]
+   ["List" :if (lambda () (pichat-jobs--action-item 'attention))
+    ("f" attention pichat-jobs-attention) ("F" clear-filters) ("m" mark-old)
+    ("U" unmark-all pichat-jobs-unmark-all) ("x" delete-marked pichat-jobs-delete-marked)]])
+
+(defun pichat-jobs-actions-target ()
+  "Return an Actions target for the current Jobs or Runs row or report."
   (let* ((list (derived-mode-p 'pichat-jobs-mode))
          (detail (cond (list (cons pichat-jobs--kind (tabulated-list-get-id)))
                        ((and pichat-jobs--detail (null pichat-jobs--section))
@@ -1466,11 +1571,22 @@ group adds view commands; it is offered even when no row is at point."
     (unless (or record (and list (null (cdr detail))))
       (user-error (if list "%s deleted; refresh the list" "Job deleted; reopen Jobs")
                   (if (eq (car detail) 'jobs) "Job" "Run")))
-    (pichat-job--settings-stop)
-    (setq pichat-jobs--actions (list :origin (current-buffer) :origin-kind (if list 'list 'report)
-                                   :owner pichat-jobs--owner
-                                   :detail detail :original record :closed nil))
-    (transient-setup 'pichat-jobs-actions-menu nil nil :scope pichat-jobs--actions)))
+    (setq pichat-jobs--actions
+          (list :origin (current-buffer) :origin-kind (if list 'list 'report)
+                :owner pichat-jobs--owner :detail detail :original record :closed nil
+                :items nil))
+    (setf (plist-get pichat-jobs--actions :items)
+          (pichat-jobs--menu-items pichat-jobs--actions record))
+    pichat-jobs--actions))
+
+(defun pichat-jobs-actions ()
+  "Open Actions for the current Jobs or Runs row or report."
+  (interactive)
+  (pichat-job--settings-stop)
+  (let* ((target (pichat-jobs-actions-target))
+         (prefix (if (eq (car (plist-get target :detail)) 'jobs)
+                     'pichat-jobs-actions-menu 'pichat-job-runs-actions-menu)))
+    (transient-setup prefix nil nil :scope target)))
 
 (defun pichat-jobs--summary-time (record)
   "Return a truthful compact timestamp for RECORD's current state."

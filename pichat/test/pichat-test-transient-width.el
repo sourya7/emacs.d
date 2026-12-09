@@ -28,9 +28,12 @@
              (lambda (&rest _) pichat-test-transient-width-columns)))
     (let* ((transient--prefix
             (transient--init-prefix
-             prefix (if (memq prefix '(pichat-launch pichat-reconfigure-menu pichat-job-edit-menu))
-                        (list :draft state)
-                      (list :scope state))))
+             prefix (cond ((eq prefix 'pichat-job-schedule-menu)
+                           (list :draft state :scope (pichat-job-schedule-ui--draft-target state)))
+                          ((memq prefix '(pichat-launch pichat-reconfigure-menu pichat-job-edit-menu
+                                          pichat-job-definition-menu))
+                           (list :draft state))
+                          (t (list :scope state)))))
            (transient--layout (transient--init-suffixes prefix))
            (transient--suffixes (transient--flatten-suffixes transient--layout))
            (transient-force-single-column t))
@@ -164,15 +167,15 @@
       (pichat-test-transient-width--capturing scope (pichat-job-schedule-ui-open executor job)
         (pichat-test-transient-width--check
          'pichat-job-schedule-menu scope "Timing: Once" "When: ")
+        (setf (pichat-job-schedule-ui--draft-rule scope)
+              (list :kind "interval" :start (float-time) :seconds 7200))
         (pichat-test-transient-width--check
-         'pichat-job-schedule-menu
-         (plist-put (copy-sequence scope) :rule
-                    (list :kind "interval" :start (float-time) :seconds 7200))
+         'pichat-job-schedule-menu scope
          "Timing: Every 2 hours" "Start: " "Interval: Every 2 hours"))
       (pichat-jobs--show-detail executor 'runs run)
       (pichat-test-transient-width--capturing scope (pichat-jobs-actions)
         (pichat-test-transient-width--check
-         'pichat-jobs-actions-menu scope "c Continue work…" "r Repeat…"))
+         'pichat-job-runs-actions-menu scope "^Run " "c Continue work…" "r Repeat…"))
       (with-temp-buffer
         (pichat-jobs-mode)
         (setq pichat-jobs--owner executor pichat-jobs--kind 'runs)
@@ -180,7 +183,7 @@
         (pichat-jobs--select run)
         (pichat-test-transient-width--capturing scope (pichat-jobs-actions)
           (let ((text (pichat-test-transient-width--check
-                       'pichat-jobs-actions-menu scope "E Repeat…" "^List$"
+                       'pichat-job-runs-actions-menu scope "E Repeat…" "^List$"
                        "f Needs attention only")))
             (should-not (string-match-p "Copy response Markdown" text)))))
       (pichat-test-transient-width--capturing scope (pichat-job--compose executor 'new spec)
@@ -247,28 +250,14 @@
       (pichat-test-transient-width--check
        'pichat-tool-picker nil "^Emacs-defined tools (not over SSH)$"))))
 
-(ert-deftest pichat-transient-width-launch-extensions-menu-fits-narrow-frame ()
+(ert-deftest pichat-transient-width-launcher-shows-added-extension-count ()
   (with-temp-buffer
     (pichat-test-transient-width--check
      'pichat-launch
      (pichat--launcher-draft-create
       :context (list :origin-buffer (current-buffer) :directory "/tmp/" :display-function #'ignore
                      :extensions '(("~/pi-ext/protect-secrets.ts" . t))))
-     "l Extensions (1 added) →" "RET Launch independent"))
-  (let ((pichat-launch-extensions--state
-         (list :added '(("~/pi-ext/protect-secrets.ts" . t)
-                        ("npm:@pi-vault/pi-guardrails@1.2.3" . nil)
-                        ("git:github.com/kirang89/pi-sentry-with-a-long-name@v0.1.0" . nil))
-               :discovery (pichat-tool-discovery-draft-create
-                           :status 'ready
-                           :commands '((:name "archive" :description ""
-                                        :source (:path "/x/index.ts"
-                                                 :source "git:github.com/sourya7/pi-archive"))))))
-        (pichat-recent-extensions '("~/pi-ext/read-audit.ts")))
-    (pichat-test-transient-width--check
-     'pichat-launch-extensions-menu nil
-     "1 \\[✓\\] ~/pi-ext/protect-secrets.ts" "3 \\[ \\] …" "^Recent (1)$"
-     "A ~/pi-ext/read-audit.ts" "pi-archive  …" "RET Done")))
+     "l Extensions (1 added) →" "RET Launch independent")))
 
 (provide 'pichat-test-transient-width)
 ;;; pichat-test-transient-width.el ends here

@@ -198,6 +198,9 @@ state to edit the draft, and use \\<pichat-chat-mode-map>\\[pichat-chat-send-inp
   (evil-set-initial-state 'pichat-artifact-runner-result-mode 'normal)
   (evil-set-initial-state 'pichat-session-manager-mode 'normal)
   (evil-set-initial-state 'pichat-job-definitions-mode 'normal)
+  ;; Marks use m/u/t, which are editing commands in Normal state.
+  (evil-set-initial-state 'pichat-marked-list-mode 'emacs)
+  (evil-set-initial-state 'pichat-launch-extensions-mode 'emacs)
   (evil-define-key* 'normal pichat-view-mode-map
     (kbd "q") #'quit-window)
   (define-key pichat-chat-user-ui-map (kbd "w") #'pichat-evil-chat-copy-or-motion)

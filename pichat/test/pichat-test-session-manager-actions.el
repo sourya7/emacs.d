@@ -38,16 +38,25 @@
     (goto-char row)))
 
 (defun pichat-test-manager-actions--key (key)
-  "Return the binding for KEY in the open Actions popup."
-  (lookup-key transient--transient-map (kbd key)))
+  "Return the offered binding for KEY in the open Actions popup."
+  (let ((command (lookup-key transient--transient-map (kbd key))))
+    (when (seq-some (lambda (suffix)
+                      (and (eq (oref suffix command) command)
+                           (not (oref suffix inactive))))
+                    transient--suffixes)
+      command)))
 
 (defun pichat-test-manager-actions--suffix (key)
   "Open Actions, find the command for KEY, and exit as before a suffix runs."
   (pichat-session-manager-actions)
-  (let ((command (pichat-test-manager-actions--key key)))
-    (should (commandp command))
+  (let ((command (pichat-test-manager-actions--key key))
+        (prefix transient--prefix))
+    (should (and (symbolp command) (commandp command)))
     (pichat-test-manager-actions--close)
-    command))
+    (lambda ()
+      (interactive)
+      (let ((transient-current-prefix prefix))
+        (call-interactively command)))))
 
 (ert-deftest pichat-manager-actions-offers-only-applicable-commands ()
   (dolist (case '((idle       ("m" "k" "D") "Stop")
@@ -87,7 +96,7 @@
                 (should-not (pichat-test-manager-actions--key key))))
             (with-current-buffer transient--buffer-name
               (when (eq state 'no-row)
-                (should-not (string-match-p "^Runtime\\|^Inspect" (buffer-string)))
+                (should-not (string-match-p "^Runtime$\\|^Inspect" (buffer-string)))
                 (should (string-match-p "^Start" (buffer-string))))
               (if stop-label
                   (progn
@@ -95,6 +104,17 @@
                     (should (re-search-forward "^[ \t]*k[ \t]+\\(Stop…?\\)" nil t))
                     (should (equal (match-string-no-properties 1) stop-label)))
                 (should-not (string-match-p "^[ \t]*k[ \t]+Stop" (buffer-string)))))))))))
+
+(ert-deftest pichat-manager-actions-open-chat-shares-the-view-command ()
+  (pichat-test-manager-actions--with-manager
+    (let* ((view-command (key-binding (kbd "RET"))) opened
+          (pichat-session-manager-display-chat-function
+           (lambda (target) (setq opened target))))
+      (pichat-session-manager-actions)
+      (should (eq (pichat-test-manager-actions--key "RET") view-command))
+      (pichat-test-manager-actions--close)
+      (call-interactively view-command)
+      (should (eq opened session)))))
 
 (ert-deftest pichat-manager-actions-native-a-opens-without-rpc ()
   (pichat-test-manager-actions--with-manager

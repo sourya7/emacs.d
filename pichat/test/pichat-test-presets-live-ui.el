@@ -256,12 +256,15 @@
                 (pichat-test-presets-live--wait-menu 'pichat-launch "manual" "manual preset")
                 ;; l: add the fixture by absolute path; Done applies it checked.
                 (execute-kbd-macro (kbd "l"))
-                (pichat-test-presets-live--wait-menu
-                 'pichat-launch-extensions-menu "None; \\+ to add one" "empty Extensions menu")
+                (should (derived-mode-p 'pichat-launch-extensions-mode))
+                (should (string-match-p "Not discovered" header-line-format))
                 (pichat-test-presets-live--expect "Add extension" fixture)
                 (execute-kbd-macro (kbd "+"))
-                (pichat-test-presets-live--wait-menu
-                 'pichat-launch-extensions-menu "tool-control-extension\\.ts" "fixture added")
+                (should (string-match-p "^\\* Added .*tool-control-extension\\.ts" (buffer-string)))
+                (execute-kbd-macro (kbd "t"))
+                (should (string-match-p "^  Added .*tool-control-extension\\.ts" (buffer-string)))
+                (execute-kbd-macro (kbd "m"))
+                (should (string-match-p "^\\* Added .*tool-control-extension\\.ts" (buffer-string)))
                 (execute-kbd-macro (kbd "RET"))
                 (pichat-test-presets-live--wait-menu
                  'pichat-launch "Extensions (1 added)" "extension applied")

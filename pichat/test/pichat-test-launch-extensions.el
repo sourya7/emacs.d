@@ -32,42 +32,31 @@
                          :source "git:github.com/sourya7/pi-archive")))))
 
 (defun pichat-test-launch-extensions--render ()
-  "Return the open Extensions menu's text."
-  (let* ((transient--prefix (transient--init-prefix 'pichat-launch-extensions-menu))
-         (transient--layout (transient--init-suffixes 'pichat-launch-extensions-menu))
-         (transient--suffixes (transient--flatten-suffixes transient--layout)))
-    (with-temp-buffer
-      (transient--insert-groups)
-      (buffer-string))))
+  "Return the Extensions list text after a redisplay."
+  (revert-buffer)
+  (buffer-string))
 
-(defun pichat-test-launch-extensions--press (key)
-  "Run the open Extensions menu's suffix bound to KEY."
-  (let* ((transient--prefix (transient--init-prefix 'pichat-launch-extensions-menu))
-         (transient--layout (transient--init-suffixes 'pichat-launch-extensions-menu))
-         (transient--suffixes (transient--flatten-suffixes transient--layout))
-         (suffix (cl-find key transient--suffixes
-                          :key (lambda (object)
-                                 (and (slot-boundp object 'key) (oref object key)))
-                          :test #'equal)))
-    (should suffix)
-    (call-interactively (oref suffix command))))
+(defun pichat-test-launch-extensions--press (key id)
+  "Run the command bound to KEY on row ID."
+  (goto-char (point-min))
+  (while (and (not (eobp)) (not (equal (tabulated-list-get-id) id)))
+    (forward-line 1))
+  (should-not (eobp))
+  (call-interactively (key-binding (kbd key))))
 
 (defmacro pichat-test-launch-extensions--with-menu (added result &rest body)
-  "Open the Extensions menu on ADDED; run BODY, storing its result in RESULT.
-`transient-setup' only records that it was called, so nothing is shown."
+  "Open Extensions on ADDED and run BODY, storing its result in RESULT."
   (declare (indent 2) (debug t))
-  `(let ((pichat-launch-extensions--state nil)
-         (pichat-recent-extensions nil)
-         (custom-file nil)
-         (,result 'pending))
-     (cl-letf (((symbol-function 'transient-setup) #'ignore)
-               ((symbol-function 'pichat-tool-discovery-draft-refresh)
-                (lambda (&rest _) (ert-fail "Started discovery"))))
-       (pichat-launch-extensions-open
-        ,added (pichat-test-launch-extensions--draft)
-        (lambda () (copy-tree pichat-test-launch-extensions--probe))
-        (lambda (value) (setq ,result value)))
-       ,@body)))
+  `(let ((pichat-recent-extensions nil) (custom-file nil) (,result 'pending))
+     (save-window-excursion
+       (let ((picker (pichat-launch-extensions-open
+                      ,added (pichat-test-launch-extensions--draft)
+                      (lambda () (ert-fail "Opening Extensions probed"))
+                      (lambda (value)
+                        (should (eq 'pending ,result))
+                        (setq ,result value)))))
+         (unwind-protect (with-current-buffer picker ,@body)
+           (when (buffer-live-p picker) (kill-buffer picker)))))))
 
 (ert-deftest pichat-launch-extensions-checked-entries-imply-an-independent-runtime ()
   (let* ((added '(("~/pi-ext/protect-secrets.ts" . t) ("npm:some-ext" . nil)))
@@ -278,15 +267,14 @@
                      (let ((pichat-default-preset 'manual))
                        (pichat--launch-action-description))))
       (call-interactively #'pichat-launch-extensions)
-      ;; The menu edits a copy and shares the launcher's discovery cache.
       (should (equal '(("a.ts" . t) ("b.ts" . nil)) (pichat-launch-extensions--added)))
-      (should (eq (plist-get context :tool-discovery)
-                  (plist-get pichat-launch-extensions--state :discovery)))
-      (pichat-launch-extensions--set-added '(("b.ts" . t)))
+      (pichat-launch-extensions-remove "a.ts")
+      (pichat-test-launch-extensions--press "m" "b.ts")
       (pichat-launch-extensions-cancel)
       (should (equal '(("a.ts" . t) ("b.ts" . nil)) (plist-get reopened :extensions)))
       (call-interactively #'pichat-launch-extensions)
-      (pichat-launch-extensions--set-added '(("b.ts" . t)))
+      (pichat-launch-extensions-remove "a.ts")
+      (pichat-test-launch-extensions--press "m" "b.ts")
       (let ((pichat-recent-extensions nil) (custom-file nil))
         (pichat-launch-extensions-done))
       (should-not pichat-launch-extensions--state)
@@ -302,39 +290,35 @@
     (setq pichat-recent-extensions
           '("npm:@pi-vault/pi-guardrails@1.2.3" "~/pi-ext/read-audit.ts" "npm:some-ext"))
     (let ((text (pichat-test-launch-extensions--render)))
-      (should (string-match-p "^Added for this launch$" text))
-      (should (string-match-p "1 \\[✓\\] ~/pi-ext/protect-secrets.ts" text))
-      (should (string-match-p "2 \\[ \\] npm:@pi-vault/pi-guardrails@1.2.3" text))
-      ;; Recent excludes entries already added.
-      (should (string-match-p "^Recent (2)$" text))
-      (should (string-match-p "A ~/pi-ext/read-audit.ts" text))
-      (should (string-match-p "B npm:some-ext" text))
-      (should (string-match-p "pi-guardrails  npm:@pi-vault/pi-guardrails@1.2.3" text))
-      (should (string-match-p "pi-archive  git:github.com/sourya7/pi-archive" text))
-      (should (string-match-p "Unattributed  1 without a known source" text))
-      (should (string-match-p "Pi built-in  builtin:codemode, builtin:tool-search" text))
+      (should (string-match-p "^\\* Added +~/pi-ext/protect-secrets.ts" text))
+      (should (string-match-p "^  Added +npm:@pi-vault/pi-guardrails@1.2.3" text))
+      (should (string-match-p "Recent +~/pi-ext/read-audit.ts" text))
+      (should (string-match-p "Recent +npm:some-ext" text))
+      (should-not (string-match-p "Recent +npm:@pi-vault" text))
+      (should (string-match-p "pi-guardrails — npm:@pi-vault/pi-guardrails@1.2.3" text))
+      (should (string-match-p "pi-archive — git:github.com/sourya7/pi-archive" text))
+      (should (string-match-p "Unattributed — 1 without a known source" text))
+      (should (string-match-p "Pi built-in — builtin:codemode, builtin:tool-search" text))
       (should-not (string-match-p "builtin:read\\|builtin:mcp" text))
-      (should (string-match-p "RET Done" text)))
+      (should (eq (key-binding (kbd "RET")) 'pichat-launch-extensions-done)))
     (should (eq 'pending result))))
 
 (ert-deftest pichat-launch-extensions-menu-adds-toggles-removes-and-applies ()
   (pichat-test-launch-extensions--with-menu '(("a.ts" . t)) result
     (setq pichat-recent-extensions '("npm:recent"))
-    (pichat-test-launch-extensions--press "1")
+    (revert-buffer)
+    (pichat-test-launch-extensions--press "t" "a.ts")
     (should (equal '(("a.ts" . nil)) (pichat-launch-extensions--added)))
-    (pichat-test-launch-extensions--press "A")
+    (pichat-test-launch-extensions--press "a" '(recent . "npm:recent"))
     (should (equal '(("a.ts" . nil) ("npm:recent" . t)) (pichat-launch-extensions--added)))
     (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "  git:github.com/o/r@v1 ")))
-      (pichat-launch-extensions-add))
+      (call-interactively #'pichat-launch-extensions-add))
     (should (equal '(("a.ts" . nil) ("npm:recent" . t) ("git:github.com/o/r@v1" . t))
                    (pichat-launch-extensions--added)))
-    ;; Repeated or option-like input is refused with a message; the menu stays.
     (dolist (input '("a.ts" "--no-extensions" ""))
-      (cl-letf (((symbol-function 'read-string) (lambda (&rest _) input)))
-        (pichat-launch-extensions-add)))
+      (should-error (pichat-launch-extensions-add input) :type 'user-error))
     (should (= 3 (length (pichat-launch-extensions--added))))
-    (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "npm:recent")))
-      (pichat-launch-extensions-remove))
+    (pichat-test-launch-extensions--press "-" "npm:recent")
     (should (equal '(("a.ts" . nil) ("git:github.com/o/r@v1" . t))
                    (pichat-launch-extensions--added)))
     (should (eq 'pending result))
@@ -347,11 +331,29 @@
 
 (ert-deftest pichat-launch-extensions-cancel-discards-the-draft ()
   (pichat-test-launch-extensions--with-menu '(("a.ts" . t)) result
-    (pichat-test-launch-extensions--press "1")
-    (pichat-launch-extensions-cancel)
+    (pichat-test-launch-extensions--press "u" "a.ts")
+    (call-interactively (key-binding (kbd "C-c C-k")))
     (should (eq :cancel result))
     (should-not pichat-recent-extensions)
     (should-not pichat-launch-extensions--state)))
+
+(ert-deftest pichat-launch-extensions-q-returns-cancel ()
+  (pichat-test-launch-extensions--with-menu '(("a.ts" . t)) result
+    (pichat-test-launch-extensions--press "u" "a.ts")
+    (let ((picker (current-buffer)))
+      (call-interactively (key-binding (kbd "q")))
+      (should-not (buffer-live-p picker)))
+    (should (eq :cancel result))
+    (should-not pichat-recent-extensions)))
+
+(ert-deftest pichat-launch-extensions-kill-returns-cancel-after-close ()
+  (pichat-test-launch-extensions--with-menu '(("a.ts" . t)) result
+    (let ((picker (current-buffer)))
+      (kill-buffer picker)
+      (should-not (buffer-live-p picker)))
+    (pichat-test-wait-until (lambda () (not (eq 'pending result)))
+                            2 "Extensions cancellation")
+    (should (eq :cancel result))))
 
 (ert-deftest pichat-launch-extensions-discovery-follows-the-launch-probe ()
   (let ((pichat-launch-extensions--state nil)
@@ -363,15 +365,15 @@
                  (should (eq draft refreshed-draft))
                  (push (pichat-tool-discovery-draft-context refreshed-draft) refreshed)
                  (setf (pichat-tool-discovery-draft-status refreshed-draft) 'loading))))
-      ;; Opening discovers once with the probe context; Refresh again.
+      ;; Opening does not probe; refresh uses the captured launch context.
       (pichat-launch-extensions-open
        nil draft (lambda () (copy-tree pichat-test-launch-extensions--probe))
        (lambda (value) (setq result value)))
-      (should (equal (list pichat-test-launch-extensions--probe) refreshed))
-      (should (string-match-p "Discovering…" (pichat-test-launch-extensions--render)))
-      (should (string-match-p "None; \\+ to add one" (pichat-test-launch-extensions--render)))
+      (should-not refreshed)
+      (should (string-match-p "Not discovered" header-line-format))
       (pichat-launch-extensions-refresh)
-      (should (= 2 (length refreshed)))
+      (should (equal (list pichat-test-launch-extensions--probe) refreshed))
+      (should (string-match-p "Discovering…" header-line-format))
       ;; Leaving cancels pending discovery.
       (let (cancelled)
         (setf (pichat-tool-discovery-draft-cancel draft) (lambda () (setq cancelled t)))
@@ -387,10 +389,10 @@
        nil (pichat-tool-discovery-draft-create)
        (lambda () (user-error "Discovery cannot use a complete Pi command wrapper"))
        #'ignore)
+      (pichat-launch-extensions-refresh)
       (should (string-match-p "Unavailable: Discovery cannot use a complete"
-                              (pichat-test-launch-extensions--render)))
-      (pichat-launch-extensions--abandoned)
-      (should-not pichat-launch-extensions--state))))
+                              header-line-format))
+      (kill-buffer (current-buffer)))))
 
 (ert-deftest pichat-launch-extensions-recent-list-is-capped-and-saved ()
   (pichat-test-with-temp-dir custom-dir
@@ -463,59 +465,28 @@
       (setf (pichat-tool-discovery-draft-status draft) 'failed)
       (should-not (pichat-launch-extensions-duplicate
                    "git:github.com/sourya7/pi-archive" draft))))
-  ;; Add and Recent refuse a duplicate with a message; the menu stays.
   (pichat-test-launch-extensions--with-menu nil result
-    (setq pichat-recent-extensions '("npm:@pi-vault/pi-guardrails@1.2.3"))
-    (let (messages)
-      (cl-letf (((symbol-function 'message)
-                 (lambda (format &rest args) (push (apply #'format format args) messages)))
-                ((symbol-function 'read-string)
-                 (lambda (&rest _) "git:github.com/sourya7/pi-archive")))
-        (pichat-launch-extensions-add)
-        (pichat-test-launch-extensions--press "A"))
-      (should-not (pichat-launch-extensions--added))
-      (should (string-match-p "\\`git:github.com/sourya7/pi-archive is not added: Pi already loads it"
-                              (cadr messages)))
-      (should (string-match-p "discovered as npm:@pi-vault/pi-guardrails@1.2.3" (car messages))))
+    (let ((recent "npm:@pi-vault/pi-guardrails@1.2.3"))
+      (setq pichat-recent-extensions (list recent))
+      (revert-buffer)
+      (should-error (pichat-launch-extensions-add "git:github.com/sourya7/pi-archive")
+                    :type 'user-error)
+      (should-error (pichat-test-launch-extensions--press "a" (cons 'recent recent))
+                    :type 'user-error)
+      (should-not (pichat-launch-extensions--added)))
     (should (eq 'pending result)))
   ;; An entry added before discovery was ready: Done refuses while it is
   ;; checked, and applies once it is unchecked.
   (pichat-test-launch-extensions--with-menu
       '(("git:github.com/sourya7/pi-archive" . t) ("a.ts" . t)) result
-    (let (messages)
-      (cl-letf (((symbol-function 'message)
-                 (lambda (format &rest args) (push (apply #'format format args) messages))))
-        (pichat-launch-extensions-done))
+    (let ((error (should-error (pichat-launch-extensions-done) :type 'user-error)))
       (should (eq 'pending result))
-      (should pichat-launch-extensions--state)
-      (should (equal (concat "Pi already loads git:github.com/sourya7/pi-archive (discovered as "
-                             "git:github.com/sourya7/pi-archive); uncheck or remove it")
-                     (car messages))))
-    (pichat-test-launch-extensions--press "1")
+      (should (derived-mode-p 'pichat-launch-extensions-mode))
+      (should (string-match-p "Pi already loads git:github.com/sourya7/pi-archive"
+                              (error-message-string error))))
+    (pichat-test-launch-extensions--press "u" "git:github.com/sourya7/pi-archive")
     (pichat-launch-extensions-done)
-    (should (equal '(("git:github.com/sourya7/pi-archive" . nil) ("a.ts" . t)) result)))
-  ;; Refresh reports duplicates among the checked entries when it completes.
-  (let ((pichat-launch-extensions--state nil)
-        (draft (pichat-tool-discovery-draft-create))
-        messages)
-    (cl-letf (((symbol-function 'transient-setup) #'ignore)
-              ((symbol-function 'message)
-               (lambda (format &rest args) (push (apply #'format format args) messages)))
-              ((symbol-function 'pichat-tool-discovery-draft-refresh)
-               (lambda (refreshed callback)
-                 (let ((ready (pichat-test-launch-extensions--draft)))
-                   (setf (pichat-tool-discovery-draft-status refreshed) 'ready
-                         (pichat-tool-discovery-draft-tools refreshed)
-                         (pichat-tool-discovery-draft-tools ready)
-                         (pichat-tool-discovery-draft-commands refreshed)
-                         (pichat-tool-discovery-draft-commands ready)))
-                 (funcall callback refreshed))))
-      (pichat-launch-extensions-open
-       '(("npm:@pi-vault/pi-guardrails@1.2.3" . t)) draft
-       (lambda () (copy-tree pichat-test-launch-extensions--probe)) #'ignore)
-      (should (string-match-p "\\`Pi already loads npm:@pi-vault/pi-guardrails@1.2.3"
-                              (car messages)))
-      (pichat-launch-extensions--abandoned))))
+    (should (equal '(("git:github.com/sourya7/pi-archive" . nil) ("a.ts" . t)) result))))
 
 (ert-deftest pichat-launch-extensions-pi-stderr-failures-refuse-added-extensions ()
   (let ((install "Warning: Extension package \"npm:bad@1\": failed to install (npm install bad@1 failed with code 1). Check the source and try again.")

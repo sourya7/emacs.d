@@ -29,6 +29,14 @@
 (require 'pichat-transcript-view)
 (require 'pichat-chat-diagnostics)
 
+(declare-function pichat-session-manager-actions-arguments
+                  "pichat-session-manager-actions" (action))
+
+(defun pichat-session-manager--action-args (action)
+  "Read ACTION's arguments from Actions when it is loaded."
+  (when (featurep 'pichat-session-manager-actions)
+    (pichat-session-manager-actions-arguments action)))
+
 (declare-function pichat-start-session "pichat"
                   (&optional cwd scope launch-options))
 (declare-function pichat-launch "pichat" (&optional context))
@@ -693,7 +701,7 @@ Construction rejection is presented by the shared view, never a runtime notice."
 (defun pichat-session-manager-toggle-preview (&optional session)
   "Toggle a preview of SESSION's active branch.
 SESSION defaults to the runtime at point."
-  (interactive)
+  (interactive (pichat-session-manager--action-args 'preview))
   (if (pichat-session-manager--preview-window-live-p)
       (pichat-session-manager--close-preview)
     (let ((buffer (get-buffer-create
@@ -878,7 +886,7 @@ Press e to toggle expansion, g to refresh, or q to quit the window."
 
 (defun pichat-session-manager-open-chat (&optional session)
   "Open the chat for runtime SESSION, defaulting to the row at point."
-  (interactive)
+  (interactive (pichat-session-manager--action-args 'open))
   (pichat-session-manager--display
    (or session (pichat-session-manager--session-at-point))))
 
@@ -904,7 +912,8 @@ of the persistent project list."
 
 (defun pichat-session-manager-new (directory)
   "Start an independent runtime rooted at selected DIRECTORY."
-  (interactive (list (pichat-session-manager--read-project-directory)))
+  (interactive (or (pichat-session-manager--action-args 'new)
+                   (list (pichat-session-manager--read-project-directory))))
   (pichat-session-manager--start-in-directory directory))
 
 (defun pichat-session-manager--read-launch-scope ()
@@ -924,7 +933,7 @@ of the persistent project list."
 
 (defun pichat-session-manager-launch ()
   "Open the shared PiChat launch Transient with manager display policy."
-  (interactive)
+  (interactive (pichat-session-manager--action-args 'launch))
   (pichat-launch
    (list :origin-buffer (current-buffer)
          :directory nil
@@ -948,7 +957,7 @@ of the persistent project list."
 (defun pichat-session-manager-new-in-scope (&optional session)
   "Start an independent runtime in SESSION's owner scope.
 SESSION defaults to the runtime at point."
-  (interactive)
+  (interactive (pichat-session-manager--action-args 'new-in-scope))
   (let* ((session (or session (pichat-session-manager--session-at-point)))
          (directory (pichat-session-manager--owner-directory session)))
     (unless directory (user-error "Selected runtime has no owner directory"))
@@ -960,7 +969,7 @@ SESSION defaults to the runtime at point."
   "Name SESSION's active source through its backend.
 SESSION defaults to the runtime at point.  Call optional REVALIDATE after
 reading the name, before sending it."
-  (interactive)
+  (interactive (pichat-session-manager--action-args 'name))
   (let* ((session (or session (pichat-session-manager--session-at-point)))
          (source (pichat-session-manager--preview-source-token session))
          (name (read-string "Session name: " (pichat-session-name session))))
@@ -981,7 +990,7 @@ reading the name, before sending it."
 Use SESSION only for archive discovery.  With no argument, use the row at
 point, if any; an explicit nil browses without a row.  The saved source's
 recorded working directory determines the new runtime's project and display."
-  (interactive)
+  (interactive (pichat-session-manager--action-args 'browse))
   (when session
     (pichat-backend-require-capability
      session 'saved-sessions "Saved-session browsing"))
@@ -1003,7 +1012,7 @@ recorded working directory determines the new runtime's project and display."
 (defun pichat-session-manager-stop (&optional session revalidate)
   "Stop only runtime SESSION, defaulting to the row at point.
 Call optional REVALIDATE before dispatch, after any confirmation."
-  (interactive)
+  (interactive (pichat-session-manager--action-args 'stop))
   (let ((session (or session (pichat-session-manager--session-at-point))))
     (unless (pichat-session-alive-p session)
       (user-error "Selected PiChat runtime is not live"))
@@ -1016,7 +1025,7 @@ Call optional REVALIDATE before dispatch, after any confirmation."
 (defun pichat-session-manager-forget (&optional session)
   "Forget and clean up stopped or failed runtime SESSION.
 SESSION defaults to the runtime at point."
-  (interactive)
+  (interactive (pichat-session-manager--action-args 'forget))
   (let ((session (or session (pichat-session-manager--session-at-point))))
     (when (pichat-session-alive-p session)
       (user-error "Stop the PiChat runtime before forgetting it"))
@@ -1032,7 +1041,7 @@ SESSION defaults to the runtime at point."
 (defun pichat-session-manager-make-default (&optional session)
   "Make live runtime SESSION preferred for its immutable owner scope.
 SESSION defaults to the runtime at point."
-  (interactive)
+  (interactive (pichat-session-manager--action-args 'prefer))
   (pichat-set-default-session
    (or session (pichat-session-manager--session-at-point)))
   (pichat-session-manager-refresh))
@@ -1040,7 +1049,7 @@ SESSION defaults to the runtime at point."
 (defun pichat-session-manager-diagnostics (&optional session)
   "Open unified cached diagnostics for runtime SESSION.
 SESSION defaults to the runtime at point."
-  (interactive)
+  (interactive (pichat-session-manager--action-args 'diagnostics))
   (let ((session (or session (pichat-session-manager--session-at-point))))
     (pichat-backend-require-capability
      session 'diagnostics "Cached diagnostics")

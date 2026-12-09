@@ -248,7 +248,7 @@ The single place tests open a composer without a list or report command."
   (let (scope)
     (cl-letf (((symbol-function 'transient-setup)
                (lambda (prefix _layout _edit &rest args)
-                 (should (eq prefix 'pichat-jobs-actions-menu))
+                 (should (memq prefix '(pichat-jobs-actions-menu pichat-job-runs-actions-menu)))
                  (setq scope (plist-get args :scope)))))
       (pichat-jobs-actions))
     (mapcar (lambda (item) (nth 2 item))

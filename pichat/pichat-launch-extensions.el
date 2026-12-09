@@ -2,75 +2,34 @@
 
 ;;; Commentary:
 
-;; The launcher's Extensions menu edits the extensions added for one
-;; launch: an ordered list of (SPEC . CHECKED) entries, where SPEC is a
-;; path or an `npm:' / `git:' package specification as given to Pi's -e
-;; option.  The menu also offers recently used specs and lists the
-;; extensions Pi discovered, from the launcher's owner-scoped discovery
-;; cache.  Only extensions that register tools or commands can be listed;
-;; Pi reports no others.  The menu changes no runtime: the launcher owns
-;; the result.
+;; The Extensions list stages an ordered list of (SPEC . CHECKED) entries
+;; independently of the launcher.  Its buffer owns any discovery it starts.
+;; Pi reports only extensions that register tools or commands.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'transient)
-(require 'pichat-transient)
+(require 'pichat-buffer-name)
+(require 'pichat-marked-list)
 (require 'pichat-presets)
 (require 'pichat-tool-discovery)
 (require 'pichat-tool-picker)
+(require 'pichat-view)
 
-(defvar pichat-launch-extensions--state nil
-  "Draft of the open Extensions menu, or nil.")
+(cl-defstruct (pichat-launch-extensions--draft
+               (:constructor pichat-launch-extensions--make-draft))
+  specs discovery probe callback probe-error)
+
+(defvar-local pichat-launch-extensions--state nil
+  "Draft owned by the current Extensions list.")
 
 (defvar pichat-launch-extensions--history nil
   "Minibuffer history of extensions entered with Add.")
 
-(defconst pichat-launch-extensions--keys
-  (mapcar #'char-to-string (string-to-list "1234567890"))
-  "Keys of added extensions; their number bounds the list.")
-
-(defconst pichat-launch-extensions--recent-keys '("A" "B" "C")
-  "Keys of recently used extensions.")
-
-;;; Draft data
-
 (defun pichat-launch-extensions-checked (added)
   "Return the checked specs of ADDED, an ordered (SPEC . CHECKED) list."
   (cl-loop for (spec . checked) in added when checked collect spec))
-
-(defun pichat-launch-extensions--added ()
-  "Return the open menu's (SPEC . CHECKED) draft."
-  (plist-get pichat-launch-extensions--state :added))
-
-(defun pichat-launch-extensions--set-added (added)
-  "Store ADDED as the open menu's draft."
-  (setf (plist-get pichat-launch-extensions--state :added) added))
-
-(defun pichat-launch-extensions--add (spec)
-  "Add SPEC, checked, to the draft; signal for an invalid or repeated SPEC.
-Also refuse SPEC when the menu's ready discovery shows that Pi already
-loads it (see `pichat-launch-extensions-duplicate')."
-  (let ((added (pichat-launch-extensions--added)))
-    (unless (pichat-presets-extension-spec-p spec)
-      (user-error "Invalid extension %S: one line, not starting with `-'" spec))
-    (when (assoc spec added)
-      (user-error "%s is already added" spec))
-    (when-let* ((found (pichat-launch-extensions--duplicate spec)))
-      (user-error "%s is not added: Pi already loads it (discovered as %s)"
-                  spec found))
-    (when (>= (length added) (length pichat-launch-extensions--keys))
-      (user-error "At most %d extensions can be added"
-                  (length pichat-launch-extensions--keys)))
-    (pichat-launch-extensions--set-added
-     (append (copy-tree added) (list (cons spec t))))))
-
-(defun pichat-launch-extensions--recent ()
-  "Return recently used specs that are not added, newest first."
-  (let ((added (pichat-launch-extensions--added)))
-    (cl-remove-if (lambda (spec) (assoc spec added))
-                  (pichat-presets-recent-extensions))))
 
 (defun pichat-launch-extensions-discovered (draft)
   "Return the extensions of discovery DRAFT that register tools or commands.
@@ -116,13 +75,11 @@ skipped.  Order: discovery order, then Unattributed, then Pi built-in."
                  (_ (cons (if (> (cl-count label labels :test #'equal) 1) key label)
                           key)))))))
 
-;;; Duplicates
-
 (defun pichat-launch-extensions-duplicate (spec draft)
   "Return how discovery DRAFT shows that Pi already loads SPEC, or nil.
 DRAFT must hold ready results of a probe without added extensions.  A
 package SPEC (see `pichat-tool-picker-package-spec-p') duplicates a
-discovered package source exactly; a path duplicates, after resolution
+matching discovered package source; a path duplicates, after resolution
 against the probe's directory (and, locally, symbolic links), a
 discovered extension's path or base directory.  The result is that
 source or path.  Only extensions that register tools or commands are
@@ -152,248 +109,199 @@ discovered, and Pi's built-in tools are not files."
                                                       path cwd local))
                                        path))))))))
 
-(defun pichat-launch-extensions--duplicate (spec)
-  "Return how the open menu's discovery shows Pi already loads SPEC, or nil."
-  (pichat-launch-extensions-duplicate
-   spec (plist-get pichat-launch-extensions--state :discovery)))
+(defun pichat-launch-extensions--current ()
+  "Return the current list's draft or ask the user to open Extensions."
+  (or pichat-launch-extensions--state
+      (user-error "Open Extensions from the PiChat launcher first")))
 
-(defun pichat-launch-extensions--duplicates (added)
-  "Return (SPEC . FOUND) for the checked specs of ADDED that Pi already loads."
-  (cl-loop for spec in (pichat-launch-extensions-checked added)
-           for found = (pichat-launch-extensions--duplicate spec)
-           when found collect (cons spec found)))
+(defun pichat-launch-extensions--added ()
+  "Return the staged specs paired with their marks."
+  (mapcar (lambda (spec) (cons spec (and (member spec pichat-marked-list-selection) t)))
+          (pichat-launch-extensions--draft-specs pichat-launch-extensions--state)))
+
+(defun pichat-launch-extensions--duplicates ()
+  "Return (SPEC . FOUND) for marked specs already loaded by Pi."
+  (let ((draft (pichat-launch-extensions--draft-discovery pichat-launch-extensions--state)))
+    (cl-loop for spec in (pichat-launch-extensions-checked (pichat-launch-extensions--added))
+             for found = (pichat-launch-extensions-duplicate spec draft)
+             when found collect (cons spec found))))
 
 (defun pichat-launch-extensions--duplicates-message (duplicates)
   "Return a message naming DUPLICATES, (SPEC . FOUND) pairs."
-  (format "Pi already loads %s; uncheck or remove %s"
+  (format "Pi already loads %s; unmark or remove %s"
           (mapconcat (lambda (pair) (format "%s (discovered as %s)" (car pair) (cdr pair)))
                      duplicates ", ")
           (if (cdr duplicates) "them" "it")))
 
-;;; Discovery
-
-(defun pichat-launch-extensions--stop-discovery ()
-  "Cancel the open menu's pending discovery; keep completed results."
-  (when-let* ((draft (plist-get pichat-launch-extensions--state :discovery))
-              (cancel (pichat-tool-discovery-draft-cancel draft)))
-    (when (eq 'loading (pichat-tool-discovery-draft-status draft))
-      (funcall cancel)
-      (setf (pichat-tool-discovery-draft-cancel draft) nil
-            (pichat-tool-discovery-draft-status draft) nil))))
-
-(defun pichat-launch-extensions--discover (&optional force)
-  "Discover the launch's extensions, reusing ready results unless FORCE.
-The probe context comes from the owner; when it signals, the reason is
-shown instead of results and nothing starts."
+(defun pichat-launch-extensions--print ()
+  "Print the added, recent and discovered rows without starting discovery."
   (let* ((state pichat-launch-extensions--state)
-         (draft (plist-get state :discovery)))
-    (setf (plist-get state :probe-error) nil)
-    (condition-case err
-        (pichat-tool-discovery-draft-reset draft (funcall (plist-get state :probe)))
-      (error (setf (plist-get state :probe-error) (error-message-string err))))
-    (unless (or (plist-get state :probe-error)
-                (and (not force) (memq (pichat-tool-discovery-draft-status draft)
-                                       '(ready loading))))
-      (pichat-tool-discovery-draft-refresh
-       draft (lambda (_draft)
-               (when (eq state pichat-launch-extensions--state)
-                 (when-let* ((duplicates (pichat-launch-extensions--duplicates
-                                          (pichat-launch-extensions--added))))
-                   (message "%s" (pichat-launch-extensions--duplicates-message duplicates)))
-                 (when (and transient--prefix
-                            (eq (oref transient--prefix command)
-                                'pichat-launch-extensions-menu))
-                   (pichat-launch-extensions--show))))))))
-
-;;; Menu entries
-
-(defun pichat-launch-extensions--fit (text indent)
-  "Return TEXT shortened from the left to fit after INDENT columns."
-  (pichat-transient-truncate-left text (max 10 (- (frame-width) indent 1))))
-
-(defun pichat-launch-extensions--added-entries (_)
-  "Build checkboxes for the added extensions."
-  (transient-parse-suffixes
-   'pichat-launch-extensions-menu
-   (or (cl-loop for (spec . _) in (pichat-launch-extensions--added)
-                for key in pichat-launch-extensions--keys
-                collect
-                (let ((spec spec))
-                  (list key spec
-                        (lambda () (interactive)
-                          (let ((added (copy-tree (pichat-launch-extensions--added))))
-                            (setcdr (assoc spec added) (not (cdr (assoc spec added))))
-                            (pichat-launch-extensions--set-added added)
-                            (when transient--prefix (transient--redisplay))))
-                        :description
-                        (lambda ()
-                          (pichat-tool-picker--description
-                           (cdr (assoc spec (pichat-launch-extensions--added)))
-                           (pichat-launch-extensions--fit spec 9)))
-                        :transient t)))
-       (list (list :info (lambda () (propertize "None; + to add one" 'face 'shadow)))))))
-
-(defun pichat-launch-extensions--recent-heading ()
-  "Head the recently used extensions with their count."
-  (format "Recent (%d)" (length (pichat-launch-extensions--recent))))
-
-(defun pichat-launch-extensions--recent-entries (_)
-  "Build entries adding a recently used extension."
-  (transient-parse-suffixes
-   'pichat-launch-extensions-menu
-   (cl-loop for spec in (pichat-launch-extensions--recent)
-            for key in pichat-launch-extensions--recent-keys
-            collect
-            (let ((spec spec))
-              (list key (pichat-launch-extensions--fit spec 5)
-                    (lambda () (interactive)
-                      (condition-case err
-                          (pichat-launch-extensions--add spec)
-                        (user-error (message "%s" (error-message-string err))))
-                      (pichat-launch-extensions--show))
-                    :transient t)))))
-
-(defun pichat-launch-extensions--discovered-entries (_)
-  "Build informational lines for the discovered extensions."
-  (let* ((state pichat-launch-extensions--state)
-         (draft (plist-get state :discovery))
+         (specs (pichat-launch-extensions--draft-specs state))
+         (draft (pichat-launch-extensions--draft-discovery state))
          (status (pichat-tool-discovery-draft-status draft))
-         (shadow (lambda (text) (list :info (propertize text 'face 'shadow)))))
-    (transient-parse-suffixes
-     'pichat-launch-extensions-menu
-     (cond
-      ((plist-get state :probe-error)
-       (list (funcall shadow (pichat-transient-fill
-                              (concat "Unavailable: " (plist-get state :probe-error))))))
-      ((eq status 'loading) (list (funcall shadow "Discovering…")))
-      ((eq status 'failed)
-       (list (funcall shadow (pichat-transient-fill
-                              (concat "Failed: " (or (pichat-tool-discovery-draft-error draft)
-                                                     "unknown error"))))))
-      ((not (eq status 'ready)) (list (funcall shadow "Not discovered; r to refresh")))
-      (t
-       (or (cl-loop for (label . detail) in (pichat-launch-extensions-discovered draft)
-                    collect
-                    (list :info
-                          (let ((room (- (frame-width) 6 (string-width label))))
-                            (if (< room 12) label
-                              (concat label "  "
-                                      (propertize (pichat-transient-truncate-left detail room)
-                                                  'face 'shadow))))))
-           (list (funcall shadow "None"))))))))
+         (probe-error (pichat-launch-extensions--draft-probe-error state)))
+    (setq tabulated-list-entries
+          (append
+           (mapcar (lambda (spec) (list spec (vector "Added" spec))) specs)
+           (cl-loop for spec in (pichat-presets-recent-extensions)
+                    unless (member spec specs)
+                    collect (list (cons 'recent spec) (vector "Recent" spec)))
+           (when (and (eq status 'ready) (not probe-error))
+             (cl-loop for (label . detail) in (pichat-launch-extensions-discovered draft)
+                      collect (list (cons 'discovered label)
+                                    (vector "Discovered" (format "%s — %s" label detail)))))))
+    (setq header-line-format
+          (substitute-command-keys
+           (concat "Extensions · "
+                   (cond (probe-error (format "Unavailable: %s" probe-error))
+                         ((eq status 'loading) "Discovering…")
+                         ((eq status 'failed)
+                          (format "Failed: %s" (pichat-tool-discovery-draft-error draft)))
+                         ((eq status 'ready) "Discovery complete")
+                         (t "Not discovered"))
+                   " · \\[pichat-launch-extensions-done] apply · \\[pichat-launch-extensions-cancel] cancel")))
+    (pichat-marked-list-print)))
 
-;;; Actions
+(defun pichat-launch-extensions-add (spec)
+  "Add and mark extension SPEC, a path or package specification."
+  (interactive (list (string-trim (read-string "Add extension (path, npm:… or git:…): "
+                                              nil 'pichat-launch-extensions--history))))
+  (let* ((state (pichat-launch-extensions--current))
+         (specs (pichat-launch-extensions--draft-specs state)))
+    (unless (pichat-presets-extension-spec-p spec)
+      (user-error "Invalid extension %S: one line, not starting with `-'" spec))
+    (when (member spec specs) (user-error "%s is already added" spec))
+    (when-let* ((found (pichat-launch-extensions-duplicate
+                       spec (pichat-launch-extensions--draft-discovery state))))
+      (user-error "%s is not added: Pi already loads it (discovered as %s)" spec found))
+    (setf (pichat-launch-extensions--draft-specs state) (append specs (list spec)))
+    (push spec pichat-marked-list-selection)
+    (pichat-launch-extensions--print)))
 
-(defun pichat-launch-extensions--show ()
-  "Display the Extensions menu for the open draft."
-  (transient-setup 'pichat-launch-extensions-menu))
+(defun pichat-launch-extensions-add-recent (id)
+  "Add and mark the recent extension at row ID."
+  (interactive (list (tabulated-list-get-id)))
+  (unless (eq (car-safe id) 'recent) (user-error "Move to a recent extension first"))
+  (pichat-launch-extensions-add (cdr id)))
 
-(defmacro pichat-launch-extensions--reading (&rest body)
-  "Run BODY, which may read input, then redisplay the menu.
-A refusal or quit is reported and leaves the draft unchanged."
-  (declare (indent 0) (debug t))
-  `(progn
-     (condition-case err
-         (progn ,@body)
-       (quit (message "Cancelled"))
-       (user-error (message "%s" (error-message-string err))))
-     (when pichat-launch-extensions--state
-       (pichat-launch-extensions--show))))
+(defun pichat-launch-extensions-remove (spec)
+  "Remove added extension SPEC, defaulting interactively to the row at point."
+  (interactive (list (tabulated-list-get-id)))
+  (let ((state (pichat-launch-extensions--current)))
+    (unless (member spec (pichat-launch-extensions--draft-specs state))
+      (user-error "Move to an added extension first"))
+    (setf (pichat-launch-extensions--draft-specs state)
+          (remove spec (pichat-launch-extensions--draft-specs state)))
+    (setq pichat-marked-list-selection (remove spec pichat-marked-list-selection))
+    (pichat-launch-extensions--print)))
 
-(transient-define-suffix pichat-launch-extensions-add ()
-  "Add an extension, checked, by path or package specification."
+(defun pichat-launch-extensions--stop ()
+  "Cancel discovery owned by this list, retaining completed results."
+  (let* ((state pichat-launch-extensions--state)
+         (draft (and state (pichat-launch-extensions--draft-discovery state))))
+    (when (and draft (eq 'loading (pichat-tool-discovery-draft-status draft)))
+      (pichat-tool-discovery-draft-reset draft nil))))
+
+(defun pichat-launch-extensions-refresh ()
+  "Discover the extensions Pi loads for this launch."
   (interactive)
-  (pichat-launch-extensions--reading
-    (pichat-launch-extensions--add
-     (string-trim (read-string "Add extension (path, npm:… or git:…): "
-                               nil 'pichat-launch-extensions--history)))))
+  (let* ((state (pichat-launch-extensions--current))
+         (draft (pichat-launch-extensions--draft-discovery state))
+         (buffer (current-buffer)))
+    (setf (pichat-launch-extensions--draft-probe-error state) nil)
+    (condition-case err
+        (pichat-tool-discovery-draft-reset
+         draft (funcall (pichat-launch-extensions--draft-probe state)))
+      (error
+       (pichat-tool-discovery-draft-reset draft nil)
+       (setf (pichat-launch-extensions--draft-probe-error state)
+             (error-message-string err))))
+    (unless (pichat-launch-extensions--draft-probe-error state)
+      (pichat-tool-discovery-draft-refresh
+       draft
+       (lambda (_draft)
+         (when (buffer-live-p buffer)
+           (with-current-buffer buffer
+             (when (eq state pichat-launch-extensions--state)
+               (pichat-launch-extensions--print)))))))
+    (pichat-launch-extensions--print)))
 
-(transient-define-suffix pichat-launch-extensions-remove ()
-  "Remove one added extension."
-  (interactive)
-  (pichat-launch-extensions--reading
-    (let ((added (pichat-launch-extensions--added)))
-      (unless added (user-error "No extensions are added"))
-      (let ((spec (completing-read "Remove extension: " (mapcar #'car added) nil t)))
-        (pichat-launch-extensions--set-added
-         (cl-remove spec (copy-tree added) :key #'car :test #'equal))))))
+(defun pichat-launch-extensions--take-callback ()
+  "Return the pending callback and clear it from this list's draft."
+  (when-let* ((state pichat-launch-extensions--state))
+    (prog1 (pichat-launch-extensions--draft-callback state)
+      (setf (pichat-launch-extensions--draft-callback state) nil))))
 
-(transient-define-suffix pichat-launch-extensions-refresh ()
-  "Discover the extensions Pi loads for this launch again." :transient t
-  (interactive)
-  (pichat-launch-extensions--discover t)
-  (pichat-launch-extensions--show))
+(defun pichat-launch-extensions--killed ()
+  "Stop discovery and cancel a list killed without applying or cancelling."
+  (let ((callback (pichat-launch-extensions--take-callback)))
+    (pichat-launch-extensions--stop)
+    (when callback
+      ;; Reopen the menu only after Emacs has removed the list's buffer
+      ;; from its windows.
+      (run-at-time 0 nil callback :cancel))))
 
 (defun pichat-launch-extensions--return (result)
-  "Close the menu and give RESULT, a draft or :cancel, to the owner."
-  (let ((callback (plist-get pichat-launch-extensions--state :callback)))
-    (pichat-launch-extensions--stop-discovery)
-    (setq pichat-launch-extensions--state nil)
+  "Close the list and give RESULT to the launch draft."
+  (pichat-launch-extensions--current)
+  (when-let* ((callback (pichat-launch-extensions--take-callback)))
+    (pichat-view-close (current-buffer) t)
     (funcall callback result)))
 
-(transient-define-suffix pichat-launch-extensions-done ()
-  "Apply the added extensions to the launch draft.
-The checked ones become the most recently used extensions.  Refuse, and
-stay in the menu, while a checked one is already loaded by Pi according
-to the ready discovery."
+(defun pichat-launch-extensions-done ()
+  "Stage the marked extensions in the launch draft."
   (interactive)
-  (let* ((added (pichat-launch-extensions--added))
-         (duplicates (pichat-launch-extensions--duplicates added)))
-    (if duplicates
-        (progn
-          (message "%s" (pichat-launch-extensions--duplicates-message duplicates))
-          (pichat-launch-extensions--show))
-      (when-let* ((reason (pichat-presets-note-recent-extensions
-                           (pichat-launch-extensions-checked added))))
-        (message "Recent extensions kept for this session only: %s" reason))
-      (pichat-launch-extensions--return (copy-tree added)))))
+  (pichat-launch-extensions--current)
+  (when-let* ((duplicates (pichat-launch-extensions--duplicates)))
+    (user-error "%s" (pichat-launch-extensions--duplicates-message duplicates)))
+  (let ((added (pichat-launch-extensions--added)))
+    (when-let* ((reason (pichat-presets-note-recent-extensions
+                         (pichat-launch-extensions-checked added))))
+      (message "Recent extensions kept for this session only: %s" reason))
+    (pichat-launch-extensions--return added)))
 
-(transient-define-suffix pichat-launch-extensions-cancel ()
-  "Discard changes to the added extensions."
+(defun pichat-launch-extensions-cancel ()
+  "Discard changes and return to the launch draft."
   (interactive)
   (pichat-launch-extensions--return :cancel))
 
-(transient-define-prefix pichat-launch-extensions-menu ()
-  "Choose extensions added for this launch."
-  :class pichat-transient-prefix
-  ["Added for this launch" :class transient-column
-   :setup-children pichat-launch-extensions--added-entries]
-  [:description pichat-launch-extensions--recent-heading :class transient-column
-   :setup-children pichat-launch-extensions--recent-entries]
-  ["Discovered (with tools or commands)" :class transient-column
-   :setup-children pichat-launch-extensions--discovered-entries]
-  [["Actions"
-    ("+" "Add…" pichat-launch-extensions-add)
-    ("-" "Remove…" pichat-launch-extensions-remove)
-    ("r" "Refresh" pichat-launch-extensions-refresh)]
-   ["Quit discards edits"
-    ("RET" "Done" pichat-launch-extensions-done)]]
-  (interactive)
-  (unless pichat-launch-extensions--state
-    (user-error "Open Extensions from the PiChat launcher (l)"))
-  (pichat-launch-extensions--show))
+(defvar pichat-launch-extensions-mode-map
+  (define-keymap
+    "+" #'pichat-launch-extensions-add
+    "a" #'pichat-launch-extensions-add-recent
+    "-" #'pichat-launch-extensions-remove
+    "r" #'pichat-launch-extensions-refresh
+    "RET" #'pichat-launch-extensions-done
+    "<return>" #'pichat-launch-extensions-done
+    "q" #'pichat-launch-extensions-cancel
+    "C-c C-k" #'pichat-launch-extensions-cancel)
+  "Keymap for the added extensions list.")
+
+(define-derived-mode pichat-launch-extensions-mode pichat-marked-list-mode "PiChat Extensions"
+  "Choose added extensions for this launch.
+
+\{pichat-launch-extensions-mode-map}"
+  (setq tabulated-list-format [("Group" 11 nil) ("Extension" 0 nil)]
+        pichat-marked-list-markable-p #'stringp
+        revert-buffer-function (lambda (&rest _) (pichat-launch-extensions--print)))
+  (add-hook 'kill-buffer-hook #'pichat-launch-extensions--killed nil t)
+  (tabulated-list-init-header))
 
 (defun pichat-launch-extensions-open (added discovery probe callback)
-  "Open the Extensions menu on a copy of ADDED, (SPEC . CHECKED) entries.
-DISCOVERY is the owner's discovery cache.  PROBE returns the probe context
-for the launch (see `pichat-tool-picker-discovery-context') or signals why
-discovery is unavailable; it is called on opening and on Refresh.  Ready
-cached results are reused.  CALLBACK receives the new list on Done or
-`:cancel'.  Nothing else changes."
-  (setq pichat-launch-extensions--state
-        (list :added (copy-tree added) :discovery discovery :probe probe
-              :callback callback :probe-error nil))
-  (pichat-launch-extensions--discover)
-  (pichat-launch-extensions--show))
-
-(defun pichat-launch-extensions--abandoned ()
-  "Discard staged extensions, returning to the owner on a one-level quit."
-  (when pichat-launch-extensions--state
-    (if (eq this-command 'transient-quit-one)
-        (pichat-launch-extensions--return :cancel)
-      (pichat-launch-extensions--stop-discovery)
-      (setq pichat-launch-extensions--state nil))))
-(add-hook 'transient-post-exit-hook #'pichat-launch-extensions--abandoned)
+  "Pick from a copy of ADDED, an ordered list of (SPEC . CHECKED) entries.
+DISCOVERY is a discovery draft owned by this list.  PROBE returns the
+launch's discovery context on explicit refresh.  CALLBACK receives the
+changes on apply or `:cancel' if the list is cancelled or killed.
+Opening the list neither probes nor starts Pi."
+  (let ((buffer (generate-new-buffer (pichat-buffer-name "Extensions"))))
+    (with-current-buffer buffer
+      (pichat-launch-extensions-mode)
+      (setq pichat-launch-extensions--state
+            (pichat-launch-extensions--make-draft
+             :specs (mapcar #'car added) :discovery discovery :probe probe :callback callback)
+            pichat-marked-list-selection (pichat-launch-extensions-checked added))
+      (pichat-launch-extensions--print))
+    (pichat-view-display buffer 'pichat-extensions t)))
 
 (provide 'pichat-launch-extensions)
 ;;; pichat-launch-extensions.el ends here

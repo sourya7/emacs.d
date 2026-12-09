@@ -1738,12 +1738,9 @@ Checked extensions make the launch use an independent runtime."
   (interactive)
   (let* ((args (transient-args 'pichat-launch))
          (context (pichat--launch-suffix-context)))
-    (setq context (plist-put context :tool-discovery
-                             (or (plist-get context :tool-discovery)
-                                 (pichat-tool-discovery-draft-create))))
     (pichat-launch-extensions-open
      (plist-get context :extensions)
-     (plist-get context :tool-discovery)
+     (pichat-tool-discovery-draft-create)
      (lambda () (pichat--launch-discovery-context args context))
      (lambda (result)
        (let ((next (copy-sequence context)))
@@ -2239,10 +2236,8 @@ or a changed runtime ignores the result."
          (session (plist-get origin :session))
          (transport (pichat-session-transport session))
          (draft (plist-get scope :draft)))
-    (plist-put scope :tool-discovery
-               (or (plist-get scope :tool-discovery) (pichat-tool-discovery-draft-create)))
     (pichat-launch-extensions-open
-     (plist-get scope :extensions) (plist-get scope :tool-discovery)
+     (plist-get scope :extensions) (pichat-tool-discovery-draft-create)
      (lambda ()
        (when (and pichat-rpc-command (eq (pichat-transport-kind transport) 'local))
          (user-error "Discovery cannot use a complete Pi command wrapper"))
@@ -2400,9 +2395,19 @@ or a changed runtime ignores the result."
     :description pichat--launch-reconfigure-description
     :inapt-if pichat--launch-reconfigure-inapt-p)])
 
+(defun pichat--reconfigure-heading ()
+  "Name the runtime targeted by reconfiguration."
+  (let ((session (plist-get (plist-get (pichat--reconfigure-menu-state) :origin) :session)))
+    (truncate-string-to-width
+     (format "Reconfigure · %s" (or (and session (or (pichat-session-name session)
+                                                    (pichat-session-runtime-id session)))
+                                    "Current runtime"))
+     (max 1 (- (frame-width) 4)) nil nil "…")))
+
 (transient-define-prefix pichat-reconfigure-menu (&optional draft)
   "Open reconfiguration for this chat's runtime or redisplay DRAFT."
   :class pichat-transient-draft-prefix
+  [(:info #'pichat--reconfigure-heading)]
   [["Configuration"
     ("p" pichat-reconfigure-preset :description pichat--reconfigure-launch-preset-description)
     ("m" pichat-reconfigure-model :description pichat--reconfigure-launch-model-description)
@@ -2421,10 +2426,23 @@ or a changed runtime ignores the result."
                        :draft draft)
     (pichat--launch-open-reconfigure (pichat--make-launch-context) nil)))
 
+(defun pichat--launch-heading ()
+  "Name the launcher destination without reading a new project."
+  (let* ((context (pichat--launch-menu-context))
+         (profile (pichat--launch-profile-from-arguments (transient-get-value) context))
+         (target (plist-get profile :target))
+         (origin (cond ((eq (plist-get profile :scope) 'global) "Global")
+                       ((plist-get context :directory)
+                        (abbreviate-file-name (plist-get context :directory)))
+                       (t "Choose project")))
+         (label (if target (format "%s · %s" origin target) origin)))
+    (concat "Launch · " (pichat-transient-truncate-left label (max 1 (- (frame-width) 13))))))
+
 ;;;###autoload (autoload 'pichat-launch "pichat" nil t)
 (transient-define-prefix pichat-launch (&optional context)
   "Open the launcher for CONTEXT or the current buffer."
   :class pichat--launcher-prefix
+  [(:info #'pichat--launch-heading)]
   [["Scope"
     ("g" "Global" "--global")]
    ["Runtime"

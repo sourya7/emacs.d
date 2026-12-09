@@ -64,7 +64,7 @@ Use `markdown-mode's customizable language mapping when available."
     (with-current-buffer buffer
       (insert (pichat-artifact-payload artifact))
       (funcall (pichat-artifacts-embark--code-mode language)))
-    (pop-to-buffer buffer)))
+    (pichat-view-pop-to-buffer buffer 'pichat-compose)))
 (defun pichat-artifacts-embark--focus-result (result origin-window origin)
   "Focus RESULT if Embark restored ORIGIN in ORIGIN-WINDOW after Run.
 Do not steal focus after the user has selected another window or changed the
@@ -160,7 +160,7 @@ Only the private preview buffer is changed; the captured source stays exact."
       (pichat-artifacts-preview-mode 1)
       (goto-char (point-min))
       (set-buffer-modified-p nil))
-    (pichat-view-display buffer nil 'kill)))
+    (pichat-view-display buffer 'pichat-preview nil 'kill)))
 
 (defvar-keymap pichat-code-block-map
   :doc "PiChat code block actions."

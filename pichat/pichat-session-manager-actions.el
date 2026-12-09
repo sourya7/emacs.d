@@ -76,7 +76,7 @@
     ;; Establish the actual view origin for commands that open another window.
     (unless (and (eq (current-buffer) origin)
                  (eq (window-buffer) origin))
-      (pop-to-buffer origin)
+      (pichat-view-pop-to-buffer origin 'pichat-manager)
       (setq session (funcall validate)))
     (pcase action
       ((or 'new 'launch) (call-interactively command))

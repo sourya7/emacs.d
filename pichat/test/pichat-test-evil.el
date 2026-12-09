@@ -370,7 +370,7 @@
                   (progn
                     (switch-to-buffer origin)
                     (with-current-buffer snapshot (pichat-view-mode))
-                    (pichat-view-display snapshot nil 'kill)
+                    (pichat-view-display snapshot 'pichat-preview nil 'kill)
                     (call-interactively (key-binding (kbd "q")))
                     (should-not (buffer-live-p snapshot))
                     (should (eq origin (window-buffer (selected-window)))))

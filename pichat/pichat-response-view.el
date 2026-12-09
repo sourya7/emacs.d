@@ -489,7 +489,7 @@ ADJACENT-FUNCTION is called in ORIGIN with the current response and direction."
             (setq-local pichat-response-view-refresh-function refresh-function)
             (setq-local pichat-response-view-return-function return-function)
             (setq-local pichat-response-view-adjacent-function adjacent-function))
-          (pichat-view-display buffer origin 'kill)
+          (pichat-view-display buffer 'pichat-preview origin 'kill)
           (with-current-buffer buffer
             (pichat-response-view--replace-rendering
              response (window-body-width (selected-window))))

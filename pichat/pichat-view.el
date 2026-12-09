@@ -47,10 +47,22 @@ BUFFER defaults to the current buffer."
     (and (buffer-live-p buffer)
          (buffer-local-value 'pichat-view--presentation buffer))))
 
-(defun pichat-view-display (buffer &optional origin close-policy)
-  "Display BUFFER as an auxiliary view and record its ORIGIN.
+(defvar-local pichat-view-display-category nil
+  "Category to use when PiChat redisplays this buffer.")
+
+(defun pichat-view-pop-to-buffer (buffer &optional category)
+  "Select a window for BUFFER using CATEGORY, or its recorded category.
+Remember an explicit CATEGORY for later displays of BUFFER."
+  (let ((category
+         (with-current-buffer buffer
+           (when category (setq pichat-view-display-category category))
+           pichat-view-display-category)))
+    (pop-to-buffer buffer (and category `(nil (category . ,category))))))
+
+(defun pichat-view-display (buffer category &optional origin close-policy)
+  "Display BUFFER as an auxiliary view of CATEGORY and record its ORIGIN.
 ORIGIN should come from `pichat-view-capture-origin'; when nil, capture the
-current origin.  CLOSE-POLICY is one of `quit', `bury', or `kill', and defaults
+current origin.  CLOSE-POLICY is `quit', `bury', or `kill', and defaults
 to `bury'.  Return BUFFER after selecting its display window."
   (unless (buffer-live-p buffer)
     (error "Cannot display dead PiChat view buffer"))
@@ -60,7 +72,7 @@ to `bury'.  Return BUFFER after selecting its display window."
          (policy (or close-policy 'bury)))
     (unless (memq policy '(quit bury kill))
       (error "Unknown PiChat view close policy: %S" policy))
-    (pop-to-buffer buffer)
+    (pichat-view-pop-to-buffer buffer category)
     (with-current-buffer buffer
       (setq-local
        pichat-view--presentation
@@ -79,7 +91,7 @@ When BUFFER is dead, select FALLBACK-WINDOW if it is still live."
    ((buffer-live-p buffer)
     (if-let* ((window (get-buffer-window buffer t)))
         (select-window window)
-      (pop-to-buffer buffer)))
+      (pichat-view-pop-to-buffer buffer)))
    ((window-live-p fallback-window)
     (select-window fallback-window))))
 

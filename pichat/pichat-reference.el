@@ -13,6 +13,7 @@
 (require 'subr-x)
 (require 'thingatpt)
 (require 'pichat-path)
+(require 'pichat-view)
 
 (defvar pichat-chat-session)
 (defvar pichat-reference--path-context nil
@@ -331,7 +332,7 @@ Cancel if the destination chat or its source changes during collection."
       (user-error "Reference destination changed; invoke pichat-add-reference again"))
     (pichat-reference--insert-into-chat target text draft-target)
     (deactivate-mark)
-    (pop-to-buffer target)
+    (pichat-view-pop-to-buffer target 'pichat-chat)
     (message "Inserted PiChat reference into %s" (buffer-name target))))
 
 (provide 'pichat-reference)

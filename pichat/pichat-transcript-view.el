@@ -336,7 +336,7 @@ Mouse EVENT selects its own position.  No runtime state is consulted."
     (with-current-buffer buffer
       (let ((inhibit-read-only t)) (erase-buffer) (insert text))
       (pichat-view-mode))
-    (pichat-view-display buffer nil 'bury)))
+    (pichat-view-display buffer 'pichat-details nil 'bury)))
 
 (defun pichat-transcript-view-toggle-thinking ()
   "Toggle thinking in this preview only, retaining the logical reading point."

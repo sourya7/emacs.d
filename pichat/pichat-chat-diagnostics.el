@@ -516,7 +516,7 @@ SSH setup is unsupported; run setup directly on the target."
           (with-current-buffer buffer
             (term-char-mode)
             (setq-local pichat-diagnostics--setup-context context))))
-      (pop-to-buffer buffer))))
+      (pichat-view-pop-to-buffer buffer 'pichat-report))))
 
 ;;;###autoload
 (defun pichat-diagnostics-probe-pi (&optional session)
@@ -622,7 +622,7 @@ not healthy.  Collector lifetimes and retention remain unchanged."
         (setq-local pichat-diagnostics--owner session)
         (pichat-diagnostics-report-install session sections))
       (unless (eq buffer (current-buffer))
-        (pichat-view-display buffer nil 'bury))
+        (pichat-view-display buffer 'pichat-report nil 'bury))
       buffer)))
 
 (provide 'pichat-chat-diagnostics)

@@ -42,7 +42,7 @@ COMMAND retains responsibility for its own prompts, capabilities and async work.
   (let ((buffer (pichat-chat-actions--buffer scope)))
     ;; Establish the actual view origin too: compose/diagnostics capture the
     ;; selected window, not just `current-buffer'.  Keep any resulting view.
-    (pop-to-buffer buffer)
+    (pichat-view-pop-to-buffer buffer 'pichat-chat)
     (call-interactively command)))
 
 (defun pichat-chat-actions--suffixes (items)

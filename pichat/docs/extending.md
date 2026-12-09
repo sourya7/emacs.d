@@ -57,6 +57,12 @@ the first one again.
 
 ## Display
 
+The temporary preview in the archive-backed Consult picker has no PiChat
+window display category, so a `pichat-preview` rule in `display-buffer-alist`
+does not control it. Consult chooses the preview window and restores the
+previous buffer when the preview ends. Placing it separately would bypass
+Consult's restoration of that window.
+
 - `pichat-launch-display-chat-function`: how chats started from the launcher
   are shown.
 - `pichat-session-manager-display-chat-function`: how the runtime manager

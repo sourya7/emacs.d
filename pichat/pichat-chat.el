@@ -459,6 +459,7 @@ it forks into new sessions and does not perform same-file tree navigation.
 RET sends the prompt, S-RET inserts a newline, C-c C-k aborts a run, and
 C-c C-y recovers a failed submission.  C-c C-l provides navigation between
 user messages, activity groups, and tool blocks."
+  (setq-local pichat-view-display-category 'pichat-chat)
   (setq-local truncate-lines nil truncate-partial-width-windows nil)
   (setq-local bookmark-make-record-function #'pichat-chat--bookmark-make-record)
   (visual-line-mode 1)
@@ -1000,7 +1001,7 @@ Creating ownership never displays a window or activates pending dialog requests.
 (defun pichat-chat-open (session &optional synchronize)
   "Display SESSION's owning chat, optionally requesting SYNCHRONIZE first."
   (let ((buffer (pichat-chat-ensure session synchronize)))
-    (pop-to-buffer buffer)
+    (pichat-view-pop-to-buffer buffer 'pichat-chat)
     (with-current-buffer buffer
       (pichat-chat--maybe-start-next-ui-request session))
     buffer))
@@ -4144,7 +4145,7 @@ This never invokes Pi RPC or reproduces a Pi container/SSH transport."
         (insert (pichat-chat-tool-ui-details-text
                  block auxiliary enrichment)))
       (pichat-view-mode))
-    (pichat-view-display buffer nil 'bury)))
+    (pichat-view-display buffer 'pichat-details nil 'bury)))
 
 (defun pichat-chat--diagnostic-sections (session)
   "Return current cached transcript diagnostic sections for SESSION."
@@ -4992,7 +4993,7 @@ transaction for an injected insertion failure (W04 is won't-do)."
         (lambda (text offset) (pichat-chat-draft-replace target text offset))
         (car text-and-point) (cdr text-and-point)
         target #'pichat-chat--compose-source-valid-p)
-       nil 'kill))))
+       'pichat-compose nil 'kill))))
 
 (defun pichat-chat-imenu-create-index ()
   "Index settled user turns in this chat's active canonical transcript.
@@ -5046,7 +5047,7 @@ visible block start without changing the user's disclosure choices."
                           position 'pichat-node-key nil end)))
         (unless (< position end)
           (user-error "PiChat Imenu turn is no longer projected"))
-        (pop-to-buffer buffer)
+        (pichat-view-pop-to-buffer buffer 'pichat-chat)
         (goto-char position)
         (set-window-point (selected-window) position)))))
 
@@ -5114,9 +5115,10 @@ visible block start without changing the user's disclosure choices."
   (interactive)
   (unless (pichat-transcript-p pichat-chat--canonical-transcript)
     (user-error "No synchronized PiChat transcript to export"))
-  (pop-to-buffer
+  (pichat-view-pop-to-buffer
    (pichat-chat-navigation-export-buffer
-    pichat-chat--canonical-transcript (buffer-name))))
+    pichat-chat--canonical-transcript (buffer-name))
+   'pichat-result))
 
 (provide 'pichat-chat)
 ;;; pichat-chat.el ends here

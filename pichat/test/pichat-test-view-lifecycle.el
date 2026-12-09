@@ -27,7 +27,7 @@
       (unwind-protect
           (progn
             (switch-to-buffer origin)
-            (pichat-view-display view nil 'bury)
+            (pichat-view-display view 'pichat-details)
             (should (= 1 (count-windows)))
             (should (eq view (window-buffer)))
             (pichat-view-return)
@@ -45,7 +45,7 @@
       (unwind-protect
           (progn
             (switch-to-buffer origin)
-            (pichat-view-display view nil 'bury)
+            (pichat-view-display view 'pichat-details)
             (should (= 2 (count-windows)))
             (should (get-buffer-window origin))
             (pichat-view-return origin)
@@ -64,7 +64,7 @@
       (unwind-protect
           (progn
             (switch-to-buffer origin)
-            (pichat-view-display view nil 'bury)
+            (pichat-view-display view 'pichat-details)
             (let ((view-window (selected-window))
                   (origin-window (get-buffer-window origin)))
               (select-window origin-window)
@@ -88,8 +88,8 @@
       (unwind-protect
           (progn
             (switch-to-buffer target)
-            (pichat-view-display history nil 'bury)
-            (pichat-view-display preview nil 'bury)
+            (pichat-view-display history 'pichat-details)
+            (pichat-view-display preview 'pichat-preview)
             ;; Emacs may replace History in its auxiliary window rather than
             ;; create a third window; the recorded origin chain remains nested.
             (should (= 2 (count-windows)))
@@ -112,7 +112,7 @@
       (unwind-protect
           (progn
             (switch-to-buffer target)
-            (pichat-view-display view nil 'bury)
+            (pichat-view-display view 'pichat-details)
             (set-window-buffer (selected-window) unrelated)
             (pichat-view-complete target view)
             (should (= 2 (count-windows)))
@@ -130,7 +130,7 @@
       (unwind-protect
           (progn
             (switch-to-buffer origin)
-            (pichat-view-display view nil 'kill)
+            (pichat-view-display view 'pichat-details nil 'kill)
             (kill-buffer origin)
             (should (condition-case nil
                         (progn (pichat-view-quit) t)
@@ -154,7 +154,7 @@
               (pichat-sessions-mode)
               (setq-local pichat-sessions-session session))
             (switch-to-buffer chat)
-            (pichat-view-display history nil 'bury)
+            (pichat-view-display history 'pichat-details)
             (should (= 2 (count-windows)))
             (pichat-sessions-return-to-chat)
             (should (= 1 (count-windows)))
@@ -175,7 +175,7 @@
             (setq compose
                   (pichat-chat-navigation-open-compose
                    chat #'ignore "unsent draft" 0))
-            (pichat-view-display compose nil 'kill)
+            (pichat-view-display compose 'pichat-compose nil 'kill)
             (set-window-buffer (split-window (get-buffer-window chat)) unrelated)
             (with-current-buffer compose
               (pichat-chat-compose-cancel))

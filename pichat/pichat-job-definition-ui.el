@@ -171,7 +171,7 @@ Only Save writes the saved job.  Run and timing are separate actions."
       (setq pichat-job-definition-ui--roots roots
             pichat-job-definition-ui--diagnostics diagnostics)
       (pichat-job-definition-ui--render-diagnostics))
-    (pichat-view-display buffer origin 'kill)))
+    (pichat-view-display buffer 'pichat-report origin 'kill)))
 
 ;;;###autoload
 (defun pichat-job-definitions (&optional project-root)
@@ -187,7 +187,7 @@ opens the job store, resolves execution settings or initializes the executor."
       (setq pichat-job-definition-ui--roots
             (list (pichat-job-definition-agent-directory) project-root))
       (pichat-job-definition-ui-refresh))
-    (pichat-view-display buffer origin 'kill)
+    (pichat-view-display buffer 'pichat-jobs origin 'kill)
     (with-current-buffer buffer (pichat-job-definition-ui--render-discovery))
     buffer))
 
@@ -601,7 +601,7 @@ This view never recaptures."
     (with-current-buffer buffer
       (setq pichat-job-definition-ui--session session)
       (pichat-job-definition-ui--render-inspector))
-    (pichat-view-display buffer origin 'bury)))
+    (pichat-view-display buffer 'pichat-details origin)))
 
 (defun pichat-job-definition-inspector-quit ()
   "Return from optional inspection to the same menu without re-preparing."

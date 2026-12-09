@@ -1208,7 +1208,8 @@ If ACCEPT-P is supplied, install nothing once it returns nil."
                          (when target-id
                            (with-current-buffer buffer
                              (pichat-sessions--goto-id target-id)))
-                         (when origin (pichat-view-display buffer origin 'bury))
+                         (when origin
+                           (pichat-view-display buffer 'pichat-details origin))
                          (report buffer nil))
                      (error (report nil (error-message-string error-data)))))))
                 (completion (report nil "Session History request became stale")))))
@@ -2246,7 +2247,7 @@ node's entire descendant subtree; ENTRY is printed separately by the caller."
           (insert (pp-to-string
                    (pichat-sessions--details-node-snapshot node)))))
       (pichat-view-mode))
-    (pichat-view-display buffer nil 'bury)))
+    (pichat-view-display buffer 'pichat-details)))
 
 ;;;###autoload
 (defun pichat-sessions-parent-at-point ()
@@ -2432,7 +2433,7 @@ normalization `:diagnostics'.  An empty session produces a nil path."
             pichat-sessions-preview--stale-p nil)
       (pichat-sessions-preview--install-event-handler)
       (pichat-sessions-preview--render))
-    (pichat-view-display buffer nil 'bury)
+    (pichat-view-display buffer 'pichat-preview)
     (when (eq (window-buffer (selected-window)) buffer)
       (let ((position (with-current-buffer buffer (point))))
         (set-window-point (selected-window) position)
@@ -2462,7 +2463,7 @@ normalization `:diagnostics'.  An empty session produces a nil path."
                         (plist-get selected :id)
                         (pp-to-string entry))))
       (pichat-view-mode))
-    (pichat-view-display buffer nil 'bury)))
+    (pichat-view-display buffer 'pichat-details)))
 
 (defun pichat-sessions--fork-source-current-p (session source-token stale-p)
   "Return non-nil when SESSION still owns SOURCE-TOKEN and is not STALE-P."

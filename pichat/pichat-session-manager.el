@@ -1105,7 +1105,7 @@ navigation (h/j/k/l, w/b/e, gg/G, C-o) stays usable in this buffer."
       (unless (derived-mode-p 'pichat-session-manager-mode)
         (pichat-session-manager-mode))
       (pichat-session-manager-refresh))
-    (pop-to-buffer buffer)
+    (pichat-view-pop-to-buffer buffer 'pichat-manager)
     buffer))
 
 (provide 'pichat-session-manager)

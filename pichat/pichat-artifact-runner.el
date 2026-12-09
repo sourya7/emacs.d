@@ -575,7 +575,7 @@ responsibility for executable checks, resource limits, and cancellation."
                                        (or (plist-get plan :timeout)
                                            #'pichat-artifact-runner--timeout)
                                        pichat-artifact-runner--process))))
-          (pichat-view-display buffer nil 'kill)
+          (pichat-view-display buffer 'pichat-result nil 'kill)
           buffer)
       ((error quit)
        (if (and (buffer-live-p buffer)

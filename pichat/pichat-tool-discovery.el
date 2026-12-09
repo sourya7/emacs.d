@@ -73,8 +73,10 @@ Resource, trust, prompt and model arguments otherwise retain their meaning."
        (t (user-error "Unsupported Pi discovery argument (no prompts, session or tool filters): %s" arg))))))
 
 (defun pichat-tool-discovery-context (transport runtime-cwd executable &optional model)
-  "Capture a qualified discovery context, including resolved argv/environment.
-Use this with draft-reset when launch context changes.  This does not start Pi."
+  "Return a tool discovery context without starting Pi.
+TRANSPORT identifies the target, RUNTIME-CWD is Pi's working directory,
+and EXECUTABLE is the Pi command on that target.  Optional MODEL is the
+run-local model; nil leaves model selection to the launch settings."
   (let ((args (pichat-tool-discovery--args transport model)))
     (pichat-tool-discovery--validate-args args)
     (list :transport (copy-pichat-transport transport) :cwd runtime-cwd
@@ -88,9 +90,8 @@ Use this with draft-reset when launch context changes.  This does not start Pi."
   "Validate helper provenance INFO; return a plist or nil when absent.
 INFO is Pi's bounded `sourceInfo' object: required non-empty `path',
 `source', `scope' and `origin' strings and an optional `baseDir'.  JSON
-null or a missing value (older Pi) yields nil; callers then treat the
-tool or command as unattributed, as before provenance existed.  Values
-are identities, so a malformed object is an error, never a guess."
+null or a missing value yields nil for an unattributed tool or command.
+Signal an error for a malformed object."
   (cond
    ((memq info '(nil :null)) nil)
    ((not (hash-table-p info)) (error "Invalid tool provenance"))
@@ -179,20 +180,15 @@ commands are returned separately by `pichat-tool-discovery--commands'."
     (transport runtime-cwd executable callback
                &key (args nil args-p) model environment with-commands extensions)
   "Probe TRANSPORT in RUNTIME-CWD using EXECUTABLE; return a cancel function.
-CALLBACK receives (TOOLS ERROR), exactly once unless cancelled; with
-WITH-COMMANDS non-nil it receives (TOOLS ERROR COMMANDS), where COMMANDS
-are the validated extension commands (nil on error).  ARGS, when
-supplied, is the captured Pi resource/model argv (without the helper or preset
-allowlist); otherwise ordinary PiChat settings apply.  ENVIRONMENT can supply
-an already captured process environment.  EXTENSIONS are the added specs
-that ARGS load with `-e': when Pi's stderr reports that one failed to
-install or any extension failed to load (`pichat-rpc-extension-failure'),
-the probe fails with that line instead of returning tools.  Only the
-verified internal command
-is sent through RPC prompt; no conversation prompt or model turn is requested.
-Cancellation suppresses callbacks.  SSH probes request helper-owned shutdown
-after acknowledgement; local probes use EOF.  A one-second grace bounds
-teardown.  Forced SSH teardown reports uncertain remote cleanup."
+CALLBACK receives (TOOLS ERROR) once unless cancelled.  WITH-COMMANDS
+adds extension commands as a third argument (nil on error).
+ARGS supplies Pi resource and model arguments, excluding the helper and
+tool allowlist.  If omitted, use PiChat's settings and optional run-local
+MODEL.  ENVIRONMENT overrides the probe's process environment.
+EXTENSIONS lists added extension specs loaded by ARGS.  If an added
+extension fails to install or an extension fails to load, report the
+error instead of returning tools.  The probe does not request a model
+turn.  Forced SSH teardown reports uncertain remote cleanup."
   (let ((environment (or environment (pichat-pi-process-environment)))
         (args (if args-p args (pichat-tool-discovery--args transport model)))
         (request-id (format "pichat-%s" (gensym)))

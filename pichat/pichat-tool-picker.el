@@ -116,8 +116,7 @@ an extension registers may consequently appear here, under that extension."
 ;;; Extension tool groups
 
 (defun pichat-tool-picker--grouped-p ()
-  "Return non-nil when Pi reported provenance for some extension tool.
-Older Pi reports none; the picker then keeps one flat checkbox list."
+  "Return non-nil if at least one extension tool has source information."
   (cl-some (lambda (tool) (plist-get tool :source))
            (pichat-tool-picker--extension-tools)))
 
@@ -291,12 +290,10 @@ This expands a (SOURCE . :all) group to the tools discovered now."
 (defun pichat-tool-picker-tool-sources (names draft)
   "Return (NAME . SOURCE) for each extension tool NAME as DRAFT groups it.
 DRAFT is the discovery draft the Tools picker chose NAMES from.  SOURCE
-is the preset group source of the tool's group in the picker
-(`pichat-tool-picker--extension-group-key' with the draft's
-added-extension attribution): an added spec exactly as given, a package
-source, or a path; for \"Pi built-in\" the tool's `builtin:' path.  It is
-nil when the source is not stable (\"Unattributed\"), the tool was not
-discovered, or DRAFT is not ready.  Saving a preset groups NAMES by it."
+is the source used to group that tool when saving a preset: an added
+extension spec, a package source or a path (including `builtin:' paths).
+It is nil if the tool has no stable source, was not discovered, or
+DRAFT is not ready."
   (let* ((ready (and draft (eq 'ready (pichat-tool-discovery-draft-status draft))))
          (tools (and ready (pichat-tool-discovery-draft-tools draft)))
          (attribution (and ready (pichat-tool-picker-added-attribution
@@ -833,7 +830,7 @@ Emacs-defined tools remain explicit per-group or per-tool choices."
      (plist-put selection :mcp (cl-remove-if (lambda (pair) (equal (car pair) server))
                                             (plist-get selection :mcp))))))
 (transient-define-suffix pichat-tool-picker-reset ()
-  "Restore the captured preset baseline." :transient t
+  "Reset tool choices to those from the preset." :transient t
   (interactive)
   (let ((preset (plist-get pichat-tool-picker--state :preset)))
     (setf (plist-get pichat-tool-picker--state :draft)
@@ -895,7 +892,9 @@ Emacs-defined tools remain explicit per-group or per-tool choices."
                                 (pichat-tool-picker--refresh-children)))))))
 
 (defun pichat-tool-picker--discover (&optional force-extensions)
-  "Refresh the MCP listing for the captured target."
+  "Refresh the MCP listing for the draft's target.
+Non-nil FORCE-EXTENSIONS also refreshes extension discovery instead of
+reusing its results."
   (pichat-tool-picker--stop-discovery)
   (let* ((state pichat-tool-picker--state)
          (version (1+ (or (plist-get state :version) 0)))
@@ -957,7 +956,7 @@ Emacs-defined tools remain explicit per-group or per-tool choices."
   "Show extension discovery status." :transient t
   (interactive) (message "%s" (pichat-tool-picker--extension-status)))
 (transient-define-suffix pichat-tool-picker-refresh ()
-  "Refresh all catalogues, retaining exact selections." :transient t
+  "Refresh the tool catalogues without changing your selections." :transient t
   (interactive)
   ;; Newly registered Emacs tools become listed, never selected.
   (setf (plist-get pichat-tool-picker--state :emacs-catalogue) (pichat-tools-catalogue))
@@ -970,7 +969,7 @@ Emacs-defined tools remain explicit per-group or per-tool choices."
     (setq pichat-tool-picker--state nil)
     (funcall callback selection)))
 (transient-define-suffix pichat-tool-picker-apply ()
-  "Apply the validated draft."
+  "Apply the tool choices to the launch or reconfiguration draft."
   (interactive)
   (pichat-tool-picker--materialize-all)
   (let* ((state pichat-tool-picker--state)
@@ -1073,10 +1072,13 @@ probe.  Signal when discovery is unavailable there.  Start nothing."
 
 (defun pichat-tool-picker-open (preset selection directory transport executable callback
                                      &optional model discovery extensions)
-  "Open PRESET/SELECTION for DIRECTORY on TRANSPORT using EXECUTABLE.
-CALLBACK receives a raw selection, nil baseline or :cancel.  MODEL and the
-owner's DISCOVERY cache qualify the probe, which also loads the added
-EXTENSIONS the runtime will load; no unrelated runtime is queried."
+  "Open the Tools picker for PRESET with the initial tool SELECTION.
+If SELECTION is nil, start with the preset's choices.  DIRECTORY is the
+host working directory, TRANSPORT identifies the target, and EXECUTABLE
+is the Pi command on that target.  CALLBACK receives the tool selection,
+nil if unchanged from the preset, or :cancel if discarded.  Optional
+MODEL and added EXTENSIONS also apply to discovery, whose results can be
+reused from the owner's DISCOVERY draft."
   (when (eq (plist-get preset :tools) :default)
     (user-error "Preset %s uses Pi defaults; Tools cannot customize it" (plist-get preset :name)))
   (pcase-let* ((`(,runtime-cwd . ,probe-context)

@@ -147,7 +147,7 @@ omits the model comparison when describing other changes."
                (buffer-local-value 'pichat-chat--source-generation buffer)))))
 
 (defun pichat-reconfigure-origin-current-p (origin)
-  "Return non-nil when ORIGIN still identifies the exact captured runtime."
+  "Return non-nil if ORIGIN still identifies the same runtime and source."
   (let* ((session (plist-get origin :session))
          (buffer (plist-get origin :chat)))
     (and (pichat-session-p session)
@@ -361,7 +361,7 @@ complete an attempt at most once and never undo a finished commit."
   (plist-put operation :observer-cancellers nil))
 
 (defun pichat-reconfigure--shutdown-safe-p (operation)
-  "Whether OPERATION retains its target and has confirmed all SSH writer exits."
+  "Return non-nil if OPERATION retains its target and SSH exits are confirmed."
   (let* ((session (plist-get operation :session))
          (current-transport (and (pichat-session-p session)
                                  (pichat-session-transport session)))
@@ -576,7 +576,7 @@ including fields whose valid value may be nil."
     (nreverse mismatches)))
 
 (defun pichat-reconfigure--restored-entry-tail-p (retained cache writes)
-  "Check CACHE preserves RETAINED and only appends entries authorized by WRITES.
+  "Return non-nil if CACHE preserves RETAINED and adds only entries from WRITES.
 Each guarded settings RPC can write its metadata once, in issue order; it
 may also fail or write nothing.  No new branch or conversation is allowed."
   (let* ((before (pichat-entry-cache-append-order retained))
@@ -643,8 +643,10 @@ permits only the metadata tail from guarded settings RPCs."
       cache)))
 
 (defun pichat-reconfigure-validate-empty-replacement (origin state entries)
-  "Build an authoritative new empty Pi session cache after an unwritten restart.
-The new Pi session must differ from ORIGIN; the PiChat runtime stays the same."
+  "Return an entry cache for a distinct, empty replacement Pi session.
+ORIGIN describes the previous, unwritten Pi session.  STATE and ENTRIES
+are the replacement's `get_state' and `get_entries' responses.  Signal
+an error if they do not describe a new empty session."
   (let ((id (plist-get state :sessionId))
         (file (plist-get state :sessionFile)))
     (unless (and (stringp id) (not (string-blank-p id))
@@ -910,7 +912,8 @@ CONTINUATION receives the authoritative response data on success."
       (user-error "Reloaded Pi session changed identity or is not idle"))))
 
 (defun pichat-reconfigure--synchronize (operation state)
-  "Fetch authoritative entries and commit OPERATION only when verified."
+  "Finish OPERATION after checking the replacement's STATE and entries.
+STATE is the replacement's `get_state' response after settings are restored."
   (pichat-reconfigure--verify-idle-state operation state)
   (when-let* ((mismatches
                (pichat-reconfigure-settings-mismatches
@@ -964,7 +967,8 @@ CONTINUATION receives the authoritative response data on success."
        (pichat-reconfigure--finish operation t nil)))))
 
 (defun pichat-reconfigure--restore-settings (operation state)
-  "Restore supported settings of OPERATION, then verify state and entries."
+  "Restore OPERATION's settings before accepting the replacement source.
+STATE is the replacement's current `get_state' response."
   (pichat-reconfigure--verify-idle-state operation state)
   (let* ((expected (plist-get operation :expected-state))
          (mismatches (pichat-reconfigure-settings-mismatches expected state))

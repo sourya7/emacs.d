@@ -126,7 +126,9 @@ only names missing from the registry.  Such names are skipped, not fatal."
             (string-join names ", "))))
 
 (defun pichat-tool-selection-mcp-indirect-p (snapshot servers)
-  "Validate the exact MCP choices in SNAPSHOT and report indirect exposure."
+  "Return non-nil if any MCP choice in SNAPSHOT needs indirect access.
+SERVERS is the destination's MCP catalogue.  Signal an error if any
+selected tool is unavailable or cannot be selected."
   (let (indirect)
     (dolist (pair (plist-get snapshot :mcp))
       (let* ((server (cl-find (car pair) servers :key (lambda (entry) (plist-get entry :name))
@@ -167,9 +169,9 @@ Recompute from the destination catalogues when preparing each runtime."
         (car routes)))))
 
 (defun pichat-tool-selection-check-catalogue (snapshot servers)
-  "Return validated SNAPSHOT for a caller without extension discovery.
-Indirect choices require `pichat-tool-selection-mcp-access' with a destination
-extension catalogue, so refuse them rather than launch without a route."
+  "Return SNAPSHOT if its MCP choices need no extension discovery.
+SERVERS is the destination's MCP catalogue.  Signal an error for
+unavailable choices or choices that require indirect access."
   (pichat-tool-selection-mcp-access snapshot servers nil)
   snapshot)
 

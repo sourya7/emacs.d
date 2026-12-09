@@ -148,9 +148,11 @@ a command without them would start without what the preset loads."
               (pichat-job-launch--unpairs (plist-get data :mappings)))))
 
 (defun pichat-job-launch-capture (title instructions directory profile)
-  "Resolve prompt work into a durable spec using existing launch PROFILE.
-No runtime is registered/spawned or made current.  Model must be selected before
-submission.  Complete wrappers and conversation-loading flags are unsupported."
+  "Return a job spec without starting or selecting a runtime.
+TITLE names the job, and INSTRUCTIONS are the prompt it sends.
+DIRECTORY is the host working directory.  PROFILE supplies the launch
+settings and must select a model, not an existing Pi session.
+Complete command wrappers are not supported."
   (when pichat-rpc-command
     (user-error "Jobs require structured Pi launch settings, not a complete wrapper"))
   (let* ((profile (pichat--normalize-launch-profile
@@ -188,8 +190,9 @@ submission.  Complete wrappers and conversation-loading flags are unsupported."
                     :strict (if (pichat-path-context-strict-p context) t :false))))))))
 
 (defun pichat-job-launch-prepare (spec)
-  "Prepare captured SPEC's exact runtime without spawning or changing focus.
-Return (SESSION COMMAND).  This does not consult preset or target registries."
+  "Prepare a runtime from job SPEC without starting it or changing focus.
+Return (SESSION COMMAND) using the job's stored settings, not the current
+preset or target definitions."
   (pichat-job--validate-spec spec)
   (when (plist-get (plist-get spec :configuration) :mode)
     (user-error "Existing-conversation evidence is not an independent launch configuration"))

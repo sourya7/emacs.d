@@ -159,7 +159,9 @@ configured and Pi is therefore assumed to share Emacs's filesystem, or
            return value))
 
 (defun pichat-tool-enrichment-title (kind name args resolution location)
-  "Return a concise title from KIND, NAME, canonical ARGS and location data."
+  "Return a short title for tool NAME of presentation KIND.
+ARGS are normalized tool arguments.  RESOLUTION supplies host and runtime
+paths, and LOCATION supplies the line when known."
   (let* ((host-path (plist-get resolution :host-path))
          (runtime-path (plist-get resolution :runtime-path))
          (path (or host-path runtime-path))
@@ -203,7 +205,9 @@ configured and Pi is therefore assumed to share Emacs's filesystem, or
          name)))))
 
 (defun pichat-tool-enrichment-build (tool-call-id name args &optional context)
-  "Build an enrichment record using optional immutable path CONTEXT."
+  "Build a presentation record for TOOL-CALL-ID.
+NAME and ARGS are the tool name and arguments.  Optional CONTEXT maps
+runtime paths to host paths without accessing the files."
   (let* ((arguments (pichat-tool-enrichment-normalize-arguments args))
          (kind (pichat-tool-enrichment-classify name))
          (file-oriented-p (memq kind '(read edit write)))

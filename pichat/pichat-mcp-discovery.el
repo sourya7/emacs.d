@@ -65,10 +65,12 @@ suffixes that its shell discovery command does not report."
     (cons servers errors)))
 
 (defun pichat-mcp-discovery-start (transport runtime-cwd executable callback)
-  "Start `pi mcp list --json' on TRANSPORT in RUNTIME-CWD.
-Call CALLBACK with (SERVERS ERRORS) or (nil ERROR-STRING).  Return a
-cancellation function.  Incomplete or failed discovery is never reported
-as a successful empty catalogue."
+  "List the target's MCP servers and return a cancellation function.
+TRANSPORT identifies the target, RUNTIME-CWD is Pi's working directory,
+and EXECUTABLE is the Pi command on that target.  CALLBACK receives
+servers and errors as two arguments, or nil and an error string on
+failure.  An incomplete listing includes errors rather than appearing
+to be an empty catalogue."
   (let ((stdout (generate-new-buffer " *PiChat MCP discovery*"))
         (stderr (generate-new-buffer " *PiChat MCP discovery stderr*"))
         process timer finished)

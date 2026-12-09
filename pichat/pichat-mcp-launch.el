@@ -119,7 +119,9 @@ CURRENT-P, when supplied, must still hold after processing probe events."
         (when cancel (funcall cancel))))))
 
 (defun pichat-mcp-launch-startup-extensions (snapshot argv)
-  "Return explicit and launch-derived extension names, never MCP names."
+  "Return extension tool names to verify at startup.
+SNAPSHOT supplies the selected tools, and ARGV supplies Pi's launch
+arguments, including any extension tools added for MCP access."
   (let ((explicit (plist-get snapshot :extensions)))
     (if (not (plist-get snapshot :mcp)) explicit
       (let* ((allowlist (car (pichat-mcp-launch--arguments argv snapshot)))

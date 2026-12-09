@@ -74,12 +74,9 @@ start with `-').  Pi decides what the path or package specification means."
 
 (defun pichat-presets-tool-group-p (value)
   "Return non-nil if VALUE is an extension tool group of a preset's :tools.
-A group is (SOURCE NAME...): SOURCE identifies the extension (an added
-spec exactly as in :extensions, a discovered package source, or a
-built-in's `builtin:' path) and NAMES are its exact tool names, at least
-one.  Names are checked with the rest of :tools.  A group may instead be
-(SOURCE . :all), \"Include future tools\": every tool the extension
-registers when a runtime starts (see `pichat-presets-expand-all')."
+In (SOURCE NAME ...), SOURCE identifies the extension and the remaining
+elements name one or more tools.  Use (SOURCE . :all) to include every
+tool the extension registers when a runtime starts."
   (and (consp value) (pichat-presets-extension-spec-p (car value))
        (or (eq (cdr value) :all)
            (and (consp (cdr value)) (proper-list-p (cdr value))))))
@@ -141,9 +138,7 @@ Signal when a source is missing or a name is invalid or conflicts."
   (unless (eq tools :default) (seq-filter #'consp tools)))
 
 (defun pichat-presets--old-extension-name-p (spec)
-  "Return non-nil when preset :extensions entry SPEC looks like a tool name.
-Before extensions were loaded by presets, :extensions listed extension
-tool names; such a bare word is refused rather than passed to `-e'."
+  "Return non-nil if extension SPEC is a bare name rather than a path or URL."
   (and (stringp spec) (string-match-p "\\`[A-Za-z0-9_-]+\\'" spec)))
 
 (defun pichat-presets--validate-tools (value)
@@ -328,11 +323,11 @@ programmatic one of the same name in place, and other saved names follow in
 (defun pichat-make-preset (name &rest keys)
   "Register PiChat preset NAME with KEYS.
 Supported keys are :description, :tools, :extensions, :emacs-tools, :mcp,
-:model, :system-prompt and :append-system-prompt.  Prompt sources are text,
-(:file ABSOLUTE-PATH), or an ordered list of these.  Nil tools means no
-tools; omitted or :default tools leaves Pi's default selection alone.  An
-explicit :tools list holds built-in names and extension tool groups
-(SOURCE \"tool\" ...), exact names under the extension SOURCE: a spec as
+:model, :system-prompt and :append-system-prompt.  A prompt source is
+text, a file reference (:file ABSOLUTE-PATH), or an ordered list of these.
+Nil :tools means no built-in tools; omit it or use :default to leave tool
+selection to Pi.  An explicit :tools list holds built-in names and
+extension groups of the form (SOURCE \"tool\" ...).  SOURCE is a spec as
 written in :extensions, a discovered package's source such as
 \"git:github.com/owner/repo\", or a `builtin:' path.  A group (SOURCE . :all)
 includes future tools: every tool SOURCE registers, discovered with a

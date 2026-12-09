@@ -14,9 +14,8 @@
 (require 'pichat-process-lifetime)
 
 (defun pichat-tool-runtime-prepare (session names &optional skill-file)
-  "Acquire the helper for SESSION and capture exact selected NAMES.
-Acquire optional SKILL-FILE with it.  On SSH both paths are shared cache
-entries.  Return the helper path; preflight does not acquire assets."
+  "Return the helper path for SESSION and store the selected tool NAMES.
+Make the helper and optional SKILL-FILE available at SESSION's target."
   (let ((helper (if skill-file
                     (pichat-tool-discovery-prepare-helper (pichat-session-transport session) skill-file)
                   (pichat-tool-discovery-prepare-helper (pichat-session-transport session)))))
@@ -203,7 +202,8 @@ and extension activation changes do not trigger it automatically."
         (error (finish nil (error-message-string err)))))))
 
 (defun pichat-tool-runtime-verify (session callback)
-  "Verify tools before initial loaded-source commit, or call CALLBACK directly."
+  "Verify SESSION's tool selection before accepting its initial source.
+Call CALLBACK with (SUCCESS REASON), or (t nil) if no check is needed."
   (if (pichat-session-rpc-startup-control session)
       (pichat-tool-runtime-begin session callback)
     (funcall callback t nil)))

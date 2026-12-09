@@ -103,14 +103,14 @@ encode as JSON, so a registered tool can always be declared to Pi."
   tool)
 
 (defmacro pichat-define-tool (name args &rest body)
-  "Define a PiChat Emacs tool NAME.
+  "Define an Emacs-defined tool named NAME.
 ARGS is a plist accepting :label, :description, :parameters, :instructions,
 :mutating, :group and :approval-summary.  :group names
 the Tools picker group; it affects presentation and selection convenience,
 never approval.  :approval-summary is evaluated to a function (for example
 #\='my-summary) called with the call's params; it returns a short human
 description shown in the approval prompt beside the raw arguments, or nil.
-The body receives `params' and must return a string, usually
+BODY receives the call arguments as `params' and must return a string, usually
 `pichat-tools-json' text; any other value becomes a tool error.  The calling
 runtime is `pichat-tools-calling-session'."
   (declare (indent 2))
@@ -175,7 +175,7 @@ never exposes every tool."
         (t (and (member name allowed) t))))
 
 (defun pichat-tools-approval-required-json-p (json &optional _session allowed)
-  "Return non-nil when JSON tool call requires interactive approval.
+  "Return non-nil if the tool call in JSON requires interactive approval.
 Approval rules are global, so the calling runtime does not matter.
 Malformed, unknown and calls not permitted by ALLOWED (see
 `pichat-tools-allowed-p') return nil so the ordinary execution path can

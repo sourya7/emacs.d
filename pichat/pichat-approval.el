@@ -6,7 +6,7 @@
 
 (defcustom pichat-approval-policy-file
   (locate-user-emacs-file "pichat-approvals.el")
-  "File storing durable PiChat approval decisions."
+  "File storing persistent approval rules for Emacs-defined tools."
   :type 'file
   :group 'pichat)
 
@@ -69,8 +69,8 @@ Missing, empty, or malformed policy data safely resets to ask-by-default."
 
 (defun pichat-approval-resolve (tool-name mutating-p)
   "Resolve TOOL-NAME policy without prompting.
-Return `allow', `deny', or `ask'.  An unruled non-mutating tool resolves to
-`allow'; only an unruled mutating tool resolves to `ask'."
+Return the stored rule, `allow' or `deny', if there is one.  Otherwise
+return `ask' if MUTATING-P is non-nil, or `allow' if the tool only reads."
   (pichat-approval-load)
   (pcase (pichat-approval-decision tool-name)
     ('allow 'allow)
@@ -114,9 +114,9 @@ Only *Always allow* stores a rule.  Quitting the prompt means *Deny*."
       (_ nil))))
 
 (defun pichat-approval-approve-p (tool-name mutating-p &optional params summary)
-  "Return non-nil if Emacs TOOL-NAME with PARAMS should run.
-Non-mutating tools are allowed unless explicitly denied.  Mutating tools
-without a stored rule prompt, showing SUMMARY (when non-nil) and arguments."
+  "Return non-nil if the call to Emacs-defined TOOL-NAME is approved.
+If no rule is stored and MUTATING-P is non-nil, ask the user and show
+PARAMS and optional SUMMARY.  Without a rule, read-only tools are allowed."
   (pcase (pichat-approval-resolve tool-name mutating-p)
     ('allow t)
     ('deny nil)

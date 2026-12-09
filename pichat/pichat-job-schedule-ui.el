@@ -171,13 +171,13 @@ The current selection is the default.  This stages timing only."
 (transient-define-suffix pichat-job-schedule-interval ()
   "Set an elapsed interval." (interactive) (pichat-job-schedule-ui--edit 'interval))
 (transient-define-suffix pichat-job-schedule-remove ()
-  "Stage removal of timing only." (interactive) (pichat-job-schedule-ui--edit 'remove))
+  "Mark the schedule for removal when you save the timing changes." (interactive) (pichat-job-schedule-ui--edit 'remove))
 (transient-define-suffix pichat-job-schedule-cancel ()
-  "Discard staged timing."
+  "Close the menu without saving the timing changes."
   (interactive)
   (let ((scope (transient-scope))) (setf (plist-get scope :closed) t)))
 (transient-define-suffix pichat-job-schedule-apply ()
-  "Save changed timing disabled, without submitting work."
+  "Save the timing changes without enabling the schedule or running the job."
   (interactive)
   (let* ((scope (transient-scope))
          (job (pichat-job-schedule-ui--current scope))
@@ -190,7 +190,7 @@ The current selection is the default.  This stages timing only."
     (setf (plist-get scope :closed) t)))
 
 (transient-define-prefix pichat-job-schedule-menu ()
-  "Stage saved-job timing.  Enabling is a separate action."
+  "Edit when a saved job is scheduled to run."
   [["Schedule"
     ("k" pichat-job-schedule-kind :description (lambda () (pichat-job-schedule-ui--description 'kind)))
     ("s" pichat-job-schedule-start :description (lambda () (pichat-job-schedule-ui--description 'start)))
@@ -202,7 +202,8 @@ The current selection is the default.  This stages timing only."
   [:hide (lambda () t) ("<return>" pichat-job-schedule-apply)])
 
 (defun pichat-job-schedule-ui--enable (owner id expected)
-  "Confirm enabling exact EXPECTED definition in OWNER."
+  "Ask to enable the schedule for saved job ID in OWNER.
+EXPECTED is the reviewed job definition; refuse if it has changed."
   (let* ((schedule (plist-get expected :schedule))
          (rule (plist-get schedule :rule))
          (next (or (pichat-job-schedule-next rule (float-time))
@@ -216,7 +217,7 @@ The current selection is the default.  This stages timing only."
       (pichat-job-executor-schedule-enable owner id t))))
 
 (defun pichat-job-schedule-ui-missed-p (schedule)
-  "Whether SCHEDULE offers explicit recovery for a missed one-shot."
+  "Return non-nil if SCHEDULE is a disabled, missed or skipped one-shot."
   (and (not (eq (plist-get schedule :enabled) t))
        (equal (plist-get (plist-get schedule :rule) :kind) "once")
        (member (plist-get (plist-get schedule :last) :state) '("missed" "skipped"))))

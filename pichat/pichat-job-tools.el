@@ -79,7 +79,7 @@
   "Maximum runs listed in one chain finish notification; older ones are counted.")
 
 (defun pichat-job-tools--owner ()
-  "Return the Jobs owner, starting it as opening M-x pichat-jobs would."
+  "Return the Jobs owner, initializing it as `pichat-jobs' does."
   (require 'pichat-jobs)
   (pichat-jobs--engine))
 
@@ -188,7 +188,7 @@
 ;;; Validation
 
 (defun pichat-job-tools--id-param (params)
-  "Return a validated job_id from PARAMS."
+  "Read the saved job ID from PARAMS or signal if it is invalid."
   (pichat-tools-id-param params :job_id "a saved job ID"))
 
 (defun pichat-job-tools--find (store id)
@@ -198,7 +198,7 @@
       (user-error "Unknown saved job ID: %s; list saved jobs again" id)))
 
 (defun pichat-job-tools--run-id-param (params)
-  "Return a validated run_id from PARAMS."
+  "Read the job run ID from PARAMS or signal if it is invalid."
   (pichat-tools-id-param params :run_id "a job run ID"))
 
 (defun pichat-job-tools--find-run (store id)
@@ -342,7 +342,7 @@ Every check runs before the first store change, so an error changes nothing."
         (plist-get admission :reason)))))
 
 (defun pichat-job-tools-run-now (params)
-  "Submit the saved job in PARAMS now, exactly like Jobs → Run job; return JSON.
+  "Start the saved job in PARAMS as in Jobs and return JSON.
 Timing is unchanged.  As in Jobs, a saved job has at most one unfinished run,
 so a job run can never start its own saved job."
   (pichat-tools-check-params params '(:job_id :input) '(:job_id))
@@ -458,7 +458,8 @@ Fall back to the stored summary when evidence is absent or unreadable."
          (list :evidence_error (pichat-tools-display-text (plist-get evidence :error))))))))
 
 (defun pichat-job-tools-run-inspect (params)
-  "Return one job run's state, result and bounded final response as JSON."
+  "Return the state, result and bounded final response as JSON.
+PARAMS identifies the job run by its `run_id'."
   (pichat-tools-check-params params '(:run_id) '(:run_id))
   (let* ((id (pichat-job-tools--run-id-param params))
          (owner (pichat-job-tools--owner))
@@ -621,7 +622,7 @@ remain."
               "\n" tail))))
 
 (defun pichat-job-tools--chain-current-p (executor entry delivery)
-  "Whether DELIVERY is still ENTRY's current delivery in EXECUTOR."
+  "Return non-nil if DELIVERY is still current for ENTRY in EXECUTOR."
   (and (eq entry (pichat-job-executor-chain-entry executor (plist-get entry :root)))
        (eq delivery (plist-get entry :delivery))))
 
@@ -632,8 +633,8 @@ remain."
   (setf (plist-get delivery :handlers) nil))
 
 (defun pichat-job-tools--chain-settle (executor entry delivery state &optional reason)
-  "Record STATE and REASON for ENTRY's DELIVERY, if current, and update Jobs.
-Return non-nil when it was recorded."
+  "Update Jobs with STATE and optional REASON for ENTRY's DELIVERY.
+Return non-nil if DELIVERY is still current in EXECUTOR and was updated."
   (when (pichat-job-tools--chain-current-p executor entry delivery)
     (pichat-job-tools--chain-unwait delivery)
     (setf (plist-get delivery :state) state
@@ -711,10 +712,10 @@ non-nil when the state was settled synchronously."
                           (pichat-tools-display-text (error-message-string err) 160)))))))))
 
 (defun pichat-job-tools-chain-deliver (executor entry chain)
-  "Tell the chat that started CHAIN that it finished; ENTRY records the delivery.
-Run from `pichat-job-executor-chain-finished-functions', once per finish.
-The message is sent as a prompt that Pi queues as a follow-up message while
-the chat is busy.  A failed delivery is recorded, never retried."
+  "Send a chain finish notification to the chat that started CHAIN.
+EXECUTOR owns the run chain and ENTRY records the delivery outcome.
+Pi queues the notice as a follow-up message if the chat is busy.
+A failed delivery is recorded, not retried."
   (when-let* ((previous (plist-get entry :delivery)))
     (pichat-job-tools--chain-unwait previous))
   (let ((delivery (list :state "sending" :reason nil :finish (plist-get entry :finished)

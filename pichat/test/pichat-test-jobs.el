@@ -857,7 +857,11 @@
                         (lambda (prefix &rest args)
                           (should (memq prefix '(pichat-job-schedule-menu pichat-job-edit-menu)))
                           (setq settings-scope (plist-get (nthcdr 2 args) :scope))))
-                       ((symbol-function 'transient-scope) (lambda () settings-scope)))
+                       ((symbol-function 'transient-scope)
+                        (lambda (&optional prefix)
+                          (when (or (null prefix) (eq prefix (plist-get settings-scope :menu))
+                                    (eq prefix 'pichat-job-schedule-menu))
+                            settings-scope))))
                (save-window-excursion ,@body)))
          (dolist (buffer (buffer-list))
            (when (and (not (memq buffer initial))
@@ -3124,7 +3128,9 @@
                        :conversation '(:destination (:session-id "SESSION_ID"
                                                      :runtime-id "RUNTIME_ID"
                                                      :model "MODEL_ID")))))
-      (cl-letf (((symbol-function 'transient-scope) (lambda () scope)))
+      (cl-letf (((symbol-function 'transient-scope)
+                 (lambda (&optional prefix)
+                   (when (memq prefix '(nil pichat-job-edit-menu)) scope))))
         ;; Normal headings contain context, not paragraphs of usage advice or
         ;; technical identity already available through explicit inspection.
         (let ((heading (pichat-job--composer-heading)))
@@ -3498,6 +3504,16 @@
       (should (string-match-p "Schedule: None" (buffer-string)))
       (should-not (plist-get (pichat-job-record store 'jobs job) :schedule))
       (should (equal (pichat-job-records store 'runs) [])))))
+
+(ert-deftest pichat-job-schedule-ui-apply-reports-a-deleted-job ()
+  (pichat-test-with-job-views
+    (let ((job (pichat-job-save store (pichat-test-job-spec project-dir))))
+      (pichat-test-job-report executor 'jobs job)
+      (pichat-test-job-press "Set schedule…")
+      (pichat-job-delete store job)
+      (let ((err (should-error (pichat-job-schedule-apply) :type 'user-error)))
+        (should (string-match-p "Job deleted; reopen Jobs"
+                                (error-message-string err)))))))
 
 (ert-deftest pichat-job-schedule-ui-stale-picker-and-confirmation-cannot-change-job ()
   (pichat-test-with-job-views

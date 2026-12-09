@@ -38,27 +38,28 @@
 (defun pichat-session-manager-actions--origin (scope)
   "Return SCOPE's manager buffer or reject the stale menu."
   (let ((origin (plist-get scope :origin)))
-    (unless (and (buffer-live-p origin)
-                 (with-current-buffer origin
-                   (derived-mode-p 'pichat-session-manager-mode)))
-      (user-error "Runtime manager changed; reopen Actions"))
-    origin))
+    (pichat-transient-check-target
+     (and (buffer-live-p origin)
+          (with-current-buffer origin
+            (and (derived-mode-p 'pichat-session-manager-mode) origin)))
+     "Runtime manager changed; reopen Actions")))
 
 (defun pichat-session-manager-actions--current (scope action)
   "Return SCOPE's runtime after validating it for ACTION."
   (pichat-session-manager-actions--origin scope)
   (let* ((id (plist-get scope :runtime-id))
          (session (and id (pichat-session-by-runtime-id id))))
-    (unless (and (eq session (plist-get scope :session))
-                 (pichat-session-manager-actions--available-p action session)
-                 (or (not (memq action '(stop forget prefer name)))
-                     (and (eq (plist-get scope :process) (pichat-session-process session))
-                          (equal (plist-get scope :generation)
-                                 (pichat-session-process-generation session))))
-                 (or (not (eq action 'name))
-                     (equal (plist-get scope :source)
-                            (pichat-session-manager--preview-source-token session))))
-      (user-error "Runtime or action changed; reopen Actions"))
+    (pichat-transient-check-target
+     (and (eq session (plist-get scope :session))
+          (pichat-session-manager-actions--available-p action session)
+          (or (not (memq action '(stop forget prefer name)))
+              (and (eq (plist-get scope :process) (pichat-session-process session))
+                   (equal (plist-get scope :generation)
+                          (pichat-session-process-generation session))))
+          (or (not (eq action 'name))
+              (equal (plist-get scope :source)
+                     (pichat-session-manager--preview-source-token session))))
+     "Runtime or action changed; reopen Actions")
     session))
 
 (defun pichat-session-manager-actions--invoke (scope action command)

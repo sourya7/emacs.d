@@ -205,9 +205,9 @@ opens the job store, resolves execution settings or initializes the executor."
   "Return the current staged import or reject a stale menu."
   (let ((session (or (transient-scope 'pichat-job-definition-menu)
                      pichat-job-definition-ui--session)))
-    (unless (pichat-job-definition-ui--current-p session)
-      (user-error "Import context changed; reopen the file row"))
-    session))
+    (pichat-transient-check-target
+     (and (pichat-job-definition-ui--current-p session) session)
+     "Import context changed; reopen the file row")))
 
 (defun pichat-job-definition-ui--show (session)
   "Show SESSION in the same menu, without preparing or recapturing."

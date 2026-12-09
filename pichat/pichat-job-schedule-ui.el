@@ -44,14 +44,18 @@
 (defun pichat-job-schedule-ui--current (scope)
   "Return the current definition only while SCOPE owns its unchanged origin."
   (let ((origin (plist-get scope :origin)))
-    (unless (and (buffer-live-p origin) (not (plist-get scope :closed))
-                 (eq scope (buffer-local-value 'pichat-job-schedule-ui--scope origin)))
-      (user-error "Schedule editor closed; reopen it from job details"))
-    (let ((job (pichat-job-record
-                (pichat-job-executor-store (plist-get scope :owner)) 'jobs (plist-get scope :id))))
-      (unless (equal job (plist-get scope :original))
-        (user-error "Job changed; reopen Schedule"))
-      job)))
+    (pichat-transient-check-target
+     (and (buffer-live-p origin) (not (plist-get scope :closed))
+          (eq scope (buffer-local-value 'pichat-job-schedule-ui--scope origin)))
+     "Schedule editor closed; reopen it from job details")
+    (let ((job (condition-case nil
+                   (pichat-job-record
+                    (pichat-job-executor-store (plist-get scope :owner))
+                    'jobs (plist-get scope :id))
+                 (pichat-job-error nil))))
+      (pichat-transient-check-target
+       (and (equal job (plist-get scope :original)) job)
+       (if job "Job changed; reopen Schedule" "Job deleted; reopen Jobs")))))
 
 (defun pichat-job-schedule-ui--show (scope)
   "Redisplay the staged editor for valid SCOPE."
@@ -116,7 +120,7 @@ times are rejected.  Returning a time stages it, never schedules work."
 
 (defun pichat-job-schedule-ui--edit (field)
   "Edit FIELD in a detached timing draft, never the saved definition."
-  (let* ((scope (transient-scope))
+  (let* ((scope (transient-scope 'pichat-job-schedule-menu))
          (_ (pichat-job-schedule-ui--current scope))
          (rule (copy-tree (plist-get scope :rule))))
     (condition-case err
@@ -175,11 +179,12 @@ The current selection is the default.  This stages timing only."
 (transient-define-suffix pichat-job-schedule-cancel ()
   "Close the menu without saving the timing changes."
   (interactive)
-  (let ((scope (transient-scope))) (setf (plist-get scope :closed) t)))
+  (when-let* ((scope (transient-scope 'pichat-job-schedule-menu)))
+    (setf (plist-get scope :closed) t)))
 (transient-define-suffix pichat-job-schedule-apply ()
   "Save the timing changes without enabling the schedule or running the job."
   (interactive)
-  (let* ((scope (transient-scope))
+  (let* ((scope (transient-scope 'pichat-job-schedule-menu))
          (job (pichat-job-schedule-ui--current scope))
          (rule (plist-get scope :rule)))
     (unless (equal rule (plist-get (plist-get job :schedule) :rule))

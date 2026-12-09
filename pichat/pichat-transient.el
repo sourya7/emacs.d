@@ -65,6 +65,12 @@ Other packages' menus are not affected."
   (interactive "p")
   (pichat-transient--move (- n)))
 
+(defun pichat-transient-check-target (current failure)
+  "Return CURRENT, or signal a `user-error' with FAILURE if it is nil.
+Pass the menu's ownership or identity check as CURRENT.  FAILURE names
+what changed and how to reach a current target."
+  (or current (user-error "%s" failure)))
+
 (defun pichat-transient-fill (text)
   "Fill each line of TEXT to fit a menu line in the selected frame.
 For headings that carry a sentence, such as a blocking reason.  The

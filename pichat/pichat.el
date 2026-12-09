@@ -1359,11 +1359,16 @@ This is the first implementation check; it does not send an LLM prompt."
         :display-function (or display-function
                               pichat-launch-display-chat-function)))
 
-(defun pichat--launch-reconfigure-scope (&optional context)
+(defun pichat--launch-suffix-context ()
+  "Return the launcher's scope or report that the launcher is closed."
+  (pichat-transient-check-target
+   (transient-scope 'pichat-launch)
+   "Launcher closed; reopen it before choosing an action"))
+
+(cl-defun pichat--launch-reconfigure-scope (&optional (context (transient-scope)))
   "Return the active reconfigure draft state of launcher CONTEXT."
-  (let ((context (or context (transient-scope))))
-    (when (eq (plist-get context :mode) 'reconfigure)
-      (plist-get context :reconfigure))))
+  (when (eq (plist-get context :mode) 'reconfigure)
+    (plist-get context :reconfigure)))
 
 (defun pichat--launch-reconfigure-p ()
   "Return non-nil while the launcher is in reconfigure mode."
@@ -1378,10 +1383,10 @@ This is the first implementation check; it does not send an LLM prompt."
                (eq buffer (pichat-session-buffer session)))
       session)))
 
-(defun pichat--launch-reconfigure-blocker ()
-  "Explain why the launcher cannot enter reconfigure mode, or return nil."
-  (unless (pichat--launch-reconfigure-p)
-    (let ((session (pichat--launch-origin-runtime (transient-scope))))
+(cl-defun pichat--launch-reconfigure-blocker (&optional (context (transient-scope)))
+  "Explain why launcher CONTEXT cannot enter reconfigure mode, or return nil."
+  (unless (pichat--launch-reconfigure-scope context)
+    (let ((session (pichat--launch-origin-runtime context)))
       (cond ((null session) "Requires owning chat")
             ((pichat-session-input-guard session)
              pichat-reconfigure--job-blocker)))))
@@ -1445,10 +1450,10 @@ Return a name without changing state."
   "Read a named preset or default policy with descriptions.
 Use PROMPT, start from INITIAL and record choices in HISTORY.  If the
 choice changes, clear Tools customization and the model override."
-  (let* ((scope (transient-scope))
+  (let* ((scope (transient-scope 'pichat-launch))
          (chosen (pichat--read-configuration-preset
                   prompt initial (plist-get scope :tool-selection) t history)))
-    (unless (equal chosen initial)
+    (when (and scope (not (equal chosen initial)))
       ;; A newly selected preset brings its own baseline and model policy.
       (setf (plist-get scope :tool-selection) nil
             (plist-get scope :tool-sources) nil
@@ -1606,7 +1611,7 @@ model and conversation are shown by their own menu entries."
 (transient-define-suffix pichat-launch-conversation ()
   "Stage a saved session, or clear the staged selection on a second press."
   (interactive)
-  (let ((context (transient-scope))
+  (let ((context (pichat--launch-suffix-context))
         (args (transient-args 'pichat-launch)))
     (if (plist-get context :conversation)
         (pichat--launch-stage context args :conversation nil)
@@ -1644,7 +1649,7 @@ model and conversation are shown by their own menu entries."
   "Customize the selected preset's tools for this new runtime."
   (interactive)
   (let* ((args (transient-args 'pichat-launch))
-         (context (transient-scope))
+         (context (pichat--launch-suffix-context))
          (profile (pichat--launch-profile-from-arguments args context))
          (preset (plist-get profile :preset))
          (spec (pichat-presets-resolve
@@ -1718,7 +1723,7 @@ discovers by itself.  Signal when discovery is unavailable there."
 Checked extensions make the launch use an independent runtime."
   (interactive)
   (let* ((args (transient-args 'pichat-launch))
-         (context (transient-scope)))
+         (context (pichat--launch-suffix-context)))
     (setq context (plist-put context :tool-discovery
                              (or (plist-get context :tool-discovery)
                                  (pichat-tool-discovery-draft-create))))
@@ -1812,7 +1817,7 @@ only.  With an override, clear it so the launch follows the preset's model
 policy (its model, or Pi's default) again."
   (interactive)
   (let* ((args (transient-args 'pichat-launch))
-         (context (transient-scope)))
+         (context (pichat--launch-suffix-context)))
     (if (plist-get context :model)
         (pichat--launch-stage context args :model nil)
       (pichat--launch-select-model
@@ -1937,7 +1942,7 @@ preset loads the checked added extensions itself, so they are unchecked
 in the launcher (and stay listed under Added)."
   (interactive)
   (let* ((args (transient-args 'pichat-launch))
-         (context (copy-sequence (transient-scope)))
+         (context (copy-sequence (pichat--launch-suffix-context)))
          name file)
     (condition-case err
         (let* ((profile (pichat--launch-profile-from-arguments args context))
@@ -1966,7 +1971,7 @@ in the launcher (and stay listed under Added)."
   "Execute the active launcher action from ARGUMENTS and CONTEXT."
   (interactive
    (list (transient-args 'pichat-launch)
-         (transient-scope)))
+         (pichat--launch-suffix-context)))
   (if-let* ((scope (pichat--launch-reconfigure-scope context)))
       (pichat--reconfigure-execute scope)
     (pichat--launch-execute-new arguments context)))
@@ -2137,18 +2142,18 @@ or a changed runtime ignores the result."
 (transient-define-suffix pichat-launch-reconfigure ()
   "Toggle the launcher between its launch and restart drafts."
   (interactive)
-  (let ((context (copy-sequence (transient-scope))))
+  (let ((context (copy-sequence (pichat--launch-suffix-context))))
     (if (pichat--launch-reconfigure-scope context)
         (transient-setup 'pichat-launch nil nil
                          :scope (plist-put context :mode 'launch))
-      (when-let* ((reason (pichat--launch-reconfigure-blocker)))
+      (when-let* ((reason (pichat--launch-reconfigure-blocker context)))
         (user-error "%s" reason))
       (let* ((session (pichat--launch-origin-runtime context))
              (operation (pichat-session-restart-operation session)))
         (cond
          ((memq (plist-get operation :phase) '(failed left-stopped))
           (transient-setup 'pichat-reconfigure-recovery nil nil
-                           :scope (list :session session)))
+                           :scope (list :session session :operation operation)))
          (operation (user-error "A runtime restart is already in progress"))
          (t
           (let ((scope (or (plist-get context :reconfigure)
@@ -2196,12 +2201,11 @@ or a changed runtime ignores the result."
 (transient-define-suffix pichat-reconfigure-model ()
   "Stage or clear a model override in the reconfigure draft."
   (interactive)
-  (let* ((context (transient-scope))
+  (let* ((context (pichat--launch-suffix-context))
          (scope (pichat--launch-reconfigure-scope context))
          (origin (plist-get scope :origin))
          (session (plist-get origin :session)))
-    (unless (pichat-reconfigure-origin-current-p origin)
-      (user-error "Runtime changed; reopen reconfiguration"))
+    (pichat--reconfigure-check-origin origin)
     (cl-labels ((stage (model)
                   (when (pichat-reconfigure-origin-current-p origin)
                     (plist-put scope :draft
@@ -2218,14 +2222,13 @@ or a changed runtime ignores the result."
 (transient-define-suffix pichat-reconfigure-extensions ()
   "Edit the reconfigure draft's added extensions."
   (interactive)
-  (let* ((context (transient-scope))
+  (let* ((context (pichat--launch-suffix-context))
          (scope (pichat--launch-reconfigure-scope context))
          (origin (plist-get scope :origin))
+         (_ (pichat--reconfigure-check-origin origin))
          (session (plist-get origin :session))
          (transport (pichat-session-transport session))
          (draft (plist-get scope :draft)))
-    (unless (pichat-reconfigure-origin-current-p origin)
-      (user-error "Runtime changed; reopen reconfiguration"))
     (plist-put scope :tool-discovery
                (or (plist-get scope :tool-discovery) (pichat-tool-discovery-draft-create)))
     (pichat-launch-extensions-open
@@ -2251,9 +2254,10 @@ or a changed runtime ignores the result."
 (transient-define-suffix pichat-reconfigure-preset ()
   "Select a current preset definition for this runtime restart."
   (interactive)
-  (let* ((context (transient-scope))
+  (let* ((context (pichat--launch-suffix-context))
          (scope (pichat--launch-reconfigure-scope context))
          (origin (plist-get scope :origin))
+         (_ (pichat--reconfigure-check-origin origin))
          (draft (plist-get scope :draft))
          (name (intern
                 (pichat--read-configuration-preset
@@ -2265,8 +2269,7 @@ or a changed runtime ignores the result."
                                   (pichat-tool-selection-resolve
                                    (plist-get draft :preset-spec))))
                       (plist-get draft :tool-selection))))))
-    (unless (pichat-reconfigure-origin-current-p origin)
-      (user-error "Runtime changed; reopen reconfiguration"))
+    (pichat--reconfigure-check-origin origin)
     (plist-put scope :draft (pichat-reconfigure-select-preset draft name))
     ;; Its future tools, if any, are discovered before it can restart.
     (pichat--reconfigure-expand-draft scope)
@@ -2275,13 +2278,12 @@ or a changed runtime ignores the result."
 (transient-define-suffix pichat-reconfigure-tools ()
   "Choose eligible Tools against this runtime's captured preset draft."
   (interactive)
-  (let* ((context (transient-scope))
+  (let* ((context (pichat--launch-suffix-context))
          (scope (pichat--launch-reconfigure-scope context))
          (origin (plist-get scope :origin))
          (session (plist-get origin :session))
          (draft (plist-get scope :draft)))
-    (unless (pichat-reconfigure-origin-current-p origin)
-      (user-error "Runtime changed; reopen reconfiguration"))
+    (pichat--reconfigure-check-origin origin)
     (setq scope (plist-put scope :tool-discovery
                            (or (plist-get scope :tool-discovery)
                                (pichat-tool-discovery-draft-create))))
@@ -2305,8 +2307,7 @@ or a changed runtime ignores the result."
   (let* ((origin (plist-get scope :origin))
          (draft (plist-get scope :draft))
          (base (plist-get scope :base)))
-    (unless (pichat-reconfigure-origin-current-p origin)
-      (user-error "Runtime changed; reopen reconfiguration"))
+    (pichat--reconfigure-check-origin origin)
     (if (not (pichat-reconfigure-effective-change-p base draft))
         (message "PiChat runtime unchanged")
       (when-let* ((blockers (pichat--reconfigure-blockers scope)))
@@ -2319,9 +2320,27 @@ or a changed runtime ignores the result."
                     (if success "reconfigured" "restart failed")
                     (if reason (format ": %s" reason) ""))))))))
 
+(defun pichat--reconfigure-check-origin (origin)
+  "Reject a restart draft whose ORIGIN no longer identifies its runtime."
+  (pichat-transient-check-target
+   (pichat-reconfigure-origin-current-p origin)
+   "Runtime changed; reopen reconfiguration"))
+
+(defun pichat--reconfigure-recovery-target ()
+  "Return the runtime if its captured restart still needs recovery."
+  (let* ((scope (transient-scope 'pichat-reconfigure-recovery))
+         (session (plist-get scope :session))
+         (operation (plist-get scope :operation)))
+    (pichat-transient-check-target
+     (and (pichat-session-p session)
+          (eq operation (pichat-session-restart-operation session))
+          (memq (plist-get operation :phase) '(failed left-stopped))
+          session)
+     "Runtime recovery changed or closed; reopen the launcher")))
+
 (defun pichat--reconfigure-recovery-run (choice)
   "Execute the explicitly selected failed-runtime recovery CHOICE."
-  (let ((session (plist-get (transient-scope) :session)))
+  (let ((session (pichat--reconfigure-recovery-target)))
     (pichat-reconfigure-recover
      session choice
      (lambda (success reason)
@@ -2342,13 +2361,12 @@ or a changed runtime ignores the result."
 (transient-define-suffix pichat-reconfigure-leave-stopped-action ()
   "Keep the failed runtime and readable last-synchronized snapshot stopped."
   (interactive)
-  (pichat-reconfigure-leave-stopped (plist-get (transient-scope) :session))
+  (pichat-reconfigure-leave-stopped (pichat--reconfigure-recovery-target))
   (message "PiChat runtime left stopped; conversation snapshot retained"))
 
 (defun pichat--reconfigure-recovery-description ()
   "Describe the failure retained with the current runtime."
-  (let* ((session (plist-get (transient-scope) :session))
-         (operation (pichat-session-restart-operation session))
+  (let* ((operation (plist-get (transient-scope) :operation))
          (reason (plist-get operation :failure)))
     (pichat-transient-fill
      (format "Restart failed: %s\nSnapshot retained%s"

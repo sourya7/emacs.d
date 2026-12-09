@@ -132,7 +132,8 @@
           (list :phase 'failed :empty-unwritten t
                 :failure "Pi exited with code 1 before reporting its state"))
     (pichat-test-transient-width--check
-     'pichat-reconfigure-recovery (list :session session)
+     'pichat-reconfigure-recovery
+     (list :session session :operation (pichat-session-restart-operation session))
      "^Restart failed: Pi exited" "^Snapshot retained$"
      "^Recovery starts a new Pi session$" "r Retry requested")))
 

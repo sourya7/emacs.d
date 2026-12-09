@@ -650,6 +650,17 @@ checks a saved session's target against its resolved owner scope."
       (should (string-match-p "RET Launch preferred" (buffer-string)))
       (should-not (string-match-p "<return>" (buffer-string))))))
 
+(ert-deftest pichat-launch-suffix-refuses-another-prefixs-context ()
+  (let ((transient-current-prefix
+         (transient-prefix :command 'pichat-job-edit-menu
+                           :scope (list :directory "/tmp/foreign/")))
+        (transient--prefix nil))
+    (cl-letf (((symbol-function 'pichat--open-launch-profile)
+               (lambda (&rest _) (ert-fail "Launched from a foreign scope"))))
+      (let ((err (should-error (call-interactively #'pichat-launch-execute)
+                               :type 'user-error)))
+        (should (string-match-p "Launcher closed" (error-message-string err)))))))
+
 (ert-deftest pichat-launch-transient-initializes-with-safe-empty-value ()
   (let ((object (clone (get 'pichat-launch 'transient--prefix))))
     (oset object value '("--ephemeral" "--model" "--preset=manual"))
@@ -1125,10 +1136,11 @@ checks a saved session's target against its resolved owner scope."
                        (lambda (&rest _) (ert-fail "Confirmation declined"))))
               (pichat-launch-execute nil (list :mode 'reconfigure :reconfigure scope))
               (should (equal "Restart runtime? " prompt))
-              (setq scope (list :session session))
               (dolist (empty '(nil t))
-                (setf (pichat-session-restart-operation session)
-                      (list :failure "Startup failed" :empty-unwritten empty))
+                (let ((operation (list :phase 'failed :failure "Startup failed"
+                                       :empty-unwritten empty)))
+                  (setf (pichat-session-restart-operation session) operation
+                        scope (list :session session :operation operation)))
                 (should (string-match-p
                          (if empty "new Pi session" "Snapshot retained\\'")
                          (pichat--reconfigure-recovery-description)))
@@ -1140,7 +1152,12 @@ checks a saved session's target against its resolved owner scope."
                                (should (eq session owner))
                                (push choice choices))))
                     (pichat--reconfigure-recovery-run 'retry)
-                    (pichat--reconfigure-recovery-run 'restore))
+                    (pichat--reconfigure-recovery-run 'restore)
+                    (setf (pichat-session-restart-operation session)
+                          (copy-sequence (plist-get scope :operation)))
+                    (let ((err (should-error (pichat-reconfigure-retry) :type 'user-error)))
+                      (should (string-match-p "Runtime recovery changed"
+                                              (error-message-string err)))))
                   (should (equal '(restore retry) choices))))
               (should (process-live-p proc))))
         (when (buffer-live-p buffer) (kill-buffer buffer))))))

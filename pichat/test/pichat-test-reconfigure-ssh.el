@@ -384,7 +384,11 @@
        (pichat-test-ssh-restart--begin fixture)
        (pichat-test-ssh-restart--watch fixture 0 'ready)
        (pichat-test-ssh-restart--watch fixture 0 'done nil "Unknown remote exit")
-       (cl-letf (((symbol-function 'transient-scope) (lambda () (list :session session))))
+       (cl-letf (((symbol-function 'transient-scope)
+                  (lambda (prefix)
+                    (when (eq prefix 'pichat-reconfigure-recovery)
+                      (list :session session :operation
+                            (pichat-session-restart-operation session))))))
          (should-error (call-interactively #'pichat-reconfigure-leave-stopped-action) :type 'user-error)
          (pichat-process-lifetime-confirm (plist-get fixture :original))
          (call-interactively #'pichat-reconfigure-leave-stopped-action)

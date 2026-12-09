@@ -36,8 +36,8 @@
                  (pichat-test-wait-until
                   (lambda ()
                     (and transient--prefix
-                         (eq 'pichat-launch (oref transient--prefix command))
-                         (when-let* ((scope (pichat--launch-reconfigure-scope)))
+                         (eq 'pichat-reconfigure-menu (oref transient--prefix command))
+                         (when-let* ((scope (pichat--reconfigure-menu-state)))
                            (null (plist-get scope :blockers)))))
                   15 description))))
          (pichat-test-chat-send-and-wait session buffer "Persist before UI restart" 30)
@@ -97,7 +97,7 @@
          (funcall wait-for-restart-draft "selected preset passed preflight")
          (execute-kbd-macro (kbd "r"))
          (should (eq 'pichat-launch (oref transient--prefix command)))
-         (should-not (pichat--launch-reconfigure-scope))
+         (should-not (pichat--reconfigure-menu-state))
          (should (member "--new" (transient-get-value)))
          (execute-kbd-macro (kbd "r"))
          (funcall wait-for-restart-draft "restored SSH restart draft ready")

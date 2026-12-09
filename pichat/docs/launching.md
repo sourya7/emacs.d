@@ -75,9 +75,10 @@ Chats started from the launcher are shown by
 
 ## Reconfiguring a runtime
 
-From a chat, open the launcher and press `r`. You now edit a draft restart of
-this runtime, starting from its current preset, tools, model and extensions.
-`p`, `m`, `x` and `l` change the draft; the other choices are greyed out.
+From a chat, open the launcher and press `r` to open reconfiguration.
+`p`, `m`, `x` and `l` edit the restart draft, starting from the runtime's
+current preset, Tools, model and added extensions. Press `r` again to return
+to the launcher. Switching keeps both drafts separate.
 
 - `RET` reads **No changes · keep runtime**, or **Restart · …** with the
   changes. Confirming stops Pi, starts it with the new settings and loads

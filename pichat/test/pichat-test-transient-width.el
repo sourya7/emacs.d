@@ -28,7 +28,7 @@
              (lambda (&rest _) pichat-test-transient-width-columns)))
     (let* ((transient--prefix
             (transient--init-prefix
-             prefix (if (memq prefix '(pichat-launch pichat-job-edit-menu))
+             prefix (if (memq prefix '(pichat-launch pichat-reconfigure-menu pichat-job-edit-menu))
                         (list :draft state)
                       (list :scope state))))
            (transient--layout (transient--init-suffixes prefix))
@@ -118,16 +118,14 @@
     (plist-put tools :tool-selection
                (pichat-tool-selection-resolve (pichat-presets-resolve 'manual) '("read")))
     (cl-flet ((check (draft extras &rest expected)
-                (apply #'pichat-test-transient-width--check 'pichat-launch
+                (apply #'pichat-test-transient-width--check 'pichat-reconfigure-menu
                        (pichat--launcher-draft-create
-                        :context (list :mode 'reconfigure :reconfigure
+                        :context (list :reconfigure
                                        (append (list :origin origin :base base :draft draft)
                                                extras)))
                        expected)))
       (check (copy-tree base t) '(:blockers ("Checking current Pi state…"))
-             "r Reconfigure" "Preset manual" "RET No changes · keep runtime"
-             "n Independent runtime (--new)$" "s Default conversation$"
-             "c Save preset as…$")
+             "r Back to launch" "Preset manual" "RET No changes · keep runtime")
       (check switch '(:blockers ("SSH restart requires verified Linux actual-Pi process identity"))
              "^Blocked: SSH restart requires verified" "RET Restart · manual → coding")
       (check switch '(:empty-unwritten t)

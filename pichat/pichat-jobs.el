@@ -142,7 +142,7 @@ metadata yields an empty table rather than blocking saved-session browsing."
     ("failed" "Failed") ("cancelled" "Cancelled") (_ "—")))
 
 (defun pichat-jobs--latest (store job-id &optional runs)
-  "Return the latest cached attempt for JOB-ID in STORE, or nil.
+  "Return the latest cached job run for JOB-ID in STORE, or nil.
 Use already detached RUNS during list rendering to avoid copying history for
 every definition row."
   (car (last (seq-filter (lambda (run) (equal job-id (plist-get run :job-id)))
@@ -330,7 +330,7 @@ ends the filter instead of showing an empty list."
   (when (eq pichat-jobs--kind 'jobs) (pichat-jobs--select pichat-jobs--selection)))
 
 (defun pichat-jobs-attention ()
-  "Toggle attempts needing input or review, without contacting Pi."
+  "Toggle the filter for job runs needing input or review."
   (interactive)
   (when (eq pichat-jobs--kind 'jobs)
     (setq pichat-jobs--selection (tabulated-list-get-id)))
@@ -574,7 +574,7 @@ Keeps files not named by a digest and files modified in the last hour."
         (message "No unreferenced evidence")))))
 
 (defun pichat-jobs-history ()
-  "Show attempts for the selected saved job."
+  "Show job runs for the selected saved job."
   (interactive)
   (unless (eq pichat-jobs--kind 'jobs) (user-error "Select a job in Jobs first"))
   (setq pichat-jobs--selection (or (tabulated-list-get-id) (user-error "No job selected"))
@@ -626,17 +626,17 @@ Keeps files not named by a digest and files modified in the last hour."
   "Name of the Jobs and Runs list buffer.")
 
 (define-derived-mode pichat-jobs-mode tabulated-list-mode "PiChat Jobs"
-  "Inspect saved jobs and individual attempts; browsing never executes work.
+  "Inspect saved jobs and job runs without starting work.
+
 \\<pichat-jobs-mode-map>\\[pichat-jobs-details] opens the selected row.
-\\[pichat-jobs-actions] opens Actions for the row at point (Evil: g a), and
-\\[pichat-jobs-attention] toggles the attention filter (Evil: g f).
-In Runs, \\[pichat-jobs-mark] marks a run with its whole run chain for deletion,
-\\[pichat-jobs-unmark] unmarks it and \\[pichat-jobs-unmark-all] clears all marks;
-\\[pichat-jobs-delete-marked] deletes the marked runs after one confirmation
-(same keys in Evil).
-\\[pichat-jobs-actions] m marks old runs (`pichat-jobs-mark-old-runs').
-\\[pichat-jobs-release-reservation] releases an uncertain run's scheduling
-reservation after a nonempty inspection note.  With Evil, use g R."
+\\[pichat-jobs-actions] opens Actions for it, and \\[pichat-jobs-attention]
+filters job runs needing input or review.
+In Runs, \\[pichat-jobs-mark] marks a run and its run chain for deletion.
+\\[pichat-jobs-delete-marked] asks for confirmation before deleting.
+\\[pichat-jobs-release-reservation] releases an uncertain job run's slot
+after you enter an inspection note.
+
+\\{pichat-jobs-mode-map}"
   (setq-local revert-buffer-function
               (lambda (&rest _) (pichat-jobs-refresh)))
   (setq-local pichat-view-display-category 'pichat-jobs)
@@ -688,7 +688,7 @@ before anything is queued; the store checks it again."
     (pichat-job-executor-submit-options owner (list :job-id id :input input))))
 
 (defun pichat-jobs-edit ()
-  "Edit the selected saved job; existing attempts remain immutable."
+  "Edit the selected saved job without changing its job run history."
   (interactive)
   (unless (eq pichat-jobs--kind 'jobs) (user-error "Select a saved job to edit"))
   (let ((job (pichat-job-record (pichat-jobs--store) 'jobs
@@ -696,7 +696,7 @@ before anything is queued; the store checks it again."
     (pichat-job--edit-saved pichat-jobs--owner (plist-get job :id))))
 
 (defun pichat-jobs--open-chat (owner id)
-  "Open exact run ID's retained chat, never select an unrelated runtime."
+  "Open the retained chat for job run ID in OWNER."
   (let* ((execution (gethash id (pichat-job-executor-contexts owner)))
          (session (and execution (pichat-job-execution-session execution))))
     (unless (and session (buffer-live-p (pichat-session-buffer session))
@@ -854,12 +854,11 @@ Point stays on ID's row.  The filter is shown in the mode line."
       (format "%s" (pichat-session-runtime-id session)))))
 
 (cl-defun pichat-jobs--open-saved (owner id)
-  "Explicitly open finished run ID's saved Pi session independently.
-Use the run's captured transport/path context, preset and tools, not job
-instructions; Pi restores the saved session's model (no default `--model').
-When the run's own runtime still hosts the saved session, offer to stop it
-first; any other hosting runtime is named in the refusal.  Guard against
-managed duplicate writers and concurrent opens."
+  "Open finished job run ID's saved session independently in OWNER.
+Use the job run's target, preset and tools, and restore the saved
+session's model.  Offer to stop the job run's runtime if it still hosts
+the saved session.  If another runtime hosts it, report that runtime
+instead of opening a duplicate."
   (let* ((run (pichat-job-record (pichat-job-executor-store owner) 'runs id))
          (spec (plist-get run :spec))
          (source (car (pichat-job-launch-prepare spec)))
@@ -1013,7 +1012,7 @@ navigation live in Actions."
                             pichat-jobs--response-source))
 
 (defun pichat-jobs--preview (owner id)
-  "Preview ID's immutable run-end conversation, never its current saved file."
+  "Show the run transcript for job run ID in OWNER."
   (let* ((store (pichat-job-executor-store owner))
          (run (pichat-job-record store 'runs id))
          (digest (plist-get run :evidence)))
@@ -1577,7 +1576,7 @@ group adds view commands; it is offered even when no row is at point."
       (insert "\n"))))
 
 (defun pichat-jobs--render-job (owner record)
-  "Insert instructions-first saved RECORD, compact context and disclosures."
+  "Insert job RECORD's instructions and details from OWNER."
   (let* ((id (plist-get record :id)) (spec (plist-get record :spec)))
     (pichat-jobs--insert-instructions (plist-get spec :instructions))
     (insert "Latest run: "
@@ -1694,7 +1693,7 @@ With Evil Normal state, use g a."
   (pichat-response-view-install-faces))
 
 (defun pichat-jobs-details ()
-  "Open details of the exact selected definition or attempt without executing."
+  "Open details for the selected job or job run without starting work."
   (interactive)
   (pichat-jobs--show-detail pichat-jobs--owner pichat-jobs--kind
                             (or (tabulated-list-get-id) (user-error "No row selected"))))
@@ -1709,9 +1708,9 @@ With Evil Normal state, use g a."
     (pichat-tool-discovery-draft-reset discovery nil)))
 
 (defun pichat-job--compose (owner kind &optional spec run capture)
-  "Compose detached work for OWNER and KIND over the current view.
-SPEC and RUN are captured values, never an instruction to dispatch.  The scope
-object itself is the unique ownership token; no chat state is borrowed."
+  "Open the job composer for OWNER in mode KIND.
+SPEC and RUN supply initial job settings and an optional prior job run.
+CAPTURE identifies a conversation when composing a scheduled continuation."
   (let* ((draft (pichat-job--make-draft spec nil default-directory))
          (scope (list :composer t :kind kind :origin (current-buffer)
                       :origin-owner pichat-jobs--owner :owner owner
@@ -1964,7 +1963,7 @@ SAVE creates a definition only.  Failures retain a recoverable detached draft."
     (list owner id capture)))
 
 (defun pichat-job-review-continuation ()
-  "Open the exact cancelled attempt named by this chat's current notice."
+  "Open the cancelled scheduled continuation named in this chat's notice."
   (interactive)
   (pcase-let ((`(,owner ,id ,_capture) (pichat-job--continuation-notice-context)))
     (pichat-jobs--show-detail owner 'runs id)))
@@ -2000,7 +1999,7 @@ Check availability only; capture and verify history when opening the composer."
 
 (defun pichat-jobs--compose-reschedule (owner run source)
   "Review RUN's prompt in a fresh capture of exact live SOURCE for OWNER.
-Opening or cancelling this composer never changes the original attempt."
+Opening or cancelling this composer leaves the original job run unchanged."
   (unless (and source (pichat-job-conversation-notice-p source))
     (user-error "Originating conversation unavailable; schedule from its chat"))
   (let* ((capture (pichat-job-conversation-capture (plist-get source :session)))
@@ -2025,10 +2024,11 @@ cancelling the composer sends nothing and preserves the chat draft.
 Execution settings are inherited read-only; inspect full settings and
 conversation provenance with the composer's inspection action.
 Emacs and the captured chat/runtime must remain alive.  Submitted input
-invalidates the attempt; renaming and model selection do not.  Execution uses
+invalidates the scheduled continuation; renaming and model selection do not.
+Execution uses
 Pi's verified current model; no other conversation or runtime is substituted.
 Sleep may delay delivery, and quota availability is not checked.
-Review or cancel the pending attempt in Jobs Runs."
+Review or cancel the scheduled continuation in Jobs Runs."
   (interactive)
   (unless (derived-mode-p 'pichat-chat-mode) (user-error "Invoke scheduling from its owning Pi chat"))
   (let* ((capture (pichat-job-conversation-capture pichat-chat-session))
@@ -2101,7 +2101,7 @@ This stages the time only; Schedule remains a separate explicit action."
        (signal (car err) (cdr err))))))
 
 (defun pichat-job--instructions-finish (apply-text)
-  "Close this editor, applying plain text only to its unchanged owning draft."
+  "Close the editor and, if APPLY-TEXT is non-nil, update its owning draft."
   (unless pichat-job--instructions (user-error "No job instructions editor"))
   (let* ((context pichat-job--instructions) (editor (current-buffer))
          (origin (plist-get context :origin)) (scope (plist-get context :scope))
@@ -2548,7 +2548,8 @@ Context-specific capture or incomplete-context warnings appear in the menu.
 
 Schedule targets only the captured live conversation, with inherited,
 read-only execution settings.  Emacs and that chat/runtime must stay alive;
-intervening work invalidates the attempt.  Sleep may delay delivery, and
+intervening work invalidates the scheduled continuation.  Sleep may delay
+delivery, and
 quota availability is not checked.  See `pichat-job-schedule-continuation'."
   [:description pichat-job--composer-heading
    ["Job"

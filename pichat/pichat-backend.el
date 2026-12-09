@@ -40,41 +40,52 @@ features may refine the result without exposing provider objects to the UI.")
 
 (cl-defgeneric pichat-backend-submit-preflight
     (backend session message images streaming-behavior)
-  "Validate a prompt submission without mutating BACKEND or SESSION.")
+  "Check whether BACKEND can submit the prompt to SESSION.
+MESSAGE is the prompt and IMAGES are its attachments.  STREAMING-BEHAVIOR
+selects delivery during an active run.  Do not submit or change state.")
 
 (cl-defgeneric pichat-backend-submit
     (backend session message images streaming-behavior callback error-callback)
-  "Submit one prompt through BACKEND for SESSION.")
+  "Submit MESSAGE and optional IMAGES through BACKEND for SESSION.
+STREAMING-BEHAVIOR controls delivery during an active run.  Use CALLBACK
+for success and ERROR-CALLBACK for rejection.")
 
 (cl-defgeneric pichat-backend-abort (backend session retrying-p callback)
   "Abort SESSION through BACKEND.
-RETRYING-P distinguishes an active retry delay from an active model run.")
+RETRYING-P selects an active retry delay instead of an active model run.
+CALLBACK receives the reply, if supplied.")
 
 (cl-defgeneric pichat-backend-clear-queue
     (backend session callback error-callback)
-  "Clear queued messages for SESSION through BACKEND.")
+  "Clear queued messages for SESSION through BACKEND.
+Pass the result to CALLBACK or a failure to ERROR-CALLBACK.")
 
 (cl-defgeneric pichat-backend-new-conversation
     (backend session callback)
-  "Start a new conversation for SESSION through BACKEND.")
+  "Start a new conversation for SESSION through BACKEND.
+CALLBACK, if supplied, receives the result.")
 
 (cl-defgeneric pichat-backend-request-state
     (backend session callback error-callback)
-  "Request current SESSION state through BACKEND.")
+  "Request current SESSION state through BACKEND.
+Pass the result to CALLBACK or a failure to ERROR-CALLBACK.")
 
 (cl-defgeneric pichat-backend-request-transcript
     (backend session cursor callback error-callback)
-  "Request SESSION transcript entries after optional CURSOR through BACKEND.")
+  "Request SESSION transcript entries after optional CURSOR through BACKEND.
+Pass the result to CALLBACK or a failure to ERROR-CALLBACK.")
 
 (cl-defgeneric pichat-backend-request-stats
     (backend session callback error-callback)
-  "Request usage statistics for SESSION through BACKEND.")
+  "Request usage statistics for SESSION through BACKEND.
+Pass the result to CALLBACK or a failure to ERROR-CALLBACK.")
 
 (cl-defgeneric pichat-backend-set-name (backend session name callback)
-  "Set SESSION's local or remote display NAME through BACKEND.")
+  "Set SESSION's local or remote display NAME through BACKEND.
+CALLBACK, if supplied, receives the result.")
 
 (cl-defgeneric pichat-backend-cancel-request (backend session request)
-  "Cancel one backend-owned REQUEST for SESSION without aborting its run.")
+  "Cancel BACKEND's REQUEST for SESSION without aborting its active run.")
 
 (cl-defmethod pichat-backend-id ((backend t))
   (if (symbolp backend) backend (intern (format "%s" (type-of backend)))))
@@ -141,7 +152,8 @@ Pi retains its historical key representation for compatibility."
 
 (defun pichat-backend-check-submit
     (session message &optional images streaming-behavior)
-  "Validate submitting MESSAGE and optional IMAGES without side effects."
+  "Check submission of MESSAGE and optional IMAGES for SESSION.
+See `pichat-backend-submit-preflight' for STREAMING-BEHAVIOR."
   (pichat-backend-require-capability session 'submit "Prompt submission")
   (when images
     (pichat-backend-require-capability session 'image-input "Image input"))
@@ -151,41 +163,48 @@ Pi retains its historical key representation for compatibility."
 
 (defun pichat-backend-submit-prompt
     (session message &optional images streaming-behavior callback error-callback)
-  "Submit MESSAGE and optional IMAGES for SESSION through its backend."
+  "Submit MESSAGE and optional IMAGES for SESSION through its backend.
+See `pichat-backend-submit' for STREAMING-BEHAVIOR, CALLBACK and
+ERROR-CALLBACK."
   (pichat-backend-check-submit session message images streaming-behavior)
   (pichat-backend-submit
    (pichat-session-backend-object session) session message images
    streaming-behavior callback error-callback))
 
 (defun pichat-backend-abort-session (session &optional retrying-p callback)
-  "Abort SESSION through its backend."
+  "Abort SESSION through its backend.
+See `pichat-backend-abort' for RETRYING-P and CALLBACK."
   (pichat-backend-require-capability session 'abort "Abort")
   (pichat-backend-abort
    (pichat-session-backend-object session) session retrying-p callback))
 
 (defun pichat-backend-clear-session-queue
     (session callback &optional error-callback)
-  "Clear SESSION's queued messages through its backend."
+  "Clear SESSION's queued messages through its backend.
+See `pichat-backend-clear-queue' for CALLBACK and ERROR-CALLBACK."
   (pichat-backend-require-capability session 'queue-clear "Queue clearing")
   (pichat-backend-clear-queue
    (pichat-session-backend-object session) session callback error-callback))
 
 (defun pichat-backend-start-new-conversation (session &optional callback)
-  "Start a new conversation for SESSION through its backend."
+  "Start a new conversation for SESSION through its backend.
+See `pichat-backend-new-conversation' for CALLBACK."
   (pichat-backend-require-capability
    session 'new-conversation "New conversation")
   (pichat-backend-new-conversation
    (pichat-session-backend-object session) session callback))
 
 (defun pichat-backend-get-state (session callback &optional error-callback)
-  "Request SESSION state through its backend."
+  "Request SESSION state through its backend.
+See `pichat-backend-request-state' for CALLBACK and ERROR-CALLBACK."
   (pichat-backend-require-capability session 'state "State refresh")
   (pichat-backend-request-state
    (pichat-session-backend-object session) session callback error-callback))
 
 (defun pichat-backend-get-transcript
     (session cursor callback &optional error-callback)
-  "Request SESSION transcript after optional CURSOR through its backend."
+  "Request SESSION transcript after optional CURSOR through its backend.
+See `pichat-backend-request-transcript' for CALLBACK and ERROR-CALLBACK."
   (pichat-backend-require-capability
    session 'transcript "Transcript synchronization")
   (pichat-backend-request-transcript
@@ -193,13 +212,15 @@ Pi retains its historical key representation for compatibility."
    error-callback))
 
 (defun pichat-backend-get-stats (session callback &optional error-callback)
-  "Request SESSION usage statistics through its backend."
+  "Request SESSION usage statistics through its backend.
+See `pichat-backend-request-stats' for CALLBACK and ERROR-CALLBACK."
   (pichat-backend-require-capability session 'stats "Usage statistics")
   (pichat-backend-request-stats
    (pichat-session-backend-object session) session callback error-callback))
 
 (defun pichat-backend-name-session (session name &optional callback)
-  "Set SESSION's display NAME through its backend."
+  "Set SESSION's display NAME through its backend.
+See `pichat-backend-set-name' for CALLBACK."
   (pichat-backend-require-capability session 'naming "Session naming")
   (pichat-backend-set-name
    (pichat-session-backend-object session) session name callback))

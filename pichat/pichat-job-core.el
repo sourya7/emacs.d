@@ -41,7 +41,7 @@
   (signal 'pichat-job-error (list (apply #'format format-string arguments))))
 
 (defun pichat-job--text-p (value)
-  "Whether VALUE is nonblank text."
+  "Return non-nil if VALUE is nonblank text."
   (and (stringp value) (not (string-blank-p value))))
 
 (defun pichat-job--copy (value)
@@ -142,7 +142,7 @@ it from the store vector rather than update the stored record."
                                                 (current-time) (random))) 0 24)))
 
 (defun pichat-job-input-prompt-p (value)
-  "Whether VALUE is a valid run input prompt declaration."
+  "Return non-nil if VALUE is a valid run input prompt declaration."
   (and (pichat-job--text-p value)
        (<= (length value) pichat-job-input-prompt-max-length)
        (not (string-match-p "[\n\r\0]" value))))
@@ -243,7 +243,7 @@ A declared prompt requires nonblank INPUT; undeclared jobs reject it."
         (pichat-job--fail "Invalid lifecycle provenance or recursive follow-up")))))
 
 (defun pichat-job-conversation-p (run)
-  "Whether RUN explicitly targets a captured existing conversation."
+  "Return non-nil if RUN is a scheduled continuation."
   (equal (plist-get (plist-get run :destination) :kind) "conversation"))
 
 (defun pichat-job--validate-invalidation (evidence)
@@ -858,7 +858,8 @@ Return the submitted run ID, or nil; never launch any process here."
         run-id))))
 
 (defun pichat-job-schedule-dismiss (store id expected)
-  "Dismiss ID's missed/not-submitted one-shot if EXPECTED still owns it."
+  "Dismiss the missed or skipped one-shot for job ID in STORE.
+EXPECTED must match the job's current schedule."
   (let* ((data (pichat-job--copy (pichat-job-store-data store)))
          (job (pichat-job--find data :jobs id))
          (schedule (plist-get job :schedule)))
@@ -875,7 +876,7 @@ Return the submitted run ID, or nil; never launch any process here."
     (pichat-job--commit store data)))
 
 (defun pichat-job-continuable-p (run)
-  "Whether RUN has stopped with work the user may explicitly continue."
+  "Return non-nil if RUN stopped and offers Continue work."
   (and (not (pichat-job-conversation-p run))
        (equal (plist-get run :state) "finished")
        (member (plist-get run :result) '("failed" "cancelled" "needs-review"))))
@@ -955,15 +956,16 @@ Return :context and optional :warning requiring review before submission."
        (plist-get continuation :context))))))
 
 (defun pichat-job-enqueue (store spec &optional job-id queue-limit repeat-of continue-of guidance capture)
-  "Persist one manual attempt in STORE and return its ID; never start it.
-Use inline SPEC for one-offs.  With JOB-ID, SPEC must be nil and the current
-saved definition is captured.  QUEUE-LIMIT defaults to 20.  At most one queued
-or active attempt per saved definition is allowed.  REPEAT-OF captures
-historical provenance and retains its definition's exclusion even when
-settings are edited.  Alternatively CONTINUE-OF creates a linked continuation
-with optional GUIDANCE, preserving the original scope and execution workspace.
-CAPTURE optionally supplies the exact continuation context already reviewed by
-the caller, avoiding another evidence read after a user confirmation."
+  "Queue a manual job run in STORE and return its ID without starting it.
+Use inline SPEC for a one-off job.  With JOB-ID, use the saved job and pass
+nil for SPEC.  QUEUE-LIMIT caps the number of queued job runs.  A saved job
+can have only one queued or active job run at a time.
+
+REPEAT-OF identifies the job run to repeat; the same exclusion applies
+even if the job settings change.  Alternatively, CONTINUE-OF identifies
+the job run to continue in its original scope and workspace.  GUIDANCE
+supplies additional instructions and CAPTURE supplies the continuation
+context already reviewed by the caller."
   (pichat-job-enqueue-options
    store (list :spec spec :job-id job-id :queue-limit queue-limit
                :repeat-of repeat-of :continue-of continue-of :guidance guidance :capture capture)))
@@ -1110,10 +1112,12 @@ constructor inside its originating transition's atomic transaction."
       (copy-sequence (plist-get run :id)))))
 
 (defun pichat-job-conversation-schedule (store spec destination due &optional replace now)
-  "Persist one scheduled conversation attempt, not a reusable definition.
-DESTINATION is data-only provenance, never authority to reconnect.  DUE must be
-future at explicit NOW.  REPLACE must exactly match the pending record reviewed
-by the user; replacement and cancellation commit in one transaction."
+  "Save a scheduled continuation in STORE and return its ID.
+SPEC supplies the prompt and DESTINATION identifies its runtime and Pi
+session without authorizing reconnection.  DUE is a future time relative
+to NOW, which defaults to the current time.  REPLACE, if non-nil, must
+match the pending record the user reviewed.  Saving the new continuation
+and cancelling that record succeed or fail together."
   (unless (and (pichat-job-schedule-instant-p due) (> due (or now (float-time))))
     (pichat-job--fail "Choose a future time for this one-shot"))
   (let* ((data (pichat-job--copy (pichat-job-store-data store)))
@@ -1141,11 +1145,11 @@ by the user; replacement and cancellation commit in one transaction."
       id)))
 
 (defun pichat-job-conversation-dispatch (store id expected now &optional queue-limit reason run-now)
-  "Consume exact EXPECTED scheduled ID at NOW, without launching a process.
-A late live callback is eligible once.  REASON or a full queue records not-sent
-cancellation; persistence failure leaves the entire occurrence unchanged.
-RUN-NOW explicitly consumes the same attempt before its due time, retaining
-that due time and recording the actual dispatch instant."
+  "Queue the scheduled continuation ID in STORE without starting it.
+EXPECTED must match the pending job run.  Use NOW as the dispatch time.
+With RUN-NOW, dispatch before the due time without changing it.  A
+cancellation REASON or a full queue at QUEUE-LIMIT records cancellation
+instead of queuing.  A persistence failure leaves the record unchanged."
   (let* ((data (pichat-job--copy (pichat-job-store-data store)))
          (run (seq-find (lambda (item) (equal id (plist-get item :id))) (plist-get data :runs))))
     (when (and (equal run expected) (pichat-job-conversation-p run)
@@ -1241,8 +1245,9 @@ references stay consistent.  Evidence and saved session files are retained."
     ids))
 
 (defun pichat-job--observe-stop (store data run queue-limit)
-  "Record RUN's first stop and bounded dispatch atomically in transaction DATA.
-No external execution occurs here.  Later resolution never observes a new stop."
+  "Record RUN's first stop and any after-run dispatch together in DATA.
+DATA is the pending transaction in STORE.  QUEUE-LIMIT caps dispatch.
+Later resolution of an uncertain job run does not count as another stop."
   (when (and (or (plist-get run :after-job)
                  (plist-get (plist-get run :spec) :after-job-id))
              (not (plist-get run :dispatch))
@@ -1275,7 +1280,8 @@ No external execution occurs here.  Later resolution never observes a new stop."
 
 (defun pichat-job-admission (store id &optional concurrency)
   "Return admission disposition for queued ID without mutating STORE.
-CONCURRENCY defaults to 3.  Uncertain attempts retain their slots.
+CONCURRENCY caps concurrent job runs.  Uncertain job runs retain their
+slots.
 Only the global limit and same-job exclusion apply; workspaces are not locked.
 Keys are :ready, :reason and optionally :blocking-run."
   (let* ((data (pichat-job-store-data store))
@@ -1447,7 +1453,7 @@ This deliberately cannot infer remote survival or safe release from Emacs exit."
 (defun pichat-job-resolve-uncertain (store id acknowledgement)
   "Release uncertain ID after explicit human ACKNOWLEDGEMENT in STORE.
 This records manual resolution, not verified process shutdown or completion.
-The executor must ensure no callbacks can dispatch work for this attempt."
+The executor must prevent further callbacks from dispatching this job run."
   (unless (pichat-job--text-p acknowledgement)
     (pichat-job--fail "Manual resolution requires an inspection acknowledgement"))
   (let* ((data (pichat-job--copy (pichat-job-store-data store)))

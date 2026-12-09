@@ -25,9 +25,8 @@
           (pichat-entry-cache-append-order cache)))
 
 (defun pichat-job-conversation--history-p (capture entries leaf)
-  "Verify immutable captured history plus a narrow metadata suffix.
-Only append-only rename/model bookkeeping may extend the captured leaf.
-Original entries, arbitrary extension entries and branch navigation stay guarded."
+  "Return non-nil if ENTRIES through LEAF preserve CAPTURE's history.
+Only rename and model metadata may extend the reviewed branch."
   (let* ((count (plist-get capture :entry-count))
          (destination (plist-get capture :destination))
          (parent (plist-get destination :leaf))
@@ -48,8 +47,10 @@ Original entries, arbitrary extension entries and branch navigation stay guarded
          (equal parent leaf))))
 
 (defun pichat-job-conversation-source-p (capture &optional inspection)
-  "Whether CAPTURE names its exact live process, chat and source.
-INSPECTION permits retired authority, never a different process or source."
+  "Return non-nil if CAPTURE still identifies the live destination.
+The runtime process, chat buffer and active source must all match.
+INSPECTION also accepts an invalidated CAPTURE for the same destination;
+it does not authorize sending a prompt."
   (let ((session (plist-get capture :session)) (buffer (plist-get capture :buffer))
         (destination (plist-get capture :destination)))
     (and (or inspection (not (plist-get capture :invalidated))) (pichat-session-p session)
@@ -70,8 +71,8 @@ INSPECTION permits retired authority, never a different process or source."
              (equal (plist-get capture :execution-model) (pichat-job-conversation--model session))))))
 
 (defun pichat-job-conversation-notice-p (capture)
-  "Whether CAPTURE's exact chat/source can still receive a notice or review.
-Unlike live authority, this remains valid after the captured process stops."
+  "Return non-nil if CAPTURE's chat can still show a notice or review.
+The chat and active source must match, but the process may have stopped."
   (let ((session (plist-get capture :session)) (buffer (plist-get capture :buffer))
         (destination (plist-get capture :destination)))
     (and (pichat-session-p session) (buffer-live-p buffer)
@@ -120,7 +121,7 @@ stopped or restarted, or its Pi session source changed."
      (t "Chat's Pi session changed"))))
 
 (defun pichat-job-conversation-unchanged-p (capture)
-  "Whether CAPTURE's input intent and complete canonical history are unchanged."
+  "Return non-nil if CAPTURE's input and canonical history are unchanged."
   (and (pichat-job-conversation-source-p capture)
        (let* ((session (plist-get capture :session))
               (destination (plist-get capture :destination))
@@ -249,7 +250,8 @@ This lightweight availability check does not capture or verify history."
     capture))
 
 (defun pichat-job-conversation-spec (capture prompt)
-  "Capture read-only settings for reviewed PROMPT, never a launch command."
+  "Return the settings for sending PROMPT to the conversation in CAPTURE.
+The settings describe the destination but do not authorize a launch."
   (let ((session (plist-get capture :session)))
     (pichat-job--copy
      (list :title "Scheduled continuation" :instructions prompt
@@ -276,9 +278,11 @@ This lightweight availability check does not capture or verify history."
          (eql 0 (plist-get state :pendingMessageCount)))))
 
 (defun pichat-job-conversation-verify (capture send success failure &optional guard)
-  "Use SEND for fresh entries/state checks, then call SUCCESS or FAILURE.
-SEND accepts (TYPE SUCCESS FAILURE); callbacks receive one response.  The caller
-owns any guard, timeout and stale-invocation handling.  No settings are changed."
+  "Check whether CAPTURE still permits sending in its conversation.
+SEND accepts (TYPE SUCCESS FAILURE) to request current entries and state.
+Call SUCCESS with no arguments or FAILURE with a reason.  GUARD,
+if supplied, must own the destination.  The caller handles timeouts and
+stale callbacks."
   (let ((phase 'entries))
     (cl-labels ((fail (reason)
                   (unless (eq phase 'done)

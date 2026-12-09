@@ -91,7 +91,7 @@
     (nreverse result)))
 
 (defun pichat-artifacts--prefix-at (prefix source position)
-  "Whether PREFIX appears in SOURCE at POSITION."
+  "Return non-nil if PREFIX appears in SOURCE at POSITION."
   (and (<= (+ position (length prefix)) (length source))
        (string= prefix (substring source position (+ position (length prefix))))))
 

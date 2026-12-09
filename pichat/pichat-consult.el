@@ -717,7 +717,7 @@ runtime never marks its own project as current."
     (format "%s%s" status (if position (format "/%s" position) ""))))
 
 (defun pichat-consult--insert-relation-preview (relation subject)
-  "Insert RELATION-to-SUBJECT details into the current preview buffer."
+  "Insert details of RELATION to SUBJECT in the current preview buffer."
   (when relation
     (insert (format "Selected relation: %s of %s\n"
                     (plist-get relation :direction)
@@ -1053,7 +1053,8 @@ entry-loadability claim."
 
 (defun pichat-consult--relation-candidate
     (relation capability subject browse-context)
-  "Return an identity-first Consult candidate for RELATION to SUBJECT."
+  "Return a Consult candidate for RELATION to SUBJECT.
+CAPABILITY supplies archive access and BROWSE-CONTEXT supplies actions."
   (let* ((related (plist-get relation :related-session))
          (record (and related (copy-sequence related)))
          (direction (plist-get relation :direction))
@@ -1142,7 +1143,8 @@ entry-loadability claim."
 
 (defun pichat-consult--read-relations
     (capability subject relations parent-context)
-  "Browse normalized SUBJECT RELATIONS and return to PARENT-CONTEXT on quit."
+  "Browse RELATIONS of SUBJECT using archive CAPABILITY.
+Return to PARENT-CONTEXT on quit."
   (if (null relations)
       (progn
         (message "No parent or direct-child PiChat archive relations were found")
@@ -1404,10 +1406,9 @@ original Consult candidate still carries `consult--candidate'."
 (defun pichat-consult--search
     (capability project &optional initial selection-function selection-only
                 jump-function)
-  "Run Consult archive search for CAPABILITY and selected PROJECT.
-SELECTION-FUNCTION, when non-nil, receives the selected saved FILE and CWD.
-Candidates narrow with `c' (chats) and `j' (job-run sessions); the reader
-starts narrowed to chats when `pichat-sessions-hide-job-sessions' is non-nil."
+  "Search PROJECT using archive CAPABILITY, starting with query INITIAL.
+See `pichat-consult-sessions' for SELECTION-FUNCTION, SELECTION-ONLY and
+JUMP-FUNCTION.  See `pichat-sessions-hide-job-sessions' for initial narrowing."
   (let* ((cwd (plist-get project :cwd))
          (scope-label (or cwd "all projects"))
          (consult-async-split-style 'none)
@@ -1457,11 +1458,10 @@ starts narrowed to chats when `pichat-sessions-hide-job-sessions' is non-nil."
 (defun pichat-consult--run-project-search
     (capability project &optional initial selection-function replay-command
              selection-only jump-function)
-  "Search CAPABILITY in PROJECT through one replayable command.
-INITIAL and SELECTION-FUNCTION are forwarded to `pichat-consult--search'.
-REPLAY-COMMAND, when non-nil, is the command previously made for this exact
-search context.  A new context receives an uninterned interactive command whose
-closure preserves its project and selection policy independently."
+  "Search PROJECT using archive CAPABILITY through a replayable command.
+Forward INITIAL, SELECTION-FUNCTION, SELECTION-ONLY and JUMP-FUNCTION to
+`pichat-consult--search'.  REPLAY-COMMAND, if supplied, is the command
+from an earlier search with the same project and selection policy."
   (unless (pichat-archive-capability-current-p capability)
     (user-error "PiChat archive capability is unavailable or stale"))
   (let ((command replay-command))
@@ -1495,15 +1495,19 @@ closure preserves its project and selection policy independently."
 ;;;###autoload
 (defun pichat-consult-sessions
     (capability &optional initial selection-function selection-only jump-function)
-  "Browse saved sessions through validated archive CAPABILITY.
-Archive projects are loaded first.  Empty search input lists recent sessions;
-name:, text:, and role: fields are translated to conservative FTS expressions.
-When SELECTION-FUNCTION is non-nil, RET passes it the selected saved FILE and
-CWD; otherwise it opens independently.  JUMP-FUNCTION, when supplied by a
-switch browser, receives FILE, CWD and the best loadable entry ID.  `C-c C-r'
-shows relations.  Embark actions depend on the browse context: a switch
-browser offers `j' to switch and jump to Session History, while independent
-browsers offer `o' and plain browsers also offer `s'."
+  "Browse saved sessions using archive CAPABILITY.
+Choose a project, then search its sessions.  INITIAL prefills the search;
+an empty query lists recent sessions.  Use name:, text:, or role: to
+search a specific field.  See `pichat-consult-session-preview-key' to
+preview the selected session.  Use
+\\<pichat-consult-session-minibuffer-map>\\[pichat-consult-show-selected-relations]
+to browse its archive parent and children.
+
+Selecting a session opens it independently unless SELECTION-FUNCTION
+is supplied to receive the selected file and working directory.
+SELECTION-ONLY disables Embark actions that open or switch sessions.
+In a switch browser, JUMP-FUNCTION also receives the entry ID for
+switching and jumping to Session History."
   (unless (pichat-consult-available-p)
     (user-error "PiChat archive search requires Consult and Node.js"))
   (unless (pichat-archive-capability-current-p capability)

@@ -253,14 +253,13 @@ of the same saved session file match.  Reading never starts Jobs execution."
         record))))
 
 (define-derived-mode pichat-sessions-mode pichat-view-mode "PiChat-History"
-  "Inspect entries from the current Pi session file as a tree.
+  "Inspect entries and branches in the current Pi session.
 
-RET jumps to the matching entry in the active chat transcript.  f forks
-in the current chat, C-u f forks in a new chat, v previews, d shows details,
-C clones the active branch, b browses saved sessions, t returns to chat,
-q quits the window,
-and ? describes the complete mode bindings.
-TAB folds branches, F cycles filters, / searches, and g refreshes history."
+Use the commands below to jump to a chat entry, preview a branch or fork
+from a historical prompt.  Browsing saved session files is separate from
+browsing entries in Session History.
+
+\\{pichat-sessions-mode-map}"
   (setq-local revert-buffer-function
               (lambda (&rest _) (pichat-sessions-list-refresh)))
   (setq-local truncate-lines t)
@@ -490,7 +489,7 @@ Only IDs present in NODES are included."
 
 (defun pichat-sessions--ordered-model-ids
     (roots children active-path)
-  "Return iterative active-first preorder from ROOTS and CHILDREN."
+  "Return ROOTS and CHILDREN in preorder, visiting ACTIVE-PATH first."
   (let ((stack (pichat-sessions--active-first roots active-path))
         ordered)
     (while stack
@@ -925,7 +924,7 @@ This works at beginning of line, end of line, and on the terminating newline."
     (and id (gethash id visible) id)))
 
 (defun pichat-sessions--selection-target (model projection selected-id)
-  "Choose a deterministic visible target from MODEL and PROJECTION."
+  "Choose a visible target for SELECTED-ID in MODEL and PROJECTION."
   (or (pichat-sessions--nearest-visible-id model projection selected-id)
       (pichat-sessions--nearest-visible-id
        model projection (plist-get model :leaf-id))
@@ -988,7 +987,8 @@ Restore SELECTED-ID or a deterministic visible fallback and install FOLDED."
 
 (defun pichat-sessions--render-and-install
     (model session selected-id folded)
-  "Project, render, and install MODEL transactionally for SESSION."
+  "Install MODEL for SESSION, keeping FOLDED branches and SELECTED-ID.
+Preserve the old history view if building the new view fails."
   (let* ((projection
           (pichat-sessions--project-visible
            model pichat-sessions--filter pichat-sessions--query folded))
@@ -1157,7 +1157,8 @@ Interactively, an empty query clears the current search."
 
 (defun pichat-sessions--request-current-p
     (buffer session generation source-token)
-  "Return non-nil when a tree callback still owns BUFFER and SESSION."
+  "Return non-nil if BUFFER still awaits SESSION's tree request.
+GENERATION and SOURCE-TOKEN must match that request and source."
   (and (buffer-live-p buffer)
        (with-current-buffer buffer
          (and (= generation pichat-sessions--request-generation)
@@ -1304,7 +1305,7 @@ Optional ACCEPT-P controls whether the requested result may still be installed."
       text)))
 
 (defun pichat-sessions--short-cwd (cwd &optional width)
-  "Return readable CWD shortened by truncating its prefix."
+  "Shorten CWD to WIDTH by truncating its prefix."
   (pichat-sessions--truncate-prefix
    (abbreviate-file-name (directory-file-name (or cwd "")))
    (or width 32)))
@@ -1539,7 +1540,7 @@ affixation."
         (user-error "No active PiChat session"))))
 
 (defun pichat-sessions--apply-session-cwd (session cwd &optional runtime-cwd)
-  "Apply Emacs CWD and optional RUNTIME-CWD without changing owner scope."
+  "Set SESSION's host CWD and optional RUNTIME-CWD without changing its scope."
   (when (and session
              (stringp cwd)
              (not (string-empty-p (string-trim cwd))))
@@ -1560,9 +1561,8 @@ affixation."
       (or (plist-get resolution :path) file))))
 
 (defun pichat-sessions--runtime-file (file &optional session)
-  "Return the Pi runtime path for selected host session FILE.
-Signal a user error rather than sending an uncovered host path when path
-mappings are configured."
+  "Return the runtime path in SESSION for saved session FILE.
+Signal a user error for a host path not covered by configured mappings."
   (let* ((file (pichat-sessions--emacs-file file session))
          (resolution
           (pichat-path-resolve-to-runtime
@@ -1573,7 +1573,7 @@ mappings are configured."
                   file))))
 
 (defun pichat-sessions--host-cwd-resolution (cwd &optional session)
-  "Return strict Emacs resolution for saved runtime CWD, or nil."
+  "Return SESSION's host path resolution for saved runtime CWD, or nil."
   (when (and (stringp cwd) (not (string-empty-p (string-trim cwd))))
     (pichat-path-resolve-from-runtime
      cwd (and session (pichat-session-path-context session)))))
@@ -1671,7 +1671,8 @@ runtime instead of resolving one from the current buffer."
     (file &rest options &key cwd owner-directory owner-scope source-session ready error-callback
           launch-options (readiness 'state-ready) expected-session-id
           (display-function #'pichat-chat-open) quiet)
-  "Open saved session FILE in a newly created independent runtime.
+  "Open saved session FILE in a new independent runtime.
+Keyword OPTIONS control launch, readiness and display.
 CWD is saved runtime metadata.  OWNER-DIRECTORY determines the startup
 location and defaults to the mapped CWD or `default-directory'.  OWNER-SCOPE,
 when non-nil, is the exact immutable (KEY CWD LABEL) owner scope.
@@ -1885,9 +1886,9 @@ When INCLUDE-RECORD is non-nil, also return the exact completion record."
       (if include-record (list file cwd record) (list file cwd)))))
 
 (defun pichat-sessions-selection (file cwd transport &optional record source-session)
-  "Build a detached saved-session selection of FILE and saved CWD.
-TRANSPORT is the browsing target's validated provenance, never inferred
-from display text.  RECORD carries an optional structured browser row."
+  "Return the saved-session selection for FILE and saved CWD.
+TRANSPORT identifies the browsing target.  RECORD supplies the browser
+row, if any, and SOURCE-SESSION identifies the runtime used to browse."
   (unless (and (stringp file) (file-name-absolute-p file)
                (pichat-transport-p transport))
     (user-error "Saved conversation lacks a target-qualified file"))
@@ -1901,10 +1902,10 @@ from display text.  RECORD carries an optional structured browser row."
         :record (and record (copy-tree record t))))
 
 (cl-defun pichat-sessions-select-file (callback &key session basic)
-  "Select a saved conversation without opening or switching any runtime.
-CALLBACK receives a structured transport-qualified selection.  BASIC forces
-built-in completion; otherwise use the archive-backed Consult picker when
-available, falling back to basic completion on discovery failure."
+  "Select a saved session without opening or switching a runtime.
+CALLBACK receives a selection record that identifies the target.  SESSION
+supplies the runtime for archive discovery.  BASIC forces the basic picker; otherwise
+use the archive-backed Consult picker when available."
   (unless (functionp callback) (user-error "No selection callback"))
   (let ((buffer (current-buffer))
         (continued nil))
@@ -1962,11 +1963,10 @@ Integrations may select a project tab before opening the exact runtime."
 (cl-defun pichat-sessions-browse-files-independently
     (&key session owner-directory owner-scope ready error-callback
           display-function basic)
-  "Select a saved file and load it into a new independent runtime.
-Use the archive-backed Consult browser when available, falling back to the
-synchronous JSONL picker.  SESSION is the explicit runtime used for archive
-capability discovery.  BASIC forces the synchronous picker.  Remaining keyword
-arguments are forwarded to `pichat-sessions-open-file-independently'."
+  "Select a saved session and open it independently.
+Use SESSION for archive discovery, or force the basic picker with BASIC.
+Forward OWNER-DIRECTORY, OWNER-SCOPE, READY, ERROR-CALLBACK and
+DISPLAY-FUNCTION to `pichat-sessions-open-file-independently'."
   (interactive)
   (when session
     (pichat-backend-require-capability
@@ -2288,7 +2288,7 @@ it does not depend on the raw tree or `tabulated-list-mode'."
         :tool-call (copy-tree (plist-get node :tool-call))))
 
 (defun pichat-sessions--preview-path (model selected-id)
-  "Return an immutable root-to-SELECTED-ID path copied from MODEL."
+  "Return a copy of MODEL's path from the root to SELECTED-ID."
   (let ((id selected-id)
         (seen (make-hash-table :test #'equal))
         path)

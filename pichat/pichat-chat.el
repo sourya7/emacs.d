@@ -76,8 +76,10 @@ refresh rules."
   :group 'pichat)
 
 (defcustom pichat-chat-ret-sends t
-  "When non-nil, RET sends the prompt and S-RET inserts a newline.
-When nil, C-c C-c sends and RET inserts a newline."
+  "Control whether the ordinary Return key sends the chat draft.
+\\<pichat-chat-mode-map>When non-nil, \\[pichat-chat-ret] sends the draft.
+When nil, it inserts a newline instead.  \\[pichat-chat-send-input]
+sends the draft in either case."
   :type 'boolean
   :group 'pichat)
 
@@ -451,15 +453,20 @@ Markup characters remain visible; this is fontification only."
       record)))
 
 (define-derived-mode pichat-chat-mode text-mode "PiChat"
-  "Major mode for chatting with Pi.
+  "Chat with Pi in the attached runtime.
 
-`C-c C-p' opens Session History for every branch in the current session file;
-it forks into new sessions and does not perform same-file tree navigation.
-`C-c C-b' separately browses saved session files and switches sources.
-`C-c C-r' browses the active persisted session's archived parent and children.
-RET sends the prompt, S-RET inserts a newline, C-c C-k aborts a run, and
-C-c C-y recovers a failed submission.  C-c C-l provides navigation between
-user messages, activity groups, and tool blocks."
+\\<pichat-chat-mode-map>\\[pichat-sessions-list] opens Session History for
+entries and branches in the current Pi session.  To browse other saved
+session files and switch sources, use \\[pichat-sessions-switch-files].
+\\[pichat-sessions-browse-related] browses the current saved session's
+archive parent and children.
+
+See `pichat-chat-ret-sends' for Return behavior.
+\\[pichat-chat-send-input] sends the draft, \\[pichat-chat-abort] aborts a
+run, and \\[pichat-chat-recover-submission] recalls input without
+sending it.
+
+\\{pichat-chat-mode-map}"
   (setq-local pichat-view-display-category 'pichat-chat)
   (setq-local truncate-lines nil truncate-partial-width-windows nil)
   (setq-local bookmark-make-record-function #'pichat-chat--bookmark-make-record)
@@ -855,9 +862,9 @@ staging state for explicit recovery."
     cache))
 
 (defun pichat-chat-commit-staged-empty-restart (session cache)
-  "Commit a verified new empty Pi session after restarting an unwritten one.
-Keep the runtime, chat and unsent draft, but update the source identity and
-retarget compose editors opened for the original empty session."
+  "Commit SESSION's new empty Pi session with entry CACHE.
+Keep the chat and unsent draft, and retarget compose editors opened for
+the previous empty Pi session."
   (let ((staging pichat-chat--restart-staging))
     (unless (and (eq session pichat-chat-session)
                  (eq session (plist-get staging :session))
@@ -1006,8 +1013,7 @@ Creating ownership never displays a window or activates pending dialog requests.
     buffer))
 
 (defun pichat-chat--before-change (beg _end)
-  "Prevent editing transcript/prompt-label text before the current input area.
-Programmatic PiChat rendering binds `pichat-chat--inhibit-edit-guard'."
+  "Reject an edit at BEG outside the draft unless the guard is inhibited."
   (when (and (not pichat-chat--inhibit-edit-guard)
              pichat-chat--input-start
              (< beg (marker-position pichat-chat--input-start)))
@@ -1288,7 +1294,8 @@ SOURCE-GENERATION identifies the source for which the request was sent."
 
 (defun pichat-chat--stats-finish
     (buffer session source-generation token reason previous success response)
-  "Finish BUFFER's stats TOKEN for SESSION.
+  "Finish BUFFER's stats request TOKEN for SESSION.
+SOURCE-GENERATION identifies the source that requested the stats.
 REASON is its lifecycle boundary, PREVIOUS is the old cached usage, SUCCESS is
 non-nil for a successful RPC response, and RESPONSE is the response plist."
   (when (pichat-chat--stats-callback-current-p
@@ -1576,7 +1583,7 @@ When LIVE is non-nil, mark the prefix as the current live prompt."
                              'pichat-live-prompt t))))))
 
 (defun pichat-chat--after-change-style-input (beg end _len)
-  "Keep the editable live prompt styled and track user edits."
+  "Style the changed draft range BEG to END and record the edit."
   (when (and (not pichat-chat--inhibit-edit-guard)
              (pichat-chat--prompt-live-p)
              (>= end (marker-position pichat-chat--input-start)))
@@ -1941,7 +1948,9 @@ Nested calls in another buffer establish an independent transaction."
 
 (defun pichat-chat--clear-queue-before-abort-success
     (buffer session copies response response-session)
-  "Restore RESPONSE's queue in BUFFER, then abort SESSION."
+  "Restore cleared queue RESPONSE in BUFFER, then abort SESSION.
+COPIES supplies local copies of queued content.  Restore only for a
+matching RESPONSE-SESSION."
   (when (and (eq session response-session)
              (buffer-live-p buffer))
     (with-current-buffer buffer
@@ -1952,7 +1961,7 @@ Nested calls in another buffer establish an independent transaction."
 
 (defun pichat-chat--clear-queue-before-abort-failure
     (_buffer session _response response-session)
-  "Abort SESSION when its queue could not be cleared."
+  "Abort SESSION after a queue clear fails for matching RESPONSE-SESSION."
   (when (and (eq session response-session)
              (pichat-backend-session-alive-p session))
     ;; Pi releases before clear_queue remain usable, but cannot restore queued
@@ -2099,7 +2108,7 @@ Signal a user error when thinking control is disabled or unavailable."
 
 (defun pichat-chat--thinking-control-callback-current-p
     (buffer session source-generation)
-  "Return non-nil when captured thinking callback context remains current."
+  "Return non-nil if BUFFER still displays SESSION at SOURCE-GENERATION."
   (and (buffer-live-p buffer)
        (with-current-buffer buffer
          (and (eq session pichat-chat-session)
@@ -2107,7 +2116,9 @@ Signal a user error when thinking control is disabled or unavailable."
 
 (defun pichat-chat--thinking-control-failed
     (buffer session source-generation _response response-session)
-  "Record a failed thinking request when its captured context remains current."
+  "Mark a thinking request as failed in BUFFER if its source still matches.
+SESSION and SOURCE-GENERATION identify the request, and RESPONSE-SESSION
+identifies the runtime that replied."
   (when (and (eq session response-session)
              (pichat-chat--thinking-control-callback-current-p
               buffer session source-generation))
@@ -2117,7 +2128,9 @@ Signal a user error when thinking control is disabled or unavailable."
 
 (defun pichat-chat--thinking-control-refreshed
     (buffer session source-generation _response response-session)
-  "Finish thinking refresh when its captured context remains current."
+  "Clear the thinking error in BUFFER if the request still matches.
+SESSION and SOURCE-GENERATION identify the request, and RESPONSE-SESSION
+identifies the runtime that replied."
   (when (and (eq session response-session)
              (pichat-chat--thinking-control-callback-current-p
               buffer session source-generation))
@@ -2127,7 +2140,9 @@ Signal a user error when thinking control is disabled or unavailable."
 
 (defun pichat-chat--thinking-control-succeeded
     (buffer session source-generation _response response-session)
-  "Refresh state after a successful thinking change in the current context."
+  "Refresh SESSION's state after a thinking change in BUFFER.
+SOURCE-GENERATION must still match the chat, and RESPONSE-SESSION must
+match SESSION."
   (when (and (eq session response-session)
              (pichat-chat--thinking-control-callback-current-p
               buffer session source-generation))
@@ -2243,7 +2258,7 @@ Signal a user error when thinking control is disabled or unavailable."
     (pichat-markdown-fontification-apply-region beg end)))
 
 (defun pichat-chat--tool-views-for-transcript (transcript live-p)
-  "Return pure per-tool render views for TRANSCRIPT."
+  "Return per-tool render views for TRANSCRIPT, provisional if LIVE-P."
   (pichat-chat-tool-ui-views-for-transcript
    transcript live-p pichat-chat--source-generation
    pichat-chat--tool-view-states pichat-chat--live-draft
@@ -2251,7 +2266,9 @@ Signal a user error when thinking control is disabled or unavailable."
 
 (defun pichat-chat--render-tool-text-with-path-context
     (enrichments generation notice-format tool node-key context)
-  "Render TOOL while supplying the owning session path context."
+  "Render TOOL at NODE-KEY using the owning runtime's path context.
+CONTEXT supplies the current tool view.  ENRICHMENTS are keyed by source
+GENERATION, and NOTICE-FORMAT formats output truncation notices."
   (let ((pichat-tool-enrichment-path-context
          (and pichat-chat-session
               (pichat-session-path-context pichat-chat-session))))
@@ -2300,7 +2317,8 @@ Signal a user error when thinking control is disabled or unavailable."
 
 (defun pichat-chat--index-canonical-tools (transcript start end context
                                                       &optional live-p)
-  "Build interactive tool blocks for TRANSCRIPT between START and END."
+  "Index tools in TRANSCRIPT between START and END using render CONTEXT.
+LIVE-P marks the blocks as provisional."
   (let ((pichat-tool-enrichment-path-context
          (and pichat-chat-session
               (pichat-session-path-context pichat-chat-session))))
@@ -3040,7 +3058,7 @@ mutated.  SECOND wins if a transient tool id collides with a canonical id."
     combined))
 
 (defun pichat-chat--live-tool-identities (transcript context)
-  "Return ordered interactive and decorative tool identity for TRANSCRIPT."
+  "Return tool identities in TRANSCRIPT order using render CONTEXT."
   (let (identities)
     (dolist (node (pichat-transcript-nodes transcript))
       (dolist (content (pichat-transcript-node-content node))
@@ -3065,7 +3083,7 @@ mutated.  SECOND wins if a transient tool id collides with a canonical id."
 
 (defun pichat-chat--live-candidate-fingerprint
     (transcript replacement tool-identities)
-  "Return complete visible and interactive identity for a live candidate."
+  "Identify a live TRANSCRIPT by its REPLACEMENT text and TOOL-IDENTITIES."
   (cons
    replacement
    (list pichat-chat--source-generation
@@ -3537,7 +3555,8 @@ Stale generations and events without a tool call id are ignored."
 
 (defun pichat-chat--sync-current-p (generation session source-generation
                                                session-id session-file)
-  "Return non-nil when a synchronization callback is still current."
+  "Return non-nil if GENERATION still identifies SESSION's pending sync.
+SOURCE-GENERATION, SESSION-ID and SESSION-FILE must match its source."
   (and (eq session pichat-chat-session)
        (equal generation pichat-chat--sync-in-flight)
        (= source-generation pichat-chat--source-generation)
@@ -3783,7 +3802,8 @@ ordinary browser opens retain their existing state-ready contract."
 
 ;;;###autoload
 (defun pichat-chat-toggle-skill-at-point (&optional event)
-  "Toggle the skill invocation at point without changing Pi's message."
+  "Toggle the skill invocation at point without changing Pi's message.
+For a mouse invocation, use the position from EVENT."
   (interactive (list (and (listp last-command-event) last-command-event)))
   (when event (posn-set-point (event-end event)))
   (let* ((key (get-text-property (point) 'pichat-skill-key))
@@ -3941,7 +3961,8 @@ IDS lists the affected tool call IDs.  Unrelated blocks stay in place."
 
 ;;;###autoload
 (defun pichat-chat-toggle-activity-at-point (&optional event)
-  "Toggle the activity group header at point without fetching source data."
+  "Toggle the activity group at point.
+For a mouse invocation, use the position from EVENT."
   (interactive (list (and (listp last-command-event) last-command-event)))
   (when event (posn-set-point (event-end event)))
   (let ((block (pichat-chat--activity-at-point)))
@@ -4035,7 +4056,8 @@ IDS lists the affected tool call IDs.  Unrelated blocks stay in place."
 
 ;;;###autoload
 (defun pichat-chat-visit-tool-location (&optional event)
-  "Visit the local file location for the tool call at point."
+  "Visit the local file location for the tool call at point.
+For a mouse invocation, use the position from EVENT."
   (interactive (list (and (listp last-command-event) last-command-event)))
   (pichat-chat--set-point-from-tool-event event)
   (let ((record (pichat-chat--tool-enrichment-at-point)))
@@ -4255,7 +4277,7 @@ Return non-nil only when the projected status value changes."
       t)))
 
 (defun pichat-chat--on-simple-event (session event plist)
-  "Render simple EVENT from PLIST when appropriate."
+  "Render SESSION's simple EVENT with payload PLIST when appropriate."
   (let ((raw (pichat-chat--raw plist)))
     (when (eq event 'queue-update)
       (setq pichat-chat--queue-counts
@@ -4303,7 +4325,7 @@ Return non-nil only when the projected status value changes."
                                   (pichat-render-event-line raw)))))))
 
 (defun pichat-chat--on-agent-start (session event plist)
-  "Start a new stats-coverage window and render agent EVENT from PLIST."
+  "Begin tracking stats for SESSION's agent start EVENT with payload PLIST."
   (setq pichat-chat--stats-run-covered-p nil)
   (pichat-chat-input-agent-start)
   (pichat-chat--on-simple-event session event plist))
@@ -4313,7 +4335,8 @@ Return non-nil only when the projected status value changes."
   (pichat-chat--refresh-stats session 'turn))
 
 (defun pichat-chat--on-agent-settled (session event plist)
-  "Finalize the live preview, prompt, stats, and canonical entries."
+  "Finalize SESSION's live preview and request canonical synchronization.
+EVENT and PLIST are the agent settlement event and payload."
   (cl-incf pichat-chat--settlement-sequence)
   (pichat-chat--on-simple-event session event plist)
   (pichat-chat--preserve-view
@@ -4323,7 +4346,7 @@ Return non-nil only when the projected status value changes."
   (pichat-chat--withdraw-bridge-tool-calls session))
 
 (defun pichat-chat--on-state-changed (session _event _plist)
-  "Update display and source identity after state changes."
+  "Update SESSION's display and source identity after a state change."
   (unless pichat-chat--restart-staging
     (pichat-chat--apply-state-changed session)))
 
@@ -4643,7 +4666,7 @@ not run.  Other extensions' dialogs are untouched."
               (pichat-chat--maybe-start-next-ui-request session))))))))
 
 (defun pichat-chat--maybe-start-next-ui-request (&optional session)
-  "Schedule the next queued dialog when its exact chat is selected."
+  "Schedule SESSION's next queued dialog if its chat is selected."
   (let* ((session (or session pichat-chat-session))
          (raw (car pichat-chat--pending-ui-queue))
          (id (and raw (plist-get raw :id))))
@@ -4937,10 +4960,10 @@ Reading does not move point or window point in TARGET's buffer."
     (buffer-substring-no-properties pichat-chat--input-start (point-max))))
 
 (defun pichat-chat-draft-replace (target text &optional point-offset)
-  "Replace TARGET's unsent draft with TEXT and return its final point.
-Optional POINT-OFFSET locates point within TEXT.  No submission or attachment
-mutation occurs.  Like the existing compose setter, this is not a rollback
-transaction for an injected insertion failure (W04 is won't-do)."
+  "Replace TARGET's unsent draft with TEXT and return the new point.
+POINT-OFFSET, if supplied, positions point within TEXT.  The draft stays
+unsent and attachments stay unchanged.  If insertion fails, the draft
+may be partially changed."
   (pichat-chat-draft--require-current target)
   (with-current-buffer (pichat-chat-draft-target-buffer target)
     (pichat-chat--set-input-text text)

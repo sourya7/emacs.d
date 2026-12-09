@@ -542,7 +542,7 @@ Construction rejection is presented by the shared view, never a runtime notice."
 
 (defun pichat-session-manager--preview-callback-current-p
     (session generation token)
-  "Return non-nil when preview callback context is still current."
+  "Return non-nil if SESSION, GENERATION and TOKEN match the preview."
   (and (= generation pichat-session-manager--preview-generation)
        (equal token (pichat-session-manager--preview-source-token session))
        (equal (pichat-session-runtime-id session)
@@ -1071,24 +1071,16 @@ SESSION defaults to the runtime at point."
 
 (define-derived-mode pichat-session-manager-mode tabulated-list-mode
   "PiChat-Runtimes"
-  "Manage every retained PiChat RPC runtime from one global buffer.
+  "Manage retained PiChat runtimes from one global buffer.
 
-a opens the Actions menu.  RET opens the exact selected runtime's chat.
-C-o toggles a bounded active-branch preview which follows the selected row.
-n starts an independent runtime in a known project or manually chosen directory;
-N uses the selected owner scope; + opens the full launch menu; b loads a saved
-source into a new runtime.  k stops, d forgets a stopped runtime, e names a
-session, m makes a live runtime the scope default, D shows diagnostics,
-g refreshes, and q buries this buffer.
-Killing this buffer never stops or forgets a runtime.
+\\<pichat-session-manager-mode-map>\\[pichat-session-manager-actions] opens
+Actions for the selected runtime.  \\[pichat-session-manager-open-chat]
+opens its chat without changing its active source.
+\\[pichat-session-manager-toggle-preview] toggles an active-branch preview
+that follows the selected row.  Killing the manager buffer does not stop
+or forget runtimes.
 
-With Evil (`pichat-evil-setup'), Evil's Normal-state keys shadow the plain
-bindings above, so the same actions use state-specific keys: g a opens
-Actions, RET opens the chat, z v toggles the preview, g c starts a project
-runtime, g C uses the selected owner scope, g L opens the launch menu, g b
-loads a saved source, g k stops, g d forgets, r names, g m makes the scope
-default, g D shows diagnostics, g r refreshes, and q buries this buffer.  Vim
-navigation (h/j/k/l, w/b/e, gg/G, C-o) stays usable in this buffer."
+\\{pichat-session-manager-mode-map}"
   (setq-local default-directory
               (file-name-as-directory
                (expand-file-name

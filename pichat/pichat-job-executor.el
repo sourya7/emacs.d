@@ -19,15 +19,16 @@
 
 (defgroup pichat-jobs nil "Reviewed background and existing-conversation jobs." :group 'pichat)
 (defcustom pichat-jobs-max-concurrency 3
-  "Maximum admitted job attempts, including uncertain executions."
+  "Maximum number of job runs that can hold a slot at once.
+Uncertain job runs keep their slots until released."
   :type 'natnum :group 'pichat-jobs)
 (defcustom pichat-jobs-queue-limit 20
-  "Maximum queued attempts, shared by manual, scheduled and lifecycle submissions."
+  "Maximum number of job runs waiting to start.
+Manual, scheduled and after-run submissions share this queue."
   :type 'natnum :group 'pichat-jobs)
 (defcustom pichat-jobs-max-chain-runs 8
   "Maximum runs in a run chain before job tools may not start another.
-Runs you start from Jobs (Run job, Repeat, Continue work) are never refused.
-The default fits three review rounds of a worker and a reviewer, plus spares."
+This limit does not apply to Run job, Repeat or Continue work in Jobs."
   :type 'natnum :group 'pichat-jobs)
 (defcustom pichat-jobs-max-notified-runs 8
   "Maximum job runs a chat may start between two of the user's messages.
@@ -294,7 +295,7 @@ Retire its original timer before hooks or startup can process nested events."
 
 (defun pichat-job-executor--conversation-dispatch (executor id expected &optional run-now)
   "Consume EXPECTED conversation ID using live authority in EXECUTOR.
-RUN-NOW authorizes early consumption, not a new attempt or conversation."
+RUN-NOW dispatches the same scheduled continuation before its due time."
   (let* ((store (pichat-job-executor-store executor))
          (run (pichat-job-record store 'runs id))
          (capture (gethash id (pichat-job-executor-conversations executor))))
@@ -460,7 +461,7 @@ it instead of the generic process exit or ended runtime."
     (plist-get record :summary)))
 
 (defun pichat-job-executor--failed (execution reason)
-  "Handle a control failure with REASON, not as successful completion.
+  "Handle a control failure in EXECUTION with REASON.
 Before submission, a refused extension replaces REASON."
   (when (pichat-job-executor--owned-p execution)
     (cond
@@ -622,7 +623,7 @@ shown in a window is kept; its runtime is forgotten when it is killed."
                                                      "Job control request failed"))))))))
 
 (defun pichat-job-executor--ready (execution response)
-  "Validate initial state RESPONSE, disable retry/compaction, then submit work."
+  "Prepare EXECUTION to submit work after checking initial state RESPONSE."
   (let* ((session (pichat-job-execution-session execution))
          (data (plist-get response :data))
          (model (plist-get data :model))
@@ -788,7 +789,7 @@ last response stays empty.  No domain success is inferred from prose."
       (error (pichat-job-executor--uncertain execution (error-message-string err))))))
 
 (defun pichat-job-executor--conversation-forget (executor id)
-  "Retire live authority for ID, without stopping or changing its runtime."
+  "Revoke EXECUTOR's permission to send continuation ID without stopping Pi."
   (when-let* ((capture (gethash id (pichat-job-executor-conversations executor))))
     (setf (plist-get capture :invalidated) t)
     (remhash id (pichat-job-executor-conversations executor))
@@ -799,7 +800,7 @@ last response stays empty.  No domain success is inferred from prose."
         (remove-hook 'kill-buffer-hook (plist-get capture :kill-hook) t)))))
 
 (defvar-local pichat-job-executor--continuation-notice nil
-  "Source-qualified last invalidated attempt for explicit review/rescheduling.")
+  "Last invalidated scheduled continuation available to review or reschedule.")
 
 (defun pichat-job-executor--conversation-clear-notice ()
   "Discard source-qualified feedback and actions in the current chat."
@@ -808,7 +809,7 @@ last response stays empty.  No domain success is inferred from prose."
     (error (pichat-chat--set-status-state 'scheduled-continuation nil))))
 
 (defun pichat-job-executor--conversation-notice (executor id capture)
-  "Notify only CAPTURE's still-owned source, without selecting its chat."
+  "Show EXECUTOR's notice for ID in CAPTURE's chat without selecting it."
   (when (and capture (not (plist-get capture :notified))
              (pichat-job-conversation-notice-p capture))
     (setf (plist-get capture :notified) t)
@@ -826,7 +827,8 @@ last response stays empty.  No domain success is inferred from prose."
       (error nil))))
 
 (defun pichat-job-executor--conversation-invalidated (executor id reason &optional evidence)
-  "Persist ID's loss of authority before allowing any later callback to send."
+  "Record why continuation ID in EXECUTOR can no longer send.
+REASON is the explanation and EVIDENCE describes what changed."
   (let* ((capture (gethash id (pichat-job-executor-conversations executor)))
          (store (pichat-job-executor-store executor))
          (run (pichat-job-record store 'runs id))
@@ -860,7 +862,7 @@ last response stays empty.  No domain success is inferred from prose."
          (pichat-job-executor--changed executor))))))
 
 (defun pichat-job-executor--conversation-observe (executor id capture)
-  "Observe changes to CAPTURE while pending, without locking ordinary chat use."
+  "Watch CAPTURE for changes while continuation ID waits in EXECUTOR."
   (let* ((session (plist-get capture :session))
          (handler
           (lambda (_session event payload)
@@ -958,7 +960,7 @@ error only reaches FAILURE as a report; a quit propagates."
      failure)))
 
 (defun pichat-job-executor--conversation-start (executor run)
-  "Borrow RUN's captured runtime only after durable ordinary admission."
+  "Start admitted continuation RUN in its existing runtime for EXECUTOR."
   (let* ((id (plist-get run :id))
          (capture (gethash id (pichat-job-executor-conversations executor)))
          (session (plist-get capture :session))
@@ -1102,7 +1104,7 @@ error only reaches FAILURE as a report; a quit propagates."
       (funcall cancel))))
 
 (defun pichat-job-executor--launch-wait-p (executor run)
-  "Return non-nil and arrange a fresh pump if RUN's target is busy."
+  "Return non-nil if RUN's target is busy and arrange to retry in EXECUTOR."
   (unless (pichat-job-conversation-p run)
     (let* ((id (plist-get run :id))
            (data (plist-get (plist-get (plist-get run :spec) :configuration)
@@ -1278,8 +1280,9 @@ run for which `pichat-job-executor-run-session' returns SESSION."
           (plist-get latest :id)))))
 
 (defun pichat-job-executor-recheck-exit (executor id callback)
-  "Recheck exact SSH Pi exit for uncertain ID; call CALLBACK (SUCCESS REASON).
-Never releases the slot: Pi exit does not prove tool descendants stopped."
+  "Recheck whether the SSH runtime for uncertain job run ID in EXECUTOR exited.
+Call CALLBACK with (SUCCESS REASON).  Do not release the slot: runtime
+exit does not establish that its tool processes have stopped."
   (let* ((execution (gethash id (pichat-job-executor-contexts executor)))
          (session (and execution (pichat-job-execution-session execution)))
          (process (and execution (pichat-job-execution-process execution))))
@@ -1296,8 +1299,9 @@ Never releases the slot: Pi exit does not prove tool descendants stopped."
        (funcall callback success reason)))))
 
 (defun pichat-job-executor-resolve (executor id acknowledgement)
-  "Release uncertain ID after explicit human inspection ACKNOWLEDGEMENT.
-Do not stop or resume remote work; preserve that this is not verified shutdown."
+  "Release uncertain job run ID's slot in EXECUTOR after inspection.
+ACKNOWLEDGEMENT is the user's inspection note.  This does not stop or
+resume remote work or confirm that it has stopped."
   (unless (equal (plist-get (pichat-job-record (pichat-job-executor-store executor)
                                                'runs id) :state) "uncertain")
     (user-error "Only uncertain executions can be manually resolved"))

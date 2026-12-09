@@ -41,7 +41,9 @@
       (concat provider "/" id))))
 
 (defun pichat-reconfigure-effective-model (configuration)
-  "Return CONFIGURATION's override, explicitly selected preset model or active model."
+  "Return the effective model for CONFIGURATION.
+Prefer the override, then the explicitly selected preset model, then the
+active model."
   (or (plist-get configuration :model-override)
       (plist-get configuration :preset-model)
       (plist-get configuration :model)))
@@ -602,10 +604,10 @@ may also fail or write nothing.  No new branch or conversation is allowed."
                              ;; set_model may append one recalculated thinking
                              ;; level immediately after its model entry.
                              (progn (setq model-written nil) t)
-                           (setq writes (cl-member-if
+                           (setq writes (seq-drop-while
                                          (lambda (write)
                                            (cl-loop for (key value) on write by #'cddr
-                                                    always (equal value (plist-get entry key))))
+                                                    thereis (not (equal value (plist-get entry key)))))
                                          writes)
                                  model-written (equal (plist-get entry :type) "model_change"))
                            (when writes (pop writes) t)))))
@@ -684,7 +686,8 @@ or the active leaf is historical, because Pi reload cannot restore it."
 Call CALLBACK with (BLOCKERS RESULT), where RESULT is a plist containing
 raw :state, :source-kind (`saved' or `unwritten') and, when safe, :baseline,
 the entry cache later reloads are verified against.  BLOCKERS is nil only
-when the source and state are safe for the next stage.  This never stops Pi or changes its configuration.
+when the source and state are safe for the next stage.  This never stops
+Pi or changes its configuration.
 An operation must recheck the origin and state before stopping the process."
   (let ((session (plist-get origin :session))
         (timer nil)
@@ -1162,8 +1165,9 @@ Only recovery may pass ALLOW-STOPPED for an already-confirmed stopped runtime."
           (pichat-reconfigure--prepare-shutdown operation nil #'begin))))))
 
 (defun pichat-reconfigure-restart (origin requested callback)
-  "Restart ORIGIN with REQUESTED preset, Tools, extensions and model; call CALLBACK.
-CALLBACK receives (SUCCESS REASON).  Post-stop failures retain the canonical
+  "Restart ORIGIN with the REQUESTED configuration.
+REQUESTED specifies the preset, Tools, extensions and model.  CALLBACK
+receives (SUCCESS REASON).  Post-stop failures retain the canonical
 snapshot and both captured configuration choices for recovery.  An unwritten,
 verified conversation-free source starts a new Pi session with a new ID.
 The launcher enters this operation only after explicit confirmation."
@@ -1242,9 +1246,9 @@ Copying retires any late callbacks owned by the previous attempt."
 (defun pichat-reconfigure-recover (session choice callback)
   "Recover failed SESSION by retrying REQUESTED or restoring PREVIOUS config.
 CHOICE is `retry' or `restore'; CALLBACK receives (SUCCESS REASON).  The
-original saved source (or unwritten empty source) and retained canonical snapshot
-are revalidated before stopping any failed replacement process.  Never load a
-second writer while the failed process remains live."
+original saved source (or unwritten empty source) and retained canonical
+snapshot are revalidated before stopping any failed replacement process.
+Never load a second writer while the failed process remains live."
   (let* ((failed (pichat-session-restart-operation session))
          (buffer (plist-get failed :chat))
          (origin (plist-get failed :origin))

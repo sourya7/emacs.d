@@ -144,7 +144,7 @@ from final newlines or redisplay edge cases."
 
 (defvar pichat-chat-source-reset-hook nil
   "Hook run in the owning chat after its source generation is reset.
-Source-qualified integrations should discard presentation and stale actions here.")
+Discard source-specific presentation and stale actions from this hook.")
 
 (defvar-local pichat-chat--handlers nil
   "Session event handlers installed by this chat buffer.")
@@ -496,8 +496,8 @@ sending it.
             #'pichat-chat--slash-command-capf nil t)
   (add-hook 'post-command-hook
             #'pichat-chat--maybe-start-next-ui-request nil t)
-  (add-hook 'focus-in-hook
-            #'pichat-chat--maybe-start-next-ui-request nil t)
+  (add-function :after (local 'after-focus-change-function)
+                #'pichat-chat--resume-ui-on-focus)
   (setq-local pichat-chat--prompt-start (make-marker))
   (setq-local pichat-chat--input-start (make-marker))
   (setq-local pichat-chat--entry-cache nil)
@@ -4668,6 +4668,11 @@ not run.  Other extensions' dialogs are untouched."
                 (setq pichat-chat--active-ui-request nil))
               (pichat-chat--update-pending-ui-count)
               (pichat-chat--maybe-start-next-ui-request session))))))))
+
+(defun pichat-chat--resume-ui-on-focus ()
+  "Schedule queued dialogs when the selected frame gains focus."
+  (when (eq (frame-focus-state (selected-frame)) t)
+    (pichat-chat--maybe-start-next-ui-request)))
 
 (defun pichat-chat--maybe-start-next-ui-request (&optional session)
   "Schedule SESSION's next queued dialog if its chat is selected."

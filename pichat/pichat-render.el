@@ -375,6 +375,9 @@ Return nil for partial blocks or ambiguous trailing content."
             (list name (substring text body-start close)
                   (unless (string-empty-p tail) (substring tail 2)))))))))
 
+(declare-function pichat-chat-toggle-skill-at-point "pichat-chat" (&optional event))
+(declare-function pichat-chat-copy-skill-at-point "pichat-chat" ())
+
 (defvar pichat-render-skill-header-map
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "RET") #'pichat-chat-toggle-skill-at-point)

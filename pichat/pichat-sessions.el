@@ -1904,8 +1904,8 @@ row, if any, and SOURCE-SESSION identifies the runtime used to browse."
 (cl-defun pichat-sessions-select-file (callback &key session basic)
   "Select a saved session without opening or switching a runtime.
 CALLBACK receives a selection record that identifies the target.  SESSION
-supplies the runtime for archive discovery.  BASIC forces the basic picker; otherwise
-use the archive-backed Consult picker when available."
+supplies the runtime for archive discovery.  BASIC forces the basic
+picker; otherwise use the archive-backed Consult picker when available."
   (unless (functionp callback) (user-error "No selection callback"))
   (let ((buffer (current-buffer))
         (continued nil))

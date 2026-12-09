@@ -911,9 +911,9 @@ and SUBJECT describe a relation-picker target when present."
 (defun pichat-consult-load-session (candidate)
   "Load the full saved session represented by CANDIDATE.
 When CANDIDATE belongs to a browser with a contextual selection function,
-call that function with the saved FILE and CWD instead of mutating the active
-runtime.  Without a contextual selection function, open FILE in an independent runtime
-owned by its saved working directory rather than replacing an active source."
+call that function with the saved session file and working directory.
+Otherwise open the file in an independent runtime owned by the saved
+working directory rather than replacing an active source."
   (interactive "sSession: ")
   (let* ((record (pichat-consult--loadable-record candidate))
          (selection-function (pichat-consult--selection-function candidate))

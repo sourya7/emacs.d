@@ -9,6 +9,13 @@
 (require 'pichat-buffer-name)
 (require 'browse-url)
 
+(defvar embark-keymap-alist)
+(defvar embark-default-action-overrides)
+(declare-function markdown-get-lang-mode "markdown-mode" (lang))
+(declare-function markdown-mode "markdown-mode" ())
+(declare-function markdown-table-at-point-p "markdown-mode" ())
+(declare-function markdown-table-align "markdown-mode" ())
+
 (defvar pichat-artifacts-preview-mode-map
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "q") #'quit-window)

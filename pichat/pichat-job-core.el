@@ -1334,9 +1334,10 @@ signals an error without changing STORE.  No runtime is launched."
 (defun pichat-job-advance (store id attempt state &optional details queue-limit)
   "Record an executor-owned transition of ID with ATTEMPT in STORE to STATE.
 Stale/duplicate transitions return nil.  DETAILS may contain :runtime-id,
-:session-file, :reason, :result, :execution-model and :invalidation.  Finishing additionally requires
-:safe-to-release t from the executor, not an agent-produced outcome.  Completed
-or needs-review results require the settling state and :synchronized t.
+:session-file, :reason, :result, :execution-model and :invalidation.
+Finishing also requires :safe-to-release t from the executor, not an
+agent-produced outcome.  Completed or needs-review results require the
+settling state and :synchronized t.
 Uncertainty cannot be cleared by a late callback; reconciliation is separate.
 QUEUE-LIMIT bounds follow-up enqueueing in this same transaction (default 20)."
   (let* ((data (pichat-job--copy (pichat-job-store-data store)))

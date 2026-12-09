@@ -24,9 +24,9 @@
 The run continues after this limit, but the resulting file is incomplete."
   :type 'integer :group 'pichat-artifact-runner)
 (defcustom pichat-artifact-runner-output-directory nil
-  "Directory for published output files, or nil for the runtime's temporary directory.
-SSH sessions default to remote /tmp.  An override must be accessible to the
-owning Pi runtime through its captured path mappings."
+  "Directory for published output files.
+Nil uses the runtime's temporary directory (remote /tmp for SSH runtimes).
+An override must be accessible to the runtime through its path mappings."
   :type '(choice (const :tag "Runtime temporary directory" nil) directory)
   :group 'pichat-artifact-runner)
 (defcustom pichat-artifact-runner-publication-timeout 30

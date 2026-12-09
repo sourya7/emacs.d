@@ -9,6 +9,7 @@
 (require 'subr-x)
 (require 'pichat-backend)
 (require 'pichat-attachments)
+(require 'pichat-session)
 
 (defvar pichat-chat-session)
 (defvar pichat-chat--source-generation)

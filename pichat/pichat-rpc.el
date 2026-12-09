@@ -75,6 +75,8 @@ such as a job run's Continue in chat, since `--model' would replace that model."
                     (file-name-directory (or load-file-name buffer-file-name)))
   "Bundled PiChat bridge, loaded automatically when Emacs tools are selected.")
 
+(defvar pichat-rpc-command)
+
 (defun pichat-rpc--bridge-configured-p ()
   "Return non-nil if configured Pi arguments load a PiChat bridge."
   (cl-some (lambda (arg) (and (stringp arg) (string-match-p "pichat-bridge" arg)))
@@ -422,6 +424,8 @@ Do not dispatch callbacks into a replacement process."
 (defvar pichat-rpc--internal-request nil
   "Non-nil for an owned startup-control request, not conversation input.")
 
+(declare-function pichat-mcp-launch-command "pichat-mcp-launch" (session argv &optional current-p))
+(declare-function pichat-mcp-launch-startup-extensions "pichat-mcp-launch" (snapshot argv))
 (declare-function pichat-tool-runtime-prepare "pichat-tool-runtime" (session names &optional skill-file))
 (declare-function pichat-tool-runtime-begin "pichat-tool-runtime" (session &optional callback))
 (declare-function pichat-tool-runtime-dispose "pichat-tool-runtime" (session))

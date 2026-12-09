@@ -342,8 +342,16 @@
               (with-current-buffer buffer
                 (should (= 1 pichat-chat--pending-ui-count)))
               (switch-to-buffer buffer)
-              (with-current-buffer buffer
-                (pichat-chat--maybe-start-next-ui-request session))
+              (setq callback nil)
+              (let (focused)
+                (cl-letf (((symbol-function 'frame-focus-state)
+                           (lambda (&optional _frame) focused)))
+                  (funcall after-focus-change-function)
+                  (should-not callback)
+                  (setq focused t)
+                  (funcall after-focus-change-function)))
+              (should callback)
+              (should-not prompts)
               (apply callback callback-args)
               (should (equal '("Approve: Proceed? ") prompts))
               (should (equal '(("racy-dialog" t)) responses))

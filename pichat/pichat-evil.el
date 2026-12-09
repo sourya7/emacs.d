@@ -15,6 +15,8 @@
 (require 'pichat-chat-diagnostics)
 (require 'pichat-session-manager)
 
+(declare-function pichat-job-new "pichat-jobs" ())
+(declare-function pichat-job-definitions "pichat-job-definition-ui" (&optional project-root))
 (defvar pichat-job-definitions-mode-map)
 (defvar pichat-job-definition-ui-mode-map)
 (defvar pichat-job-definition-inspector-mode-map)
@@ -52,6 +54,7 @@
 
 (declare-function evil-forward-word-begin "evil-commands" (count &optional bigword))
 (declare-function evil-next-line "evil-commands" (&optional count))
+(declare-function evil-yank "evil-commands" (beg end type register yank-handler))
 (declare-function evil-get-command-properties "evil-common" (command))
 (declare-function evil-set-command-properties "evil-common" (command &rest properties))
 

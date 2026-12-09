@@ -2,7 +2,8 @@
 
 ;;; Commentary:
 
-;; MVP chat UI using a plain Emacs buffer and Pi RPC events.
+;; Own the chat buffer and apply runtime events to its transcript and prompt.
+;; Coordinate source changes, input and presentation through the chat modules.
 
 ;;; Code:
 
@@ -4617,9 +4618,12 @@ not run.  Other extensions' dialogs are untouched."
         ("confirm"
          (pichat-chat--complete-ui-request
           session id method
-          (yes-or-no-p (format "%s: %s "
-                               (or (plist-get raw :title) "Pi asks")
-                               (or (plist-get raw :message) "Confirm?")))))
+          (yes-or-no-p
+           (format "%s: %s? "
+                   (or (plist-get raw :title) "Pi asks")
+                   (string-remove-suffix
+                    "?" (string-trim-right
+                         (or (plist-get raw :message) "Confirm")))))))
         ("input"
          (pichat-chat--complete-ui-request
           session id method

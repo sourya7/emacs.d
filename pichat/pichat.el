@@ -675,7 +675,7 @@ CONTINUE receives the expanded SPEC; the launch does not report which
 tools that added.  A failed probe cancels the launch with a message."
   (pcase-let* ((`(,scope . ,transport) (pichat--launch-destination profile directory))
                (model (plist-get profile :model)))
-    (message "Discovering tools for preset %s..." (plist-get spec :name))
+    (message "Discovering tools for preset %s" (plist-get spec :name))
     (pichat--expand-preset-all
      spec (nth 1 scope) transport (and (stringp model) model)
      (pichat-presets-load-extensions spec (plist-get profile :extensions))
@@ -708,7 +708,7 @@ On success call CONTINUE with no arguments."
                                               preset)))))
     (when (and pichat-rpc-command (eq (pichat-transport-kind transport) 'local))
       (user-error "Preset MCP tools cannot be selected through a complete Pi command wrapper"))
-    (message "Checking preset MCP tools for %s..." (pichat-transport-label transport))
+    (message "Checking preset MCP tools for %s" (pichat-transport-label transport))
     (pichat-mcp-discovery-start
      transport runtime-cwd executable
      (lambda (servers errors)
@@ -1041,7 +1041,7 @@ Call CALLBACK with the resulting model list."
          (stdout (generate-new-buffer " *PiChat model list*"))
          (stderr (generate-new-buffer " *PiChat model list errors*"))
          (command (pichat--model-list-command search transport)))
-    (message "Fetching available Pi models...")
+    (message "Fetching available Pi models")
     (condition-case err
         (let ((process-environment (pichat-pi-process-environment)))
           (pichat-transport-make-process

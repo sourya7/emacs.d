@@ -462,7 +462,7 @@ runtime never marks its own project as current."
       (unless (member role '("user" "assistant"))
         (user-error "Unsupported role: %s" role)))
     (when (and roles (null free) (null texts))
-      (user-error "role: requires free text or text: search terms"))
+      (user-error "Add free text or a text: search term when using role:"))
     (list :query (pichat-consult--fts-expression free)
           :name-query (pichat-consult--fts-expression names)
           :text-query (pichat-consult--fts-expression texts)
@@ -1000,7 +1000,7 @@ entry-loadability claim."
   "Return the validated archive relation candidate limit."
   (unless (and (integerp pichat-consult-relations-limit)
                (<= 1 pichat-consult-relations-limit 200))
-    (user-error "pichat-consult-relations-limit must be between 1 and 200"))
+    (user-error "Set pichat-consult-relations-limit to an integer between 1 and 200"))
   pichat-consult-relations-limit)
 
 (defun pichat-consult--relation-annotation (candidate)

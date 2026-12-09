@@ -1,5 +1,10 @@
 ;;; pichat-mcp-discovery.el --- Discover Pi MCP tools asynchronously -*- lexical-binding: t; -*-
 
+;;; Commentary:
+
+;; Query Pi asynchronously for MCP servers and tools through the target's
+;; transport.  Return normalized catalogue data to launch and Tools callers.
+
 ;;; Code:
 
 (require 'json)

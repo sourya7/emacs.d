@@ -112,7 +112,7 @@
 (defun pichat-response-view--markdown-to-html (markdown)
   "Convert MARKDOWN to an HTML fragment using `markdown-mode'."
   (unless (require 'markdown-mode nil t)
-    (user-error "markdown-mode is unavailable"))
+    (user-error "Install markdown-mode to view the rendered response"))
   (let ((output (generate-new-buffer " *PiChat Markdown HTML*")))
     (unwind-protect
         (with-temp-buffer

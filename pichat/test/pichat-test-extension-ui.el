@@ -317,8 +317,7 @@
     (let ((pichat-chat-stop-session-on-kill nil)
           (other (generate-new-buffer " *pichat-race-target*"))
           buffer callback callback-args
-          (reader-calls 0)
-          responses)
+          prompts responses)
       (unwind-protect
           (progn
             (setq buffer (pichat-chat-open session))
@@ -327,7 +326,7 @@
                          (setq callback function callback-args args)
                          'deferred))
                       ((symbol-function 'yes-or-no-p)
-                       (lambda (&rest _args) (cl-incf reader-calls) t))
+                       (lambda (prompt) (push prompt prompts) t))
                       ((symbol-function 'pichat-rpc-extension-ui-confirm)
                        (lambda (_session id value)
                          (push (list id value) responses))))
@@ -339,14 +338,14 @@
               (should callback)
               (switch-to-buffer other)
               (apply callback callback-args)
-              (should (= 0 reader-calls))
+              (should-not prompts)
               (with-current-buffer buffer
                 (should (= 1 pichat-chat--pending-ui-count)))
               (switch-to-buffer buffer)
               (with-current-buffer buffer
                 (pichat-chat--maybe-start-next-ui-request session))
               (apply callback callback-args)
-              (should (= 1 reader-calls))
+              (should (equal '("Approve: Proceed? ") prompts))
               (should (equal '(("racy-dialog" t)) responses))
               (with-current-buffer buffer
                 (should (zerop pichat-chat--pending-ui-count)))))
@@ -377,7 +376,7 @@
 (ert-deftest pichat-extension-ui-serializes-multiple-requests-in-arrival-order ()
   (pichat-test-with-unit-session (session proc)
     (let ((pichat-chat-stop-session-on-kill nil)
-          buffer callback callback-args responses)
+          buffer callback callback-args prompts responses)
       (unwind-protect
           (progn
             (setq buffer (pichat-chat-open session))
@@ -385,7 +384,8 @@
                        (lambda (_delay _repeat function &rest args)
                          (setq callback function callback-args args)
                          'deferred))
-                      ((symbol-function 'yes-or-no-p) (lambda (&rest _args) t))
+                      ((symbol-function 'yes-or-no-p)
+                       (lambda (prompt) (push prompt prompts) t))
                       ((symbol-function 'pichat-rpc-extension-ui-confirm)
                        (lambda (_session id _value) (push id responses))))
               (with-current-buffer buffer
@@ -394,13 +394,16 @@
                  '(:raw (:id "first" :method "confirm")))
                 (pichat-chat--on-extension-ui-request
                  session 'extension-ui-request
-                 '(:raw (:id "second" :method "confirm")))
+                 '(:raw (:id "second" :method "confirm"
+                         :title "Approve" :message "Proceed")))
                 (should (= 2 pichat-chat--pending-ui-count)))
               (apply callback callback-args)
               (with-current-buffer buffer
                 (should (= 1 pichat-chat--pending-ui-count)))
               (apply callback callback-args)
               (should (equal '("first" "second") (nreverse responses)))
+              (should (equal '("Pi asks: Confirm? " "Approve: Proceed? ")
+                             (nreverse prompts)))
               (with-current-buffer buffer
                 (should (zerop pichat-chat--pending-ui-count)))))
         (when (buffer-live-p buffer) (kill-buffer buffer))))))

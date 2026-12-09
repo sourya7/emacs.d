@@ -1,5 +1,10 @@
 ;;; pichat-presets.el --- Launch-time Pi tool and prompt presets -*- lexical-binding: t; -*-
 
+;;; Commentary:
+
+;; Define and resolve presets for runtime startup.  The launcher and Jobs
+;; use presets to choose tools, extensions, system prompts and models.
+
 ;;; Code:
 
 (require 'cl-lib)

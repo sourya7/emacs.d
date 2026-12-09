@@ -2,8 +2,7 @@
 
 ;;; Commentary:
 
-;; Pi-independent state containers for canonical and live transcripts.  The
-;; first implementation slice defines the authoritative session-entry cache;
+;; Define backend-independent state for the canonical transcript and live tail.
 ;; Pi schema interpretation lives in `pichat-pi'.
 
 ;;; Code:

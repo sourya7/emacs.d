@@ -149,7 +149,7 @@ Only the private preview buffer is changed; the captured source stays exact."
                   (goto-char (point-min))
                   (font-lock-ensure)
                   (unless (markdown-table-at-point-p)
-                    (error "markdown-mode does not recognize this table"))
+                    (error "Markdown mode does not recognize this table"))
                   (markdown-table-align))
               (error
                (let ((inhibit-read-only t))

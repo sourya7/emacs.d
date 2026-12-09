@@ -211,7 +211,7 @@
   "Return PARAMS input text, or nil when absent; bounds are checked by the job."
   (let ((input (plist-get params :input)))
     (unless (or (null input) (stringp input))
-      (user-error "input must be a string"))
+      (user-error "Pass input as a string"))
     input))
 
 (defun pichat-job-tools--caller-run (owner)
@@ -225,23 +225,25 @@
         (seconds (plist-get params :interval_seconds)))
     (pcase kind
       ("none"
-       (when (or start seconds) (user-error "kind none takes no start or interval_seconds"))
+       (when (or start seconds)
+         (user-error "Omit start and interval_seconds when kind is none"))
        nil)
       ((or "once" "interval")
        (unless (and (integerp start) (pichat-job-schedule-instant-p start))
-         (user-error "start must be a whole Unix time in seconds"))
+         (user-error "Pass start as a whole Unix time in seconds"))
        (if (equal kind "once")
            (progn
-             (when seconds (user-error "kind once takes no interval_seconds"))
+             (when seconds
+               (user-error "Omit interval_seconds when kind is once"))
              (unless (> start (float-time))
                (user-error "Choose a future start for a one-time schedule"))
              (list :kind "once" :start start))
          (unless (and (integerp seconds) (>= seconds pichat-job-tools-min-interval))
-           (user-error "interval_seconds must be a whole number of at least %d"
+           (user-error "Pass interval_seconds as a whole number of at least %d"
                        pichat-job-tools-min-interval))
          (pichat-job-schedule-validate-rule
           (list :kind "interval" :start start :seconds seconds))))
-      (_ (user-error "kind must be once, interval or none")))))
+      (_ (user-error "Set kind to once, interval or none")))))
 
 ;;; Operations
 
@@ -293,7 +295,8 @@ Every check runs before the first store change, so an error changes nothing."
     ;; after the save would leave working timing switched off.
     (cond
      ((and kind-p (null rule))
-      (unless (eq enabled 'absent) (user-error "kind none takes no enabled flag")))
+      (unless (eq enabled 'absent)
+        (user-error "Omit enabled when kind is none")))
      (kind-p
       (when (eq enabled 'absent) (setq enabled t)))
      ((eq enabled 'absent)

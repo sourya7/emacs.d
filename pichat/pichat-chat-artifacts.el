@@ -1,6 +1,7 @@
 ;;; pichat-chat-artifacts.el --- Settled chat artifact adapter -*- lexical-binding: t; -*-
 ;;; Commentary:
-;; Loaded after pichat-chat to avoid circular dependencies.
+;; Expose settled chat artifacts as actions on assistant prose.  Resolve the
+;; chat context and pass artifacts to the shared copying and runner commands.
 ;;; Code:
 (require 'pichat-chat)
 (require 'pichat-artifacts)

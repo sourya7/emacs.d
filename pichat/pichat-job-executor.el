@@ -1,11 +1,9 @@
 ;;; pichat-job-executor.el --- Owned and borrowed job execution -*- lexical-binding: t; -*-
 
 ;;; Commentary:
-;; Native timers submit through ordinary durable admission; no plan adapter.
-;; All execution callbacks belong to one attempt, process
-;; generation and source.  Acknowledging a prompt is not completion.  Only an
-;; agent-settled boundary followed by authoritative transcript/state verification
-;; can release ordinary work.  Uncertainty keeps its global slot and never retries.
+;; Coordinate runtime execution and timer wakeups for Jobs.  Timers submit
+;; through the same durable admission as manual runs.  The executor verifies
+;; settlement before releasing a job slot; uncertain job runs keep their slot.
 
 ;;; Code:
 (require 'pichat-job-launch)

@@ -1,5 +1,10 @@
 ;;; pichat-mcp-launch.el --- Resolve MCP access for a runtime -*- lexical-binding: t; -*-
 
+;;; Commentary:
+
+;; Resolve a runtime's MCP selection into startup arguments.  Use discovery
+;; results to check the selection before starting Pi.
+
 ;;; Code:
 
 (require 'pichat-mcp-discovery)

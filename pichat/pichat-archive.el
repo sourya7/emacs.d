@@ -760,7 +760,7 @@ a single delivered chunk and transport/OS buffers are not allocation limits."
     ('session (mapcar #'pichat-archive-normalize-session-row objects))
     ('session-info
      (unless (= (length objects) 1)
-       (error "session-info returned %d records" (length objects)))
+       (error "Archive session-info returned %d records" (length objects)))
      (pichat-archive-normalize-session-info (car objects)))
     ('relations (mapcar #'pichat-archive-normalize-relation objects))
     (_ (error "Cannot normalize archive operation %S" operation))))

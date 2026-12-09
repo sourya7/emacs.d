@@ -1,5 +1,10 @@
 ;;; pichat-tool-picker.el --- Preset-aware Tools Transient -*- lexical-binding: t; -*-
 
+;;; Commentary:
+
+;; Edit the Tools selection for a launch or reconfiguration draft.  Group
+;; built-in, extension, MCP and Emacs-defined tools for selection in Transient.
+
 ;;; Code:
 
 (require 'cl-lib)

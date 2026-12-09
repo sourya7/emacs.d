@@ -2,9 +2,8 @@
 
 ;;; Commentary:
 
-;; Presentation definitions shared by chat and read-only transcript views.
-;; Public names and the customization group are retained for compatibility.
-;; This module owns no buffer state and does not load chat orchestration.
+;; Define shared faces and display options for chats and read-only views.
+;; The views own their own buffer state.
 
 ;;; Code:
 

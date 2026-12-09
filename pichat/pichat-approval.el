@@ -1,5 +1,10 @@
 ;;; pichat-approval.el --- Approval policies for PiChat Emacs tools -*- lexical-binding: t; -*-
 
+;;; Commentary:
+
+;; Store and resolve approval rules for Emacs-defined tools.  Tool callers
+;; use the policy to decide whether a call can proceed or needs a prompt.
+
 ;;; Code:
 
 (require 'cl-lib)

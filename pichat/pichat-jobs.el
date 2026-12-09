@@ -1,8 +1,8 @@
 ;;; pichat-jobs.el --- Job composition and inspection -*- lexical-binding: t; -*-
 
 ;;; Commentary:
-;; Saved definitions, manual attempts and native timing share one executor.
-;; Schedule controls belong to saved details; there is no plan adapter.
+;; Present saved jobs and job runs, with a composer for job definitions.
+;; The Jobs view delegates execution and timing to the job executor.
 ;; Saving, running, inspecting and manual uncertainty resolution are distinct.
 
 ;;; Code:

@@ -1,5 +1,11 @@
 ;;; pichat-tools.el --- Emacs-defined tools for PiChat -*- lexical-binding: t; -*-
 
+;;; Commentary:
+
+;; Register Emacs-defined tools and encode their definitions for the bridge.
+;; Dispatch bridge calls to the tools selected for a runtime, with approval
+;; policy for mutating calls.
+
 ;;; Code:
 
 (require 'cl-lib)
@@ -249,7 +255,7 @@ MINIMUM defaults to 0."
   (let ((value (if (plist-member params key) (plist-get params key) default))
         (minimum (or minimum 0)))
     (unless (and (integerp value) (<= minimum value maximum))
-      (user-error "%s must be an integer from %d to %d"
+      (user-error "Pass %s as an integer from %d to %d"
                   (substring (symbol-name key) 1) minimum maximum))
     value))
 
@@ -260,13 +266,13 @@ The bridge decodes JSON false and null as nil, so both mean false here."
     (pcase (plist-get params key)
       ('t t)
       ((or 'nil :false :json-false) nil)
-      (_ (user-error "%s must be true or false" (substring (symbol-name key) 1))))))
+      (_ (user-error "Pass %s as true or false" (substring (symbol-name key) 1))))))
 
 (defun pichat-tools-id-param (params key what)
   "Return PARAMS KEY as a validated record ID string described as WHAT."
   (let ((id (plist-get params key)))
     (unless (and (stringp id) (string-match-p "\\`[A-Za-z0-9_-]\\{1,128\\}\\'" id))
-      (user-error "%s must be %s string" (substring (symbol-name key) 1) what))
+      (user-error "Pass %s as %s string" (substring (symbol-name key) 1) what))
     id))
 
 (defun pichat-tools-display-text (value &optional limit)

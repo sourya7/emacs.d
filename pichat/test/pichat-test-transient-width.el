@@ -17,7 +17,6 @@
 (require 'pichat-jobs)
 (require 'pichat-job-definition-ui)
 (require 'pichat-job-tools)
-(require 'pichat-tool-picker)
 
 (defconst pichat-test-transient-width-columns 42
   "Frame width of the narrowest known terminal (iPhone, portrait).")
@@ -212,43 +211,6 @@
             (pichat-job-definition-import)
             (pichat-test-transient-width--check
              'pichat-job-definition-menu session "— Create" "s Save")))))))
-
-(ert-deftest pichat-transient-width-tool-pickers-fit-narrow-frame ()
-  (pichat-test-with-clean-state
-    (pichat-job-tools-register)
-    (let ((pichat-tool-picker--state
-           (list :preset (pichat-presets-resolve 'manual)
-                 :baseline '("read" "bash" "edit" "write")
-                 :draft '(:builtins ("read") :mcp nil :extensions nil
-                          :emacs ("pichat_job_run_now" "pichat_gone_tool"))
-                 :discovery (pichat-tool-discovery-draft-create
-                             :status 'ready
-                             :tools '((:name "subagent" :eligible t
-                                       :description "Delegate a task to a child agent with its own context")
-                                      (:name "hidden" :description "Hidden" :eligible nil)))
-                 :loaded t :page 0 :server "github" :transport pichat-transport-local
-                 :emacs-catalogue (pichat-tools-catalogue) :emacs-group "Jobs"
-                 :servers (list (list :name "github" :state "connected"
-                                      :tools (list (list :name "search_repositories"
-                                                         :exposure "direct" :eligible t)
-                                                   (list :name "create_issue"
-                                                         :exposure "proxy" :eligible nil))))))
-          (pichat-bridge-extension-file "/bridge.ts"))
-      (pichat-test-transient-width--check
-       'pichat-tool-picker nil "\\[✓\\] read" "\\[ \\] subagent — Delegate"
-       "hidden (unavailable)" "github (connected, 0/2)"
-       "^Not loaded, skipped: pichat_gone_tool" "Jobs (1/6) →" "a All eligible")
-      (pichat-test-transient-width--check
-       'pichat-tool-picker-server nil "search_repositories (direct)"
-       "create_issue (proxy, unavailable)")
-      (pichat-test-transient-width--check
-       'pichat-tool-picker-emacs-group nil "^Jobs: 1/6 selected$"
-       "does not approve" "\\[✓\\] pichat_job_run_now (approval)"
-       "pichat_job_run_cancel (approval)" "pichat_jobs_list — List")
-      (setf (plist-get pichat-tool-picker--state :transport)
-            (pichat-transport-resolve "/ssh:devbox:/tmp/" nil))
-      (pichat-test-transient-width--check
-       'pichat-tool-picker nil "^Emacs-defined tools (not over SSH)$"))))
 
 (ert-deftest pichat-transient-width-launcher-shows-added-extension-count ()
   (with-temp-buffer

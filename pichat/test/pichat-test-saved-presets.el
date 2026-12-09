@@ -725,30 +725,29 @@ Reopening the launcher records its (ARGS . SCOPE) in `staged'."
         (should (string-match-p "c Save preset as…" (buffer-string)))
         (should (string-match-p "m Model provider/model" (buffer-string)))))))
 
-;;; Tools picker, launch validation, reconfiguration and jobs
+;;; Tools list, launch validation, reconfiguration and jobs
 
 (ert-deftest pichat-saved-presets-picker-reset-restores-mcp-baseline ()
   (pichat-test-with-presets
     (pichat-make-preset 'web :tools '("read" "grep") :mcp '(("probe" . "search")))
-    (let* ((preset (pichat-presets-resolve 'web))
-           (pichat-tool-picker--state
-            (list :preset preset :baseline '("read" "grep")
-                  :draft (copy-tree (pichat-tool-selection-resolve preset))
-                  :loaded t :servers (pichat-test-saved-presets--server "search")
-                  :discovery (pichat-tool-discovery-draft-create :status 'ready)))
-           result)
-      (should (equal '(("probe" . "search"))
-                     (plist-get (pichat-tool-picker--selection) :mcp)))
-      (pichat-tool-picker-none)
-      (pichat-tool-picker-reset)
-      (should (equal '(("probe" . "search"))
-                     (plist-get (pichat-tool-picker--selection) :mcp)))
-      (should (equal '("read" "grep") (plist-get (pichat-tool-picker--selection) :builtins)))
-      ;; Clearing MCP is a customization that stays empty.
-      (pichat-tool-picker--toggle :mcp '("probe" . "search"))
-      (setf (plist-get pichat-tool-picker--state :callback)
-            (lambda (selection) (setq result selection)))
-      (pichat-tool-picker-apply)
+    (let ((preset (pichat-presets-resolve 'web))
+          result)
+      (pichat-test-with-tool-picker
+          (list :preset preset :baseline '("read" "grep")
+                :draft (copy-tree (pichat-tool-selection-resolve preset))
+                :loaded t :servers (pichat-test-saved-presets--server "search")
+                :discovery (pichat-tool-discovery-draft-create :status 'ready)
+                :callback (lambda (selection) (setq result selection)))
+        (should (equal '(("probe" . "search"))
+                       (plist-get (pichat-tool-picker--selection) :mcp)))
+        (pichat-tool-picker-unmark-all)
+        (pichat-tool-picker-reset)
+        (should (equal '(("probe" . "search"))
+                       (plist-get (pichat-tool-picker--selection) :mcp)))
+        (should (equal '("read" "grep") (plist-get (pichat-tool-picker--selection) :builtins)))
+        ;; Clearing MCP is a customization that stays empty.
+        (pichat-test-tool-picker-mark '(mcp "probe" . "search") 'unmark)
+        (pichat-tool-picker-apply))
       (should (plist-member result :mcp))
       (should-not (plist-get result :mcp))
       (should (member "--no-mcp" (pichat-tool-selection-args

@@ -117,8 +117,8 @@ Keep the real transport entry point so any ownership it provides is exercised."
   "Exercise ACTION with MCP completion and helper staging at a controlled seam."
   (ert-info ((format "Picker action: %s" action))
       (let* ((transport (pichat-test-ssh-boundary--target))
-             (pichat-tool-picker--state nil)
              (pichat-pi-default-args nil)
+             (picker nil)
              (complete-mcp nil)
              (proc nil)
              (staging nil)
@@ -137,13 +137,14 @@ Keep the real transport entry point so any ownership it provides is exercised."
                          (when staging (setq copy-overlapped 'stderr-teardown)))
                      (setq in-sentinel nil)))))
              (open-picker ()
-               (pichat-tool-picker-open
-                '(:name "fixture" :tools ("read")) nil
-                "/ssh:fixture.invalid:/project/" transport "pi" #'ignore)))
-          (cl-letf (((symbol-function 'transient-setup) #'ignore)
-                    ((symbol-function 'pichat-tool-picker--refresh-display) #'ignore)
-                    ((symbol-function 'pichat-tool-picker--refresh-children) #'ignore)
-                    ((symbol-function 'pichat-transport-make-process)
+               (setq picker (pichat-tool-picker-open
+                           '(:name "fixture" :tools ("read")) nil
+                           "/ssh:fixture.invalid:/project/" transport "pi" #'ignore)))
+             (close-picker ()
+               (when (buffer-live-p picker)
+                 (with-current-buffer picker (pichat-tool-picker--take-callback))
+                 (kill-buffer picker))))
+          (cl-letf (((symbol-function 'pichat-transport-make-process)
                      (lambda (_target _cwd &rest args)
                        (should (equal (plist-get args :command) '("pi" "mcp" "list" "--json")))
                        (setq proc (make-process :name "pichat-fake-mcp" :noquery t
@@ -173,20 +174,20 @@ Keep the real transport entry point so any ownership it provides is exercised."
                   (complete)
                   (when (eq action 'reopen)
                     ;; Close after MCP completion but before owned staging.
-                    (pichat-tool-picker--abandoned)
+                    (close-picker)
                     (open-picker)
                     (accept-process-output nil 0.02)
                     (should (= staged 0))
                     (complete))
                   (pichat-test-wait-until (lambda () (= 1 staged)) 1 "Tools staging")
-                  (should (plist-get pichat-tool-picker--state :loaded))
+                  (should (plist-get (buffer-local-value 'pichat-tool-picker--state picker) :loaded))
                   (when (eq action 'refresh)
                     (setq copy-overlapped nil)
-                    (pichat-tool-picker-refresh)
+                    (with-current-buffer picker (pichat-tool-picker-refresh))
                     (complete)
                     (pichat-test-wait-until (lambda () (= 2 staged)) 1 "refreshed Tools staging"))
                   (should-not copy-overlapped))
-              (pichat-tool-picker--abandoned)
+              (close-picker)
               (when (and proc (process-live-p proc)) (delete-process proc))))))))
 
 (ert-deftest pichat-ssh-boundary-picker-open-excludes-mcp-stderr-teardown ()

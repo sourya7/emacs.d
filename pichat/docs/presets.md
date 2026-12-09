@@ -75,26 +75,34 @@ they started with.
 
 ## Choosing tools
 
-`x Tools` in the launcher shows every tool the runtime could have, grouped as
-**Built-in**, **Extension tools** (per extension), **MCP** (per server) and
-**Emacs-defined tools** (per group). The preset's choices start checked.
+`x Tools` in the launcher opens a list of every tool the runtime could have,
+in sections for **Built-in tools**, **Extension tools** (grouped per
+extension), **MCP servers** (grouped per server) and **Emacs-defined tools**
+(grouped as defined). The preset's choices start marked. Section headings
+show discovery progress and errors, and group headings show how many of their
+tools are marked.
 
-| Key       | Does                                 |
-|-----------|--------------------------------------|
-| `RET`     | apply to the launch or restart draft |
-| `q`       | cancel                               |
-| `d`       | reset to the preset                  |
-| `r`       | discover tools again                 |
-| `a` / `n` | select all eligible / none           |
-| `[` / `]` | page through long lists              |
+| Key             | Does                                           |
+|-----------------|------------------------------------------------|
+| `m` / `u`       | mark / unmark the tool, option or group        |
+| `t`             | toggle the mark at point                       |
+| `M` / `U`       | mark all eligible tools / unmark all           |
+| `R`             | reset to the preset                            |
+| `r`             | discover tools again                           |
+| `RET`           | apply to the launch, restart or job draft      |
+| `q` / `C-c C-k` | discard and return without applying            |
 
-- Opening a group (`e1`, `x1`, …) shows its tools; `a` and `n` there apply to
-  that group, and `RET` or `q` returns.
-- Pass-through presets such as `standard` cannot use the picker.
+Killing the list buffer also discards.
+
+- Marking a heading marks the eligible tools under it; unmarking it unmarks
+  them all. `M` leaves Emacs-defined tools alone.
+- Lines are cut at the window edge; `C-h .` shows a row's whole description.
+- Pass-through presets such as `standard` cannot use the list.
 - Selections are exact tool names. Tools registered later are not added,
-  except for an extension group with **Include future tools**.
-- The picker configures a new runtime or a restart; it never changes a
-  running process.
+  except for an extension with **Include future tools** marked.
+- The list configures a new runtime, a restart or a job; it never changes a
+  running process. Discovery stops when the list is applied, discarded or
+  killed.
 
 **Discovery runs extension code.** To list tools, PiChat starts a temporary
 Pi process with the same target, directory, prompts and extensions, without
@@ -169,10 +177,10 @@ a later version adds:
 
 Pi needs exact names, so launching such a preset from the launcher runs
 discovery first; a failed discovery cancels the launch. Other starts, such as
-jobs, refuse it unless the tools were chosen in `x Tools`. In the picker, `*`
-on an extension's page toggles **Include future tools**.
+jobs, refuse it unless the tools were chosen in `x Tools`. In the Tools list,
+mark **Include future tools** under the extension.
 
-Checked tools are enabled and verified when the runtime starts; a missing one
+Marked tools are enabled and verified when the runtime starts; a missing one
 fails the start. PiChat does not re-enable tools that an extension later
 disables.
 
@@ -198,7 +206,7 @@ Killing the list buffer also cancels.
 - **Recent** keeps the last three specs in `pichat-recent-extensions`.
 - **Discovered** lists what Pi loads by itself. Extensions with only hooks do
   not appear there or in `x Tools`, though they do load.
-- Their tools still need checking in `x Tools` for explicit-tool presets.
+- Their tools still need marking in `x Tools` for explicit-tool presets.
 - On SSH targets, specs are passed to the remote Pi unchanged: paths are on
   the remote host, and packages install there.
 

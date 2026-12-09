@@ -15,14 +15,37 @@
 (defvar-local pichat-marked-list-markable-p #'identity
   "Predicate called with the row ID to decide if it can be marked.")
 
+(defvar-local pichat-marked-list-mark-function nil
+  "Function that marks rows whose marks the derived mode computes, or nil.
+It is called with the row ID and non-nil to mark the row or nil to unmark
+it, and then updates `pichat-marked-list-selection' and the display.  When
+nil, marking only changes `pichat-marked-list-selection'.")
+
 (defun pichat-marked-list--put-tag ()
   "Show the current row's selection tag."
   (tabulated-list-put-tag
    (if (member (tabulated-list-get-id) pichat-marked-list-selection) "*" " ")))
 
 (defun pichat-marked-list-print ()
-  "Print the entries and restore point and the selection tags."
-  (tabulated-list-print t)
+  "Print the entries and restore point and the selection tags.
+Every window showing the list keeps its row, also when another window
+or the minibuffer is selected while the entries change."
+  (let ((rows (mapcar (lambda (window)
+                        (save-excursion
+                          (goto-char (window-point window))
+                          (list window (tabulated-list-get-id) (current-column))))
+                      (get-buffer-window-list (current-buffer) nil t))))
+    (tabulated-list-print t)
+    ;; Reprinting collapses the point of windows that are not selected.
+    (pcase-dolist (`(,window ,id ,column) rows)
+      (when (and id (not (eq window (selected-window))))
+        (save-excursion
+          (goto-char (point-min))
+          (while (and (not (eobp)) (not (equal id (tabulated-list-get-id))))
+            (forward-line 1))
+          (unless (eobp)
+            (move-to-column column)
+            (set-window-point window (point)))))))
   (save-excursion
     (goto-char (point-min))
     (while (not (eobp))
@@ -32,16 +55,20 @@
 
 (defun pichat-marked-list--set (operation)
   "Set the mark at point according to OPERATION."
-  (let ((id (tabulated-list-get-id)))
+  (let* ((id (tabulated-list-get-id))
+         (marked (member id pichat-marked-list-selection))
+         (mark (pcase operation ('mark t) ('unmark nil) (_ (not marked)))))
     (unless (and id (funcall pichat-marked-list-markable-p id))
       (user-error "Move to a selectable row first"))
-    (if (or (eq operation 'mark)
-            (and (eq operation 'toggle)
-                 (not (member id pichat-marked-list-selection))))
-        (unless (member id pichat-marked-list-selection)
-          (push id pichat-marked-list-selection))
-      (setq pichat-marked-list-selection (remove id pichat-marked-list-selection)))
-    (pichat-marked-list--put-tag)))
+    (cond
+     (pichat-marked-list-mark-function
+      (funcall pichat-marked-list-mark-function id mark))
+     (mark
+      (unless marked (push id pichat-marked-list-selection))
+      (pichat-marked-list--put-tag))
+     (t
+      (setq pichat-marked-list-selection (remove id pichat-marked-list-selection))
+      (pichat-marked-list--put-tag)))))
 
 (defun pichat-marked-list-mark ()
   "Select the row at point."

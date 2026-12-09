@@ -13,8 +13,8 @@ runtimes cannot use it.
 Defining a tool makes it selectable, not available. Each runtime offers only
 the tools selected for it; the default is none.
 
-- In the launcher's `x Tools`, open a group under **Emacs-defined tools**
-  (`x1`, `x2`, …) and check tools, or `a`/`n` for all or none.
+- In the launcher's `x Tools`, mark tools under **Emacs-defined tools**, or
+  mark a group's heading for all of its tools.
 - Or give an explicit-tool preset a baseline:
 
   ```elisp

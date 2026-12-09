@@ -51,50 +51,52 @@ Remove any popup buffer left behind by the menu."
        (unwind-protect (progn ,@body)
          (pichat-test-transient--exit)))))
 
-(defmacro pichat-test-with-tool-picker-state (&rest body)
-  "Run BODY with a minimal Tools picker draft and no discovery.
-Any menu left open is closed first: its exit hook clears the picker state."
+(transient-define-prefix pichat-test-pichat-menu ()
+  "Stand-in for a PiChat menu with groups side by side."
+  :class pichat-transient-prefix
+  [["Selection" ("a" "All" ignore) ("n" "None" ignore)]
+   ["Action" ("RET" "Apply" ignore) ("o" "Open" pichat-test-pichat-submenu)]])
+
+(transient-define-prefix pichat-test-pichat-submenu ()
+  "Stand-in for a PiChat submenu with groups side by side."
+  :class pichat-transient-prefix
+  [["Selection" ("a" "All in group" ignore) ("n" "None in group" ignore)]
+   ["Action" ("RET" "Done" ignore)]])
+
+(defmacro pichat-test-with-closed-menus (&rest body)
+  "Run BODY after closing any menu left open."
   (declare (indent 0))
   `(progn
      (pichat-test-transient--exit)
-     (let ((pichat-tool-picker--state
-            (list :preset (list :name 'test :tools '("read" "bash"))
-                  :baseline '("read" "bash")
-                  :draft (list :builtins '("read") :mcp nil :extensions nil :emacs nil)
-                  :discovery nil :servers nil :loaded t :page 0
-                  :emacs-catalogue nil :emacs-group nil)))
-       ,@body)))
+     ,@body))
 
 (ert-deftest pichat-transient-narrow-frame-stacks-pichat-menu-groups ()
-  (pichat-test-with-tool-picker-state
+  (pichat-test-with-closed-menus
     (pichat-test-with-frame-width 42
-      (transient-setup 'pichat-tool-picker)
-      (should (string-match-p "Built-in tools" (pichat-test-transient--text)))
+      (transient-setup 'pichat-test-pichat-menu)
       (should (string-match-p "Selection" (pichat-test-transient--text)))
       (should-not (pichat-test-transient--same-line-p "Selection" "Action"))
-      ;; A group entry opens the sub-picker in place; it stays stacked.
-      (setf (plist-get pichat-tool-picker--state :emacs-group) "Jobs")
-      (transient-setup 'pichat-tool-picker-emacs-group)
-      (should (eq 'pichat-tool-picker-emacs-group (oref transient--prefix command)))
+      ;; A submenu opens in place; it stays stacked.
+      (transient-setup 'pichat-test-pichat-submenu)
+      (should (eq 'pichat-test-pichat-submenu (oref transient--prefix command)))
       (should (string-match-p "All in group" (pichat-test-transient--text)))
       (should-not (pichat-test-transient--same-line-p "Selection" "Action")))))
 
 (ert-deftest pichat-transient-wide-frame-keeps-pichat-menu-columns ()
-  (pichat-test-with-tool-picker-state
+  (pichat-test-with-closed-menus
     ;; The threshold itself (the Fold 6's 80 columns) keeps the columns.
     (dolist (width '(120 80))
       (pichat-test-with-frame-width width
-        (transient-setup 'pichat-tool-picker)
+        (transient-setup 'pichat-test-pichat-menu)
         (should (pichat-test-transient--same-line-p "Selection" "Action"))
-        (setf (plist-get pichat-tool-picker--state :emacs-group) "Jobs")
-        (transient-setup 'pichat-tool-picker-emacs-group)
+        (transient-setup 'pichat-test-pichat-submenu)
         (should (pichat-test-transient--same-line-p "Selection" "Action"))))))
 
 (ert-deftest pichat-transient-width-option-zero-keeps-columns ()
-  (pichat-test-with-tool-picker-state
+  (pichat-test-with-closed-menus
     (let ((pichat-transient-single-column-width 0))
       (pichat-test-with-frame-width 42
-        (transient-setup 'pichat-tool-picker)
+        (transient-setup 'pichat-test-pichat-menu)
         (should (pichat-test-transient--same-line-p "Selection" "Action"))))))
 
 (ert-deftest pichat-transient-other-menus-keep-columns-at-any-width ()
@@ -104,9 +106,9 @@ Any menu left open is closed first: its exit hook clears the picker state."
       (transient-setup 'pichat-test-foreign-menu)
       (should (pichat-test-transient--same-line-p "Left" "Right"))))
   ;; The active prefix owns layout even when both menus reuse the popup.
-  (pichat-test-with-tool-picker-state
+  (pichat-test-with-closed-menus
     (pichat-test-with-frame-width 42
-      (transient-setup 'pichat-tool-picker)
+      (transient-setup 'pichat-test-pichat-menu)
       (should-not (pichat-test-transient--same-line-p "Selection" "Action"))
       (let ((popup (get-buffer transient--buffer-name)))
         (transient-setup 'pichat-test-foreign-menu)
@@ -115,17 +117,17 @@ Any menu left open is closed first: its exit hook clears the picker state."
   (should-not transient-force-single-column))
 
 (ert-deftest pichat-transient-respects-global-single-column-setting ()
-  (pichat-test-with-tool-picker-state
+  (pichat-test-with-closed-menus
     (let ((transient-force-single-column t))
       (pichat-test-with-frame-width 120
-        (transient-setup 'pichat-tool-picker)
+        (transient-setup 'pichat-test-pichat-menu)
         (should-not (pichat-test-transient--same-line-p "Selection" "Action"))))))
 
 (ert-deftest pichat-transient-respects-disabled-menu-navigation ()
-  (pichat-test-with-tool-picker-state
+  (pichat-test-with-closed-menus
     (let ((transient-enable-menu-navigation nil))
       (pichat-test-with-frame-width 42
-        (transient-setup 'pichat-tool-picker)
+        (transient-setup 'pichat-test-pichat-menu)
         (should-not (command-remapping 'transient-forward-button))
         (should-not (command-remapping 'transient-backward-button))))))
 
@@ -168,19 +170,18 @@ START is `last' (the last entry) or `first' (the first entry)."
 (ert-deftest pichat-transient-entry-navigation-stops-at-menu-ends ()
   ;; A swipe in a phone terminal sends <down>/<up>; wrapping to the other
   ;; end looked like the view resetting to the top.  At any width.
-  (pichat-test-with-tool-picker-state
+  (pichat-test-with-closed-menus
     (dolist (width '(42 120))
       (pichat-test-with-frame-width width
-        (transient-setup 'pichat-tool-picker)
+        (transient-setup 'pichat-test-pichat-menu)
         (pcase-let ((`(,first ,last ,min ,max) (pichat-test-transient--entry-bounds)))
           (should (< first last))
           (should (= max (pichat-test-transient--move [down] 'last)))
           (should (= min (pichat-test-transient--move [up] 'first)))
           (should (< first (pichat-test-transient--move [down] 'first)))
           (should (> last (pichat-test-transient--move [up] 'last))))
-        ;; In-place sub-pickers share the buffer and the behavior.
-        (setf (plist-get pichat-tool-picker--state :emacs-group) "Jobs")
-        (transient-setup 'pichat-tool-picker-emacs-group)
+        ;; In-place submenus share the buffer and the behavior.
+        (transient-setup 'pichat-test-pichat-submenu)
         (should (= (nth 3 (pichat-test-transient--entry-bounds))
                    (pichat-test-transient--move [down] 'last)))))))
 
@@ -195,9 +196,9 @@ Navigation echo is forced on, as with `force-verbose'."
     count))
 
 (ert-deftest pichat-transient-entry-navigation-echoes-only-outside-pichat ()
-  (pichat-test-with-tool-picker-state
+  (pichat-test-with-closed-menus
     (pichat-test-with-frame-width 42
-      (transient-setup 'pichat-tool-picker)
+      (transient-setup 'pichat-test-pichat-menu)
       (should (= 0 (pichat-test-transient--echo-count [down])))
       (should (= 0 (pichat-test-transient--echo-count [up])))
       (pichat-test-transient--exit)
@@ -205,9 +206,9 @@ Navigation echo is forced on, as with `force-verbose'."
       (should (= 1 (pichat-test-transient--echo-count [down]))))))
 
 (ert-deftest pichat-transient-other-menus-keep-wrapping-navigation ()
-  (pichat-test-with-tool-picker-state
+  (pichat-test-with-closed-menus
     (pichat-test-with-frame-width 42
-      (transient-setup 'pichat-tool-picker)
+      (transient-setup 'pichat-test-pichat-menu)
       (transient-setup 'pichat-test-foreign-menu)
       (pcase-let ((`(,first ,last . ,_) (pichat-test-transient--entry-bounds)))
         (should (= first (pichat-test-transient--move [down] 'last)))

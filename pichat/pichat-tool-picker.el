@@ -1,98 +1,42 @@
-;;; pichat-tool-picker.el --- Preset-aware Tools Transient -*- lexical-binding: t; -*-
+;;; pichat-tool-picker.el --- Tools list for launch drafts -*- lexical-binding: t; -*-
 
 ;;; Commentary:
 
-;; Edit the Tools selection for a launch or reconfiguration draft.  Group
-;; built-in, extension, MCP and Emacs-defined tools for selection in Transient.
+;; Edit the Tools selection of a launch, restart or job draft in a marked
+;; list.  Rows are grouped as built-in, extension, MCP and Emacs-defined
+;; tools, and marking a heading marks the eligible tools under it.  The
+;; list owns the discovery it starts: applying, cancelling or killing it
+;; stops that discovery, and the owner's callback receives the result.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'transient)
-(require 'pichat-transient)
+(require 'pichat-buffer-name)
+(require 'pichat-marked-list)
 (require 'pichat-tool-selection)
 (require 'pichat-mcp-discovery)
 (require 'pichat-tool-discovery)
 (require 'pichat-path)
 (require 'pichat-tools)
+(require 'pichat-view)
 
-(defvar pichat-tool-picker--state nil
-  "Draft of the currently open Tools picker.")
-(defconst pichat-tool-picker--keys
-  (mapcar #'char-to-string (string-to-list "1234567890bcfghijklmopstuvwxyz")))
-(defconst pichat-tool-picker--server-keys
-  (mapcar #'char-to-string (string-to-list "ABCDEFGHIJKLMNOPQRSTUVWXYZ")))
-(defconst pichat-tool-picker--page-size 20)
-
-(defconst pichat-tool-picker--prefixes
-  '(pichat-tool-picker pichat-tool-picker-server pichat-tool-picker-emacs-group
-    pichat-tool-picker-extension-group)
-  "Transient prefixes owned by the Tools picker.")
-
-(defun pichat-tool-picker--refresh-display ()
-  "Redisplay the current picker."
-  (when (and transient--prefix
-             (memq (oref transient--prefix command) pichat-tool-picker--prefixes))
-    (transient--redisplay)))
-
-(defun pichat-tool-picker--refresh-children ()
-  "Rebuild visible dynamic choices."
-  (when (and transient--prefix
-             (memq (oref transient--prefix command) pichat-tool-picker--prefixes))
-    (transient-setup (oref transient--prefix command) nil nil
-                     :scope (oref transient--prefix scope))))
-
-(defun pichat-tool-picker--description (checked label)
-  "Return checkbox LABEL for CHECKED."
-  (format "[%s] %s" (if checked "✓" " ") label))
-
-(defun pichat-tool-picker--with-description (key head description)
-  "Return HEAD, then as much of DESCRIPTION as fits after KEY in the frame.
-HEAD carries the checkbox, name and state; the description is only a
-reminder, so it is dropped when too little room is left for it."
-  (let ((room (- (frame-width) 1 (+ 2 (string-width key)) (string-width head) 3)))
-    (if (< room 8) head
-      (concat head " — " (truncate-string-to-width description room nil nil "…")))))
+(defvar-local pichat-tool-picker--state nil
+  "Draft owned by the current Tools list.")
 
 (defun pichat-tool-picker--selection ()
   "Return the current Tools draft."
   (plist-get pichat-tool-picker--state :draft))
 
+(defun pichat-tool-picker--redisplay ()
+  "Reprint the current buffer if it is a Tools list."
+  (when (derived-mode-p 'pichat-tool-picker-mode)
+    (pichat-tool-picker--print)))
+
 (defun pichat-tool-picker--set-selection (selection)
   "Store SELECTION without changing the launch configuration."
   (setf (plist-get pichat-tool-picker--state :draft) selection)
-  (pichat-tool-picker--refresh-display))
-
-(defun pichat-tool-picker--toggle (kind value)
-  "Toggle VALUE under KIND in the draft."
-  (let* ((selection (copy-tree (pichat-tool-picker--selection)))
-         (values (plist-get selection kind)))
-    (pichat-tool-picker--set-selection
-     (plist-put selection kind
-                (if (member value values) (cl-remove value values :test #'equal)
-                  (append values (list value)))))))
-
-(defun pichat-tool-picker--page-items (items)
-  "Return the current page of ITEMS."
-  (let ((start (* pichat-tool-picker--page-size
-                  (or (plist-get pichat-tool-picker--state :page) 0))))
-    (cl-subseq items (min start (length items))
-               (min (+ start pichat-tool-picker--page-size) (length items)))))
-
-(defun pichat-tool-picker--builtins (_)
-  "Build the preset's built-in checkboxes."
-  (transient-parse-suffixes
-   'pichat-tool-picker
-   (cl-loop for name in (plist-get pichat-tool-picker--state :baseline)
-            for key in pichat-tool-picker--keys
-            collect (let ((name name))
-                      (list key name
-                            (lambda () (interactive) (pichat-tool-picker--toggle :builtins name))
-                            :description
-                            (lambda () (pichat-tool-picker--description
-                                        (member name (plist-get (pichat-tool-picker--selection) :builtins)) name))
-                            :transient t)))))
+  (pichat-tool-picker--redisplay))
 
 (defun pichat-tool-picker--mcp-source-p (tool)
   "Return non-nil when Pi reports TOOL as registered by its built-in MCP."
@@ -388,10 +332,6 @@ keys."
                                            key label)
                                        tools))))))
 
-(defun pichat-tool-picker--extension-group (key)
-  "Return the (KEY LABEL . TOOLS) group for KEY, or nil."
-  (assoc key (pichat-tool-picker--extension-groups)))
-
 ;;; Include future tools
 
 ;; The draft's :all lists the group sources whose future tools are
@@ -452,166 +392,7 @@ turning it off keeps the checked tools as exact names."
         (setq selection (plist-put selection :extensions names))))
     (pichat-tool-picker--set-selection selection)))
 
-(defun pichat-tool-picker--future-entry (key)
-  "Return the group page's \"Include future tools\" row for group KEY."
-  (list "*" "Include future tools"
-        (lambda () (interactive) (pichat-tool-picker--toggle-future key))
-        :description
-        (lambda () (pichat-tool-picker--description
-                    (pichat-tool-picker--future-p key) "Include future tools"))
-        :transient t))
-
-(defun pichat-tool-picker--extension-count (tools)
-  "Return how many of TOOLS the draft checks."
-  (cl-count-if (lambda (tool) (member (plist-get tool :name)
-                                      (plist-get (pichat-tool-picker--selection) :extensions)))
-               tools))
-
-(defun pichat-tool-picker--extension-checkbox (key tool width)
-  "Return a suffix spec checking extension TOOL under KEY.
-WIDTH bounds the description."
-  (let ((name (plist-get tool :name)) (eligible (plist-get tool :eligible))
-        (description (truncate-string-to-width
-                      (replace-regexp-in-string "[[:cntrl:]]" " " (plist-get tool :description))
-                      width nil nil "…")))
-    (list key name
-          (lambda () (interactive)
-            (let ((checked (member name (plist-get (pichat-tool-picker--selection) :extensions))))
-              (unless (or eligible checked)
-                (user-error "Tool %s cannot be enabled" name))
-              (when checked
-                (setf (plist-get pichat-tool-picker--state :draft)
-                      (pichat-tool-picker--drop-future
-                       (copy-tree (pichat-tool-picker--selection)) (list name))))
-              (pichat-tool-picker--toggle :extensions name)))
-          :description
-          (lambda ()
-            (pichat-tool-picker--with-description
-             key
-             (concat (pichat-tool-picker--description
-                      (member name (plist-get (pichat-tool-picker--selection) :extensions)) name)
-                     (if eligible "" " (unavailable)"))
-             description))
-          :transient t)))
-
-(defun pichat-tool-picker--extensions (_)
-  "Build extension group shortcuts, or flat checkboxes without provenance."
-  (transient-parse-suffixes
-   'pichat-tool-picker
-   (if (pichat-tool-picker--grouped-p)
-       (cl-loop for (group-key label . _) in (pichat-tool-picker--page-items
-                                              (pichat-tool-picker--extension-groups))
-                for key in pichat-tool-picker--keys
-                collect
-                (let ((group-key group-key))
-                  (list (concat "e" key) label
-                        (lambda () (interactive)
-                          (setf (plist-get pichat-tool-picker--state :extension-group) group-key
-                                (plist-get pichat-tool-picker--state :page) 0)
-                          (transient-setup 'pichat-tool-picker-extension-group))
-                        :description
-                        (lambda ()
-                          (pcase-let ((`(,_ ,label . ,tools)
-                                       (pichat-tool-picker--extension-group group-key)))
-                            (if (pichat-tool-picker--future-p group-key)
-                                (format "%s (all) →" label)
-                              (format "%s (%d/%d) →" label
-                                      (pichat-tool-picker--extension-count tools)
-                                      (length tools)))))
-                        :transient t)))
-     (cl-loop for tool in (pichat-tool-picker--page-items (pichat-tool-picker--extension-tools))
-              for key in pichat-tool-picker--keys
-              collect (pichat-tool-picker--extension-checkbox
-                       (concat "e" key) tool 65)))))
-
-(defun pichat-tool-picker--extension-group-tools ()
-  "Return the tools of the open extension group."
-  (cddr (pichat-tool-picker--extension-group
-         (plist-get pichat-tool-picker--state :extension-group))))
-
-(defun pichat-tool-picker--extension-tool-entries (_)
-  "Build checkboxes for the open extension group."
-  (let ((group (plist-get pichat-tool-picker--state :extension-group)))
-    (transient-parse-suffixes
-     'pichat-tool-picker-extension-group
-     (append
-      ;; Only an extension has a stable identity to include future tools of.
-      (when (stringp group) (list (pichat-tool-picker--future-entry group)))
-      (cl-loop for tool in (pichat-tool-picker--page-items
-                            (pichat-tool-picker--extension-group-tools))
-               for key in pichat-tool-picker--keys
-               collect (pichat-tool-picker--extension-checkbox key tool 60))))))
-
-(defun pichat-tool-picker--extension-group-description ()
-  "Head the open extension group with its label, source and count."
-  (let* ((key (plist-get pichat-tool-picker--state :extension-group))
-         (group (pichat-tool-picker--extension-group key))
-         (tools (cddr group)))
-    (concat (format "%s: %d/%d selected" (or (cadr group) "Extension")
-                    (pichat-tool-picker--extension-count tools) (length tools))
-            (when (and (stringp key) (not (equal key (cadr group))))
-              (concat "\n" (propertize (pichat-transient-fill key) 'face 'shadow))))))
-
-(defun pichat-tool-picker--extension-group-set (selected)
-  "Check the open group's eligible tools when SELECTED, else none of them.
-Only that group's current tools change; tools registered later are not
-included, and checking none also stops including them."
-  (let* ((tools (pichat-tool-picker--extension-group-tools))
-         (members (mapcar (lambda (tool) (plist-get tool :name)) tools))
-         (selection (copy-tree (pichat-tool-picker--selection)))
-         (selection (if selected selection
-                      (pichat-tool-picker--drop-future
-                       (plist-put selection :all
-                                  (remove (plist-get pichat-tool-picker--state :extension-group)
-                                          (plist-get selection :all)))
-                       members)))
-         (others (cl-remove-if (lambda (name) (member name members))
-                               (plist-get selection :extensions))))
-    (pichat-tool-picker--set-selection
-     (plist-put selection :extensions
-                (if selected
-                    (append others (cl-loop for tool in tools
-                                            when (plist-get tool :eligible)
-                                            collect (plist-get tool :name)))
-                  others)))))
-
-(transient-define-suffix pichat-tool-picker-extension-group-all ()
-  "Check this extension's eligible tools." :transient t
-  (interactive) (pichat-tool-picker--extension-group-set t))
-(transient-define-suffix pichat-tool-picker-extension-group-none ()
-  "Uncheck this extension's tools." :transient t
-  (interactive) (pichat-tool-picker--extension-group-set nil))
-
-(defun pichat-tool-picker--current-server ()
-  "Return the selected MCP server."
-  (cl-find (plist-get pichat-tool-picker--state :server)
-           (plist-get pichat-tool-picker--state :servers)
-           :key (lambda (item) (plist-get item :name)) :test #'equal))
-
-(defun pichat-tool-picker--servers (_)
-  "Build MCP server shortcuts."
-  (transient-parse-suffixes
-   'pichat-tool-picker
-   (cl-loop for server in (pichat-tool-picker--page-items (plist-get pichat-tool-picker--state :servers))
-            for key in pichat-tool-picker--server-keys
-            collect
-            (let ((name (plist-get server :name)))
-              (list key name
-                    (lambda () (interactive)
-                      (setf (plist-get pichat-tool-picker--state :server) name
-                            (plist-get pichat-tool-picker--state :page) 0)
-                      (transient-setup 'pichat-tool-picker-server))
-                    :description
-                    (lambda ()
-                      (let* ((entry (cl-find name (plist-get pichat-tool-picker--state :servers)
-                                             :key (lambda (item) (plist-get item :name)) :test #'equal))
-                             (count (cl-count-if
-                                     (lambda (tool) (member (cons name (plist-get tool :name))
-                                                            (plist-get (pichat-tool-picker--selection) :mcp)))
-                                     (plist-get entry :tools))))
-                        (format "%s (%s, %d/%d) →" name (or (plist-get entry :state) "unknown")
-                                count (length (plist-get entry :tools)))))
-                    :transient t)))))
+;;; MCP servers
 
 (defun pichat-tool-picker--mcp-access (selection)
   "Validate the MCP part of SELECTION and return its launch-only route, if any."
@@ -622,51 +403,6 @@ included, and checking none also stops including them."
           (pichat-tool-selection-mcp-access selection servers (pichat-tool-picker--extension-tools))
         (when (pichat-tool-selection-mcp-indirect-p selection servers)
           (user-error "Indirect MCP selections require successful extension discovery"))))))
-
-(defun pichat-tool-picker--mcp-heading (label)
-  "Append any MCP access requirement or selection diagnostic to LABEL."
-  (if (not (plist-get pichat-tool-picker--state :loaded))
-      label
-    (condition-case err
-        (if-let* ((route (pichat-tool-picker--mcp-access (pichat-tool-picker--selection))))
-            (concat label "\n" (pichat-transient-fill
-                                (format "%s (required by MCP selection at launch)" route)))
-          label)
-      (user-error
-       (concat label "\n"
-               (propertize (pichat-transient-fill (error-message-string err)) 'face 'warning))))))
-
-(defun pichat-tool-picker--mcp-servers-heading ()
-  "Describe the MCP server list and any launch-only access requirement."
-  (pichat-tool-picker--mcp-heading "MCP servers"))
-
-(defun pichat-tool-picker--server-tools-heading ()
-  "Describe the MCP tool list and any launch-only access requirement."
-  (pichat-tool-picker--mcp-heading "Server tools"))
-
-(defun pichat-tool-picker--server-tools (_)
-  "Build checkboxes for the selected server."
-  (let ((server (pichat-tool-picker--current-server)))
-    (transient-parse-suffixes
-     'pichat-tool-picker-server
-     (cl-loop for tool in (pichat-tool-picker--page-items (plist-get server :tools))
-              for key in pichat-tool-picker--keys
-              collect
-              (let* ((name (plist-get tool :name)) (eligible (plist-get tool :eligible))
-                     (exposure (or (plist-get tool :exposure) "unknown exposure"))
-                     (pair (cons (plist-get server :name) name)))
-                (list key name
-                      (lambda () (interactive)
-                        (unless (or eligible
-                                    (member pair (plist-get (pichat-tool-picker--selection) :mcp)))
-                          (user-error "MCP tool %s/%s is not available for selection" (car pair) name))
-                        (pichat-tool-picker--toggle :mcp pair))
-                      :description
-                      (lambda () (pichat-tool-picker--description
-                                  (member pair (plist-get (pichat-tool-picker--selection) :mcp))
-                                  (format "%s (%s%s)" name exposure
-                                          (if eligible "" ", unavailable"))))
-                      :transient t))))))
 
 ;;; Emacs-defined tool groups
 
@@ -680,10 +416,6 @@ included, and checking none also stops including them."
           (setq groups (append groups (list (list group tool)))))))
     groups))
 
-(defun pichat-tool-picker--emacs-group-tools (group)
-  "Return catalogue tools in GROUP."
-  (cdr (assoc group (pichat-tool-picker--emacs-groups))))
-
 (defun pichat-tool-picker--emacs-missing ()
   "Return selected Emacs tool names absent from the picker catalogue."
   (let ((names (mapcar (lambda (tool) (plist-get tool :name))
@@ -691,187 +423,7 @@ included, and checking none also stops including them."
     (cl-remove-if (lambda (name) (member name names))
                   (plist-get (pichat-tool-picker--selection) :emacs))))
 
-(defun pichat-tool-picker--emacs-count (tools)
-  "Return how many of TOOLS the draft selects."
-  (cl-count-if (lambda (tool) (member (plist-get tool :name)
-                                      (plist-get (pichat-tool-picker--selection) :emacs)))
-               tools))
-
-(defun pichat-tool-picker--emacs-group-entries (_)
-  "Build Emacs-defined tool group shortcuts with selected/available counts."
-  (transient-parse-suffixes
-   'pichat-tool-picker
-   (cl-loop for (group . tools) in (pichat-tool-picker--emacs-groups)
-            for key in pichat-tool-picker--keys
-            collect
-            (let ((group group))
-              (list (concat "x" key) group
-                    (lambda () (interactive)
-                      (setf (plist-get pichat-tool-picker--state :emacs-group) group
-                            (plist-get pichat-tool-picker--state :page) 0)
-                      (transient-setup 'pichat-tool-picker-emacs-group))
-                    :description
-                    (lambda ()
-                      (let ((tools (pichat-tool-picker--emacs-group-tools group)))
-                        (format "%s (%d/%d) →" group
-                                (pichat-tool-picker--emacs-count tools) (length tools))))
-                    :transient t)))))
-
-(defun pichat-tool-picker--emacs-tool-entries (_)
-  "Build checkboxes for the selected Emacs tool group."
-  (let ((group (plist-get pichat-tool-picker--state :emacs-group)))
-    (transient-parse-suffixes
-     'pichat-tool-picker-emacs-group
-     (cl-loop for tool in (pichat-tool-picker--page-items
-                           (pichat-tool-picker--emacs-group-tools group))
-              for key in pichat-tool-picker--keys
-              collect
-              (let ((name (plist-get tool :name))
-                    (description (truncate-string-to-width
-                                  (replace-regexp-in-string
-                                   "[[:cntrl:]]" " " (plist-get tool :description))
-                                  60 nil nil "…"))
-                    (mutating (plist-get tool :mutating)))
-                (list key name
-                      (lambda () (interactive) (pichat-tool-picker--toggle :emacs name))
-                      :description
-                      (lambda ()
-                        (pichat-tool-picker--with-description
-                         key
-                         (concat (pichat-tool-picker--description
-                                  (member name (plist-get (pichat-tool-picker--selection) :emacs))
-                                  name)
-                                 (if mutating " (approval)" ""))
-                         description))
-                      :transient t))))))
-
-(defun pichat-tool-picker--emacs-group-set (selected)
-  "Select all current members of the open group when SELECTED, else none.
-Only that group's current catalogue members change; this is a convenience
-over exact names, not a grant to tools registered later."
-  (let* ((group (plist-get pichat-tool-picker--state :emacs-group))
-         (members (mapcar (lambda (tool) (plist-get tool :name))
-                          (pichat-tool-picker--emacs-group-tools group)))
-         (selection (copy-tree (pichat-tool-picker--selection)))
-         (others (cl-remove-if (lambda (name) (member name members))
-                               (plist-get selection :emacs))))
-    (pichat-tool-picker--set-selection
-     (plist-put selection :emacs (if selected (append others members) others)))))
-
-(transient-define-suffix pichat-tool-picker-emacs-group-all ()
-  "Select this group's current Emacs-defined tools." :transient t
-  (interactive) (pichat-tool-picker--emacs-group-set t))
-(transient-define-suffix pichat-tool-picker-emacs-group-none ()
-  "Deselect this group's Emacs-defined tools." :transient t
-  (interactive) (pichat-tool-picker--emacs-group-set nil))
-
-(defun pichat-tool-picker--emacs-heading ()
-  "Head the Emacs-defined tools section, noting why tools are unavailable."
-  (let ((missing (pichat-tool-picker--emacs-missing))
-        (transport (plist-get pichat-tool-picker--state :transport)))
-    (concat
-     "Emacs-defined tools"
-     (cond
-      ((not (pichat-rpc-bridge-p transport))
-       (propertize (if (and transport (eq (pichat-transport-kind transport) 'ssh))
-                       " (not over SSH)"
-                     " (no PiChat bridge)")
-                   'face 'warning))
-      (missing
-       (concat "\n"
-               (propertize (pichat-transient-fill
-                            (format "Not loaded, skipped: %s" (string-join missing ", ")))
-                           'face 'warning)))))))
-
-(defun pichat-tool-picker--group-description ()
-  "Describe the open Emacs tool group."
-  (let* ((group (plist-get pichat-tool-picker--state :emacs-group))
-         (tools (pichat-tool-picker--emacs-group-tools group)))
-    (format "%s: %d/%d selected\nSelecting does not approve calls"
-            group (pichat-tool-picker--emacs-count tools) (length tools))))
-
-(defun pichat-tool-picker--all (&optional only-server)
-  "Explicitly select all eligible tools, or just ONLY-SERVER.
-Emacs-defined tools remain explicit per-group or per-tool choices."
-  (unless (plist-get pichat-tool-picker--state :loaded) (user-error "MCP discovery is incomplete"))
-  (let* ((selection (copy-tree (pichat-tool-picker--selection)))
-         (servers (if only-server (list (pichat-tool-picker--current-server))
-                    (plist-get pichat-tool-picker--state :servers)))
-         (pairs (cl-loop for server in servers
-                         append (cl-loop for tool in (plist-get server :tools)
-                                          when (plist-get tool :eligible)
-                                          collect (cons (plist-get server :name) (plist-get tool :name))))))
-    (setq selection (plist-put selection :mcp
-                               (if only-server
-                                   (append (cl-remove-if (lambda (pair) (equal (car pair) only-server))
-                                                         (plist-get selection :mcp)) pairs)
-                                 pairs)))
-    (unless only-server
-      (unless (eq 'ready (pichat-tool-discovery-draft-status (plist-get pichat-tool-picker--state :discovery)))
-        (user-error "Extension discovery is incomplete"))
-      (setq selection (plist-put selection :builtins (copy-sequence (plist-get pichat-tool-picker--state :baseline))))
-      (setq selection (plist-put selection :extensions
-                                 (cl-loop for tool in (pichat-tool-picker--extension-tools)
-                                          when (plist-get tool :eligible) collect (plist-get tool :name)))))
-    (pichat-tool-picker--set-selection selection)))
-
-(transient-define-suffix pichat-tool-picker-all ()
-  "Select all listed eligible tools." :transient t
-  (interactive) (pichat-tool-picker--all))
-(transient-define-suffix pichat-tool-picker-server-all ()
-  "Select this server's eligible tools." :transient t
-  (interactive) (pichat-tool-picker--all (plist-get pichat-tool-picker--state :server)))
-(transient-define-suffix pichat-tool-picker-none ()
-  "Deselect all tools." :transient t
-  (interactive)
-  (pichat-tool-picker--set-selection
-   (list :builtins nil :mcp nil :extensions nil :emacs nil :all nil)))
-(transient-define-suffix pichat-tool-picker-server-none ()
-  "Deselect this server's tools." :transient t
-  (interactive)
-  (let ((selection (copy-tree (pichat-tool-picker--selection)))
-        (server (plist-get pichat-tool-picker--state :server)))
-    (pichat-tool-picker--set-selection
-     (plist-put selection :mcp (cl-remove-if (lambda (pair) (equal (car pair) server))
-                                            (plist-get selection :mcp))))))
-(transient-define-suffix pichat-tool-picker-reset ()
-  "Reset tool choices to those from the preset." :transient t
-  (interactive)
-  (let ((preset (plist-get pichat-tool-picker--state :preset)))
-    (setf (plist-get pichat-tool-picker--state :draft)
-          (list :builtins (copy-sequence (plist-get pichat-tool-picker--state :baseline))
-                :mcp (copy-tree (plist-get preset :mcp))
-                :extensions (copy-sequence (plist-get preset :extensions))
-                :emacs (copy-sequence (plist-get preset :emacs-tools))
-                :all (pichat-presets-all-sources preset)))
-    ;; The groups' current tools show checked again.
-    (pichat-tool-picker--materialize-all)
-    (pichat-tool-picker--refresh-display)))
-
-(defun pichat-tool-picker--page (delta prefix)
-  "Move DELTA pages in PREFIX."
-  (let* ((count (pcase prefix
-                  ('pichat-tool-picker-server
-                   (length (plist-get (pichat-tool-picker--current-server) :tools)))
-                  ('pichat-tool-picker-emacs-group
-                   (length (pichat-tool-picker--emacs-group-tools
-                            (plist-get pichat-tool-picker--state :emacs-group))))
-                  ('pichat-tool-picker-extension-group
-                   (length (pichat-tool-picker--extension-group-tools)))
-                  (_ (max (length (plist-get pichat-tool-picker--state :servers))
-                          (length (if (pichat-tool-picker--grouped-p)
-                                      (pichat-tool-picker--extension-groups)
-                                    (pichat-tool-picker--extension-tools)))))))
-         (last (max 0 (1- (ceiling count pichat-tool-picker--page-size)))))
-    (setf (plist-get pichat-tool-picker--state :page)
-          (min last (max 0 (+ delta (or (plist-get pichat-tool-picker--state :page) 0)))))
-    (transient-setup prefix)))
-(transient-define-suffix pichat-tool-picker-next ()
-  "Show next page." :transient t
-  (interactive) (pichat-tool-picker--page 1 (oref transient--prefix command)))
-(transient-define-suffix pichat-tool-picker-prev ()
-  "Show previous page." :transient t
-  (interactive) (pichat-tool-picker--page -1 (oref transient--prefix command)))
+;;; Discovery
 
 (defun pichat-tool-picker--stop-discovery ()
   "Cancel pending discovery; retain completed owner-scoped results."
@@ -887,49 +439,63 @@ Emacs-defined tools remain explicit per-group or per-tool choices."
   (when-let* ((cancel (plist-get pichat-tool-picker--state :cancel))) (funcall cancel))
   (setf (plist-get pichat-tool-picker--state :cancel) nil))
 
+(defun pichat-tool-picker--owner-p (buffer state)
+  "Return non-nil if BUFFER is live and still owns picker STATE."
+  (and (buffer-live-p buffer)
+       (eq state (buffer-local-value 'pichat-tool-picker--state buffer))))
+
 (defun pichat-tool-picker--discover-extensions (&optional force)
   "Discover extension tools, reusing the draft unless FORCE."
-  (let* ((state pichat-tool-picker--state) (draft (plist-get state :discovery)))
+  (let* ((state pichat-tool-picker--state)
+         (buffer (current-buffer))
+         (draft (plist-get state :discovery)))
     (when (and draft (or force (not (eq 'ready (pichat-tool-discovery-draft-status draft)))))
       (pichat-tool-discovery-draft-refresh
-       draft (lambda (_draft) (when (eq state pichat-tool-picker--state)
-                                (pichat-tool-picker--materialize-all)
-                                (pichat-tool-picker--refresh-children)))))))
+       draft (lambda (_draft)
+               (when (pichat-tool-picker--owner-p buffer state)
+                 (with-current-buffer buffer
+                   (pichat-tool-picker--materialize-all)
+                   (pichat-tool-picker--redisplay)))))
+      (pichat-tool-picker--redisplay))))
 
 (defun pichat-tool-picker--discover (&optional force-extensions)
   "Refresh the MCP listing for the draft's target.
 Non-nil FORCE-EXTENSIONS also refreshes extension discovery instead of
-reusing its results."
+reusing its results.  Results update this list in place."
   (pichat-tool-picker--stop-discovery)
   (let* ((state pichat-tool-picker--state)
+         (buffer (current-buffer))
          (version (1+ (or (plist-get state :version) 0)))
          (transport (plist-get state :transport))
          (ssh (eq (pichat-transport-kind transport) 'ssh)))
     (setf (plist-get state :version) version
-          (plist-get state :servers) (plist-get state :servers)
           (plist-get state :loaded) nil
           (plist-get state :error) "Discovering MCP servers…")
     (setq pichat-tool-picker--state state)
-    (pichat-tool-picker--refresh-display)
+    (pichat-tool-picker--redisplay)
     (cl-labels ((current-p ()
-                  (and (eq state pichat-tool-picker--state)
+                  (and (pichat-tool-picker--owner-p buffer state)
                        (= version (plist-get state :version))))
                 (complete (servers errors)
                   (when (current-p)
-                    (setf (plist-get state :servers) servers
-                          (plist-get state :loaded) (or servers (not errors))
-                          (plist-get state :error) (if errors (format "%s" errors)
-                                                    (unless servers "No MCP servers configured")))
-                    (when ssh
-                      ;; Completion can precede TRAMP's stderr teardown tail.
-                      (setf (plist-get state :cancel-extension-start)
-                            (pichat-transport-defer
-                             transport
-                             (lambda ()
-                               (when (current-p)
-                                 (setf (plist-get state :cancel-extension-start) nil)
-                                 (pichat-tool-picker--discover-extensions force-extensions))))))
-                    (pichat-tool-picker--refresh-children))))
+                    (with-current-buffer buffer
+                      (setf (plist-get state :servers) servers
+                            (plist-get state :loaded) (or servers (not errors))
+                            (plist-get state :error)
+                            (if errors (format "%s" errors)
+                              (unless servers "No MCP servers configured")))
+                      (when ssh
+                        ;; Completion can precede TRAMP's stderr teardown tail.
+                        (setf (plist-get state :cancel-extension-start)
+                              (pichat-transport-defer
+                               transport
+                               (lambda ()
+                                 (when (current-p)
+                                   (with-current-buffer buffer
+                                     (setf (plist-get state :cancel-extension-start) nil)
+                                     (pichat-tool-picker--discover-extensions
+                                      force-extensions)))))))
+                      (pichat-tool-picker--redisplay)))))
       (let ((cancel (pichat-mcp-discovery-start
                      transport (plist-get state :runtime-cwd)
                      (or (pichat-transport-pi-executable transport) (plist-get state :executable))
@@ -940,42 +506,394 @@ reusing its results."
               (unless ssh (pichat-tool-picker--discover-extensions force-extensions)))
           (when cancel (funcall cancel)))))))
 
-(defun pichat-tool-picker--status-description ()
-  "Describe MCP discovery."
-  (format "MCP discovery: %s" (or (plist-get pichat-tool-picker--state :error)
-                                 (format "%d servers" (length (plist-get pichat-tool-picker--state :servers))))))
+(defun pichat-tool-picker--mcp-status ()
+  "Describe MCP discovery and any launch-only access requirement."
+  (let* ((state pichat-tool-picker--state)
+         (count (length (plist-get state :servers)))
+         (note (when (plist-get state :loaded)
+                 (condition-case err
+                     (when-let* ((route (pichat-tool-picker--mcp-access
+                                         (pichat-tool-picker--selection))))
+                       (format "%s (required by MCP selection at launch)" route))
+                   (user-error (propertize (error-message-string err) 'face 'warning))))))
+    (string-join
+     (delq nil (list (or (plist-get state :error)
+                         (format "%d server%s" count (if (= count 1) "" "s")))
+                     note))
+     "; ")))
+
 (defun pichat-tool-picker--extension-status ()
   "Describe extension discovery without activation jargon."
   (let ((draft (plist-get pichat-tool-picker--state :discovery)))
-    (format "Extension tools: %s"
-            (if (not draft) "not available"
-              (pcase (pichat-tool-discovery-draft-status draft)
-                ('loading "discovering…")
-                ('ready (format "%d found" (length (pichat-tool-picker--extension-tools))))
-                ('failed (pichat-tool-discovery-draft-error draft))
-                (_ "not available"))))))
-(transient-define-suffix pichat-tool-picker-status ()
-  "Show MCP discovery status." :transient t
-  (interactive) (message "%s" (pichat-tool-picker--status-description)))
-(transient-define-suffix pichat-tool-picker-extension-status ()
-  "Show extension discovery status." :transient t
-  (interactive) (message "%s" (pichat-tool-picker--extension-status)))
-(transient-define-suffix pichat-tool-picker-refresh ()
-  "Refresh the tool catalogues without changing your selections." :transient t
+    (if (not draft) "not available"
+      (pcase (pichat-tool-discovery-draft-status draft)
+        ('loading "discovering…")
+        ('ready (format "%d found" (length (pichat-tool-picker--extension-tools))))
+        ('failed (propertize (format "failed: %s" (pichat-tool-discovery-draft-error draft))
+                             'face 'warning))
+        (_ "not available")))))
+
+(defun pichat-tool-picker--emacs-status ()
+  "Describe the Emacs-defined tools, noting why tools are unavailable."
+  (let ((missing (pichat-tool-picker--emacs-missing))
+        (transport (plist-get pichat-tool-picker--state :transport)))
+    (cond
+     ((not (pichat-rpc-bridge-p transport))
+      (propertize (if (and transport (eq (pichat-transport-kind transport) 'ssh))
+                      "not over SSH"
+                    "no PiChat bridge")
+                  'face 'warning))
+     (missing
+      (propertize (format "Not loaded, skipped: %s" (string-join missing ", "))
+                  'face 'warning))
+     (t "selecting does not approve calls"))))
+
+;;; Rows
+
+(defun pichat-tool-picker--text (text)
+  "Return TEXT on one line."
+  (replace-regexp-in-string "[[:cntrl:]]+" " " (or text "")))
+
+(defun pichat-tool-picker--checked-p (id)
+  "Return non-nil when the draft selects the tool or option of row ID."
+  (let ((selection (pichat-tool-picker--selection)))
+    (pcase id
+      (`(builtin . ,name) (member name (plist-get selection :builtins)))
+      (`(extension . ,name) (member name (plist-get selection :extensions)))
+      (`(future . ,key) (pichat-tool-picker--future-p key))
+      (`(mcp . ,pair) (member pair (plist-get selection :mcp)))
+      (`(emacs . ,name) (member name (plist-get selection :emacs))))))
+
+(defun pichat-tool-picker--count (ids)
+  "Return how many of the tool rows IDS are selected, as N/M."
+  (format "%d/%d" (cl-count-if #'pichat-tool-picker--checked-p ids) (length ids)))
+
+(defun pichat-tool-picker--heading (id level label members choices details)
+  "Return a heading row.
+ID, LEVEL, LABEL and DETAILS are as in `pichat-tool-picker--rows'.
+MEMBERS are the IDs of its tool rows, CHOICES the eligible ones."
+  (list :id id :level level :label label :details details
+        :members members :choices choices))
+
+(defun pichat-tool-picker--tool (id level label eligible details)
+  "Return a tool row; ELIGIBLE non-nil means it can be selected.
+ID, LEVEL, LABEL and DETAILS are as in `pichat-tool-picker--rows'."
+  (list :id id :level level :label label :details details :eligible eligible))
+
+(defun pichat-tool-picker--extension-rows (tools level)
+  "Return rows for extension TOOLS at LEVEL."
+  (mapcar (lambda (tool)
+            (pichat-tool-picker--tool
+             (cons 'extension (plist-get tool :name)) level (plist-get tool :name)
+             (plist-get tool :eligible)
+             (concat (unless (plist-get tool :eligible) "unavailable · ")
+                     (pichat-tool-picker--text (plist-get tool :description)))))
+          tools))
+
+(defun pichat-tool-picker--choices (rows)
+  "Return the IDs of the eligible tool ROWS."
+  (cl-loop for row in rows when (plist-get row :eligible) collect (plist-get row :id)))
+
+(defun pichat-tool-picker--rows ()
+  "Return the Tools list's rows in display order.
+Each row is a plist with :id, :level (0 for a section, 1 for a group or
+a section's tool, 2 for a group's tool), :label and :details.  Heading
+IDs start with `heading' and the headings carry :members and :choices,
+as `pichat-tool-picker--heading' describes.  Tool rows carry :eligible."
+  (let ((state pichat-tool-picker--state) rows)
+    ;; Built-in tools.
+    (let ((tools (mapcar (lambda (name) (pichat-tool-picker--tool (cons 'builtin name) 1 name t ""))
+                         (plist-get state :baseline))))
+      (push (pichat-tool-picker--heading
+             '(heading builtin) 0 "Built-in tools"
+             (mapcar (lambda (row) (plist-get row :id)) tools) (pichat-tool-picker--choices tools)
+             (pichat-tool-picker--count (mapcar (lambda (row) (plist-get row :id)) tools)))
+            rows)
+      (setq rows (append (reverse tools) rows)))
+    ;; Extension tools, grouped by provenance when Pi reports it.
+    (let* ((all (pichat-tool-picker--extension-tools))
+           (all-rows (pichat-tool-picker--extension-rows all 1)))
+      (push (pichat-tool-picker--heading
+             '(heading extension) 0 "Extension tools"
+             (mapcar (lambda (row) (plist-get row :id)) all-rows)
+             (pichat-tool-picker--choices all-rows)
+             (pichat-tool-picker--extension-status))
+            rows)
+      (if (not (pichat-tool-picker--grouped-p))
+          (setq rows (append (reverse all-rows) rows))
+        (pcase-dolist (`(,key ,label . ,tools) (pichat-tool-picker--extension-groups))
+          (let* ((tool-rows (pichat-tool-picker--extension-rows tools 2))
+                 (ids (mapcar (lambda (row) (plist-get row :id)) tool-rows)))
+            (push (pichat-tool-picker--heading
+                   (list 'heading 'extension key) 1 label ids
+                   (pichat-tool-picker--choices tool-rows)
+                   (concat (if (pichat-tool-picker--future-p key) "all"
+                             (pichat-tool-picker--count ids))
+                           (when (and (stringp key) (not (equal key label)))
+                             (concat " · " key))))
+                  rows)
+            ;; Only an extension has a stable identity to include future tools of.
+            (when (stringp key)
+              (push (pichat-tool-picker--tool (cons 'future key) 2 "Include future tools" t
+                                              "also tools it registers later")
+                    rows))
+            (setq rows (append (reverse tool-rows) rows))))))
+    ;; MCP servers.
+    (let* ((servers
+            (mapcar
+             (lambda (server)
+               (let ((name (plist-get server :name)))
+                 (cons server
+                       (mapcar (lambda (tool)
+                                 (let ((eligible (plist-get tool :eligible)))
+                                   (pichat-tool-picker--tool
+                                    (cons 'mcp (cons name (plist-get tool :name))) 2
+                                    (plist-get tool :name) eligible
+                                    (concat (or (plist-get tool :exposure) "unknown exposure")
+                                            (unless eligible ", unavailable")))))
+                               (plist-get server :tools)))))
+             (plist-get state :servers)))
+           (all-rows (apply #'append (mapcar #'cdr servers))))
+      (push (pichat-tool-picker--heading
+             '(heading mcp) 0 "MCP servers"
+             (mapcar (lambda (row) (plist-get row :id)) all-rows)
+             (pichat-tool-picker--choices all-rows)
+             (pichat-tool-picker--mcp-status))
+            rows)
+      (pcase-dolist (`(,server . ,tool-rows) servers)
+        (let ((ids (mapcar (lambda (row) (plist-get row :id)) tool-rows)))
+          (push (pichat-tool-picker--heading
+                 (list 'heading 'mcp (plist-get server :name)) 1 (plist-get server :name)
+                 ids (pichat-tool-picker--choices tool-rows)
+                 (format "%s, %s" (or (plist-get server :state) "unknown")
+                         (pichat-tool-picker--count ids)))
+                rows)
+          (setq rows (append (reverse tool-rows) rows)))))
+    ;; Emacs-defined tools.
+    (let* ((groups
+            (mapcar
+             (lambda (group)
+               (cons (car group)
+                     (mapcar (lambda (tool)
+                               (pichat-tool-picker--tool
+                                (cons 'emacs (plist-get tool :name)) 2 (plist-get tool :name) t
+                                (concat (when (plist-get tool :mutating) "approval · ")
+                                        (pichat-tool-picker--text (plist-get tool :description)))))
+                             (cdr group))))
+             (pichat-tool-picker--emacs-groups)))
+           (all-ids (mapcar (lambda (row) (plist-get row :id))
+                            (apply #'append (mapcar #'cdr groups)))))
+      (push (pichat-tool-picker--heading
+             '(heading emacs) 0 "Emacs-defined tools" all-ids all-ids
+             (pichat-tool-picker--emacs-status))
+            rows)
+      (pcase-dolist (`(,group . ,tool-rows) groups)
+        (let ((ids (mapcar (lambda (row) (plist-get row :id)) tool-rows)))
+          (push (pichat-tool-picker--heading (list 'heading 'emacs group) 1 group ids ids
+                                             (pichat-tool-picker--count ids))
+                rows)
+          (setq rows (append (reverse tool-rows) rows)))))
+    (nreverse rows)))
+
+(defun pichat-tool-picker--row (id)
+  "Return the row with ID, or nil."
+  (cl-find id (pichat-tool-picker--rows) :key (lambda (row) (plist-get row :id)) :test #'equal))
+
+(defun pichat-tool-picker--marked-p (row)
+  "Return non-nil when ROW shows a mark.
+A heading is marked when all of its eligible tools are selected."
+  (if (eq (car (plist-get row :id)) 'heading)
+      (let ((choices (plist-get row :choices)))
+        (and choices (cl-every #'pichat-tool-picker--checked-p choices)))
+    (pichat-tool-picker--checked-p (plist-get row :id))))
+
+(defun pichat-tool-picker--help (row)
+  "Return the whole text of ROW for `display-local-help'."
+  (let ((details (substring-no-properties (plist-get row :details))))
+    (if (string-empty-p details) (plist-get row :label)
+      (format "%s: %s" (plist-get row :label) details))))
+
+(defun pichat-tool-picker--print ()
+  "Print the rows of the current draft, keeping point on its row."
+  (let ((rows (pichat-tool-picker--rows)))
+    (setq tabulated-list-entries
+          (mapcar (lambda (row)
+                    (let ((label (concat (make-string (* 2 (plist-get row :level)) ?\s)
+                                         (plist-get row :label))))
+                      (list (plist-get row :id)
+                            (vector (if (eq (car (plist-get row :id)) 'heading)
+                                        (propertize label 'face 'bold)
+                                      label)
+                                    (plist-get row :details)))))
+                  rows)
+          pichat-marked-list-selection
+          (cl-loop for row in rows
+                   when (pichat-tool-picker--marked-p row) collect (plist-get row :id))
+          header-line-format
+          (substitute-command-keys
+           (concat "Tools · \\[pichat-tool-picker-apply] apply"
+                   " · \\[pichat-tool-picker-cancel] cancel"
+                   " · \\[pichat-tool-picker-refresh] discover again")))
+    (pichat-marked-list-print)
+    ;; Lines are truncated, so `C-h .' anywhere on a row shows all of it.
+    (let ((inhibit-read-only t)
+          (help (make-hash-table :test #'equal)))
+      (dolist (row rows) (puthash (plist-get row :id) (pichat-tool-picker--help row) help))
+      (save-excursion
+        (goto-char (point-min))
+        (while (not (eobp))
+          (when-let* ((text (gethash (tabulated-list-get-id) help)))
+            (put-text-property (line-beginning-position) (line-end-position) 'help-echo text))
+          (forward-line 1))))))
+
+;;; Selection
+
+(defun pichat-tool-picker--set-rows (ids selected)
+  "Select the tools of rows IDS when SELECTED, else deselect them.
+Deselecting an extension tool also stops including future tools of its
+extension."
+  (let ((selection (copy-tree (pichat-tool-picker--selection))))
+    (unless selected
+      (setq selection (pichat-tool-picker--drop-future
+                       selection (cl-loop for id in ids
+                                          when (eq (car id) 'extension) collect (cdr id)))))
+    (dolist (id ids)
+      (when-let* ((key (pcase (car id)
+                         ('builtin :builtins) ('extension :extensions)
+                         ('mcp :mcp) ('emacs :emacs))))
+        (let ((values (plist-get selection key)))
+          (setq selection
+                (plist-put selection key
+                           (cond ((not selected) (cl-remove (cdr id) values :test #'equal))
+                                 ((member (cdr id) values) values)
+                                 (t (append values (list (cdr id))))))))))
+    (pichat-tool-picker--set-selection selection)))
+
+(defun pichat-tool-picker--mark (id selected)
+  "Select row ID when SELECTED, else deselect it.
+On a heading this selects the eligible tools under it, or deselects all of
+them; on \"Include future tools\" it sets that option of its extension.
+An unavailable tool can be deselected but not selected."
+  (let ((row (or (pichat-tool-picker--row id) (user-error "Move to a tool first"))))
+    (pcase id
+      (`(heading ,kind . ,group)
+       (when (and selected (eq kind 'mcp) (not (plist-get pichat-tool-picker--state :loaded)))
+         (user-error "MCP discovery is incomplete"))
+       (when (and (not selected) (eq kind 'extension))
+         ;; Deselecting the extensions also stops including their future tools.
+         (setf (plist-get pichat-tool-picker--state :draft)
+               (let ((selection (copy-tree (pichat-tool-picker--selection))))
+                 (plist-put selection :all
+                            (and group
+                                 (remove (car group) (plist-get selection :all)))))))
+       (pichat-tool-picker--set-rows
+        (plist-get row (if selected :choices :members)) selected))
+      (`(future . ,key)
+       (unless (eq (and (pichat-tool-picker--future-p key) t) (and selected t))
+         (pichat-tool-picker--toggle-future key)))
+      (_
+       (when (and selected (not (plist-get row :eligible))
+                  (not (pichat-tool-picker--checked-p id)))
+         (user-error "%s cannot be enabled"
+                     (if (eq (car id) 'mcp)
+                         (format "MCP tool %s/%s" (cadr id) (cddr id))
+                       (format "Tool %s" (cdr id)))))
+       (pichat-tool-picker--set-rows (list id) selected)))))
+
+(defun pichat-tool-picker--current ()
+  "Return the current list's draft or ask the user to open Tools."
+  (or pichat-tool-picker--state
+      (user-error "Open Tools from the PiChat launcher first")))
+
+(defun pichat-tool-picker--all ()
+  "Select all eligible built-in, extension and MCP tools.
+Emacs-defined tools remain explicit per-group or per-tool choices."
+  (unless (plist-get pichat-tool-picker--state :loaded) (user-error "MCP discovery is incomplete"))
+  (unless (eq 'ready (pichat-tool-discovery-draft-status (plist-get pichat-tool-picker--state :discovery)))
+    (user-error "Extension discovery is incomplete"))
+  (let ((selection (copy-tree (pichat-tool-picker--selection))))
+    (setq selection
+          (plist-put selection :mcp
+                     (cl-loop for server in (plist-get pichat-tool-picker--state :servers)
+                              append (cl-loop for tool in (plist-get server :tools)
+                                              when (plist-get tool :eligible)
+                                              collect (cons (plist-get server :name)
+                                                            (plist-get tool :name))))))
+    (setq selection (plist-put selection :builtins
+                               (copy-sequence (plist-get pichat-tool-picker--state :baseline))))
+    (setq selection (plist-put selection :extensions
+                               (cl-loop for tool in (pichat-tool-picker--extension-tools)
+                                        when (plist-get tool :eligible)
+                                        collect (plist-get tool :name))))
+    (pichat-tool-picker--set-selection selection)))
+
+(defun pichat-tool-picker-mark-all ()
+  "Select all eligible built-in, extension and MCP tools.
+Emacs-defined tools stay as they are; mark their heading to select them."
   (interactive)
-  ;; Newly registered Emacs tools become listed, never selected.
+  (pichat-tool-picker--current)
+  (pichat-tool-picker--all))
+
+(defun pichat-tool-picker-unmark-all ()
+  "Deselect all tools, including future tools of extensions."
+  (interactive)
+  (pichat-tool-picker--current)
+  (pichat-tool-picker--set-selection
+   (list :builtins nil :mcp nil :extensions nil :emacs nil :all nil)))
+
+(defun pichat-tool-picker-reset ()
+  "Reset tool choices to those from the preset."
+  (interactive)
+  (let* ((state (pichat-tool-picker--current))
+         (preset (plist-get state :preset)))
+    (setf (plist-get pichat-tool-picker--state :draft)
+          (list :builtins (copy-sequence (plist-get state :baseline))
+                :mcp (copy-tree (plist-get preset :mcp))
+                :extensions (copy-sequence (plist-get preset :extensions))
+                :emacs (copy-sequence (plist-get preset :emacs-tools))
+                :all (pichat-presets-all-sources preset)))
+    ;; The groups' current tools show checked again.
+    (pichat-tool-picker--materialize-all)
+    (pichat-tool-picker--redisplay)))
+
+(defun pichat-tool-picker-refresh ()
+  "Discover tools again without changing the selection.
+Newly defined Emacs tools are listed, not selected."
+  (interactive)
+  (pichat-tool-picker--current)
   (setf (plist-get pichat-tool-picker--state :emacs-catalogue) (pichat-tools-catalogue))
+  (pichat-tool-picker--redisplay)
   (pichat-tool-picker--discover t))
 
+;;; Apply and cancel
+
+(defun pichat-tool-picker--take-callback ()
+  "Return the pending callback and clear it from this list's draft."
+  (when pichat-tool-picker--state
+    (prog1 (plist-get pichat-tool-picker--state :callback)
+      (setf (plist-get pichat-tool-picker--state :callback) nil))))
+
 (defun pichat-tool-picker--return (selection)
-  "Return SELECTION or :cancel to the owner."
-  (let ((callback (plist-get pichat-tool-picker--state :callback)))
+  "Close the list and give SELECTION, or :cancel, to the owner."
+  (let ((callback (pichat-tool-picker--take-callback)))
     (pichat-tool-picker--stop-discovery)
-    (setq pichat-tool-picker--state nil)
-    (funcall callback selection)))
-(transient-define-suffix pichat-tool-picker-apply ()
-  "Apply the tool choices to the launch or reconfiguration draft."
+    (when (derived-mode-p 'pichat-tool-picker-mode)
+      (pichat-view-close (current-buffer) t))
+    (when callback (funcall callback selection))))
+
+(defun pichat-tool-picker--killed ()
+  "Stop discovery and cancel a list killed without applying or cancelling."
+  (let ((callback (pichat-tool-picker--take-callback)))
+    (pichat-tool-picker--stop-discovery)
+    (when callback
+      ;; Reopen the owner's menu only after Emacs has removed this buffer
+      ;; from its windows.
+      (run-at-time 0 nil callback :cancel))))
+
+(defun pichat-tool-picker-apply ()
+  "Apply the tool choices to the launch, restart or job draft."
   (interactive)
+  (pichat-tool-picker--current)
   (pichat-tool-picker--materialize-all)
   (let* ((state pichat-tool-picker--state)
          (selection (pichat-tool-picker--selection))
@@ -991,62 +909,36 @@ reusing its results."
       (pichat-tool-selection-check-extensions snapshot (pichat-tool-picker--extension-tools)))
     (pichat-tool-picker--return
      (unless (equal snapshot (pichat-tool-selection-resolve (plist-get state :preset))) selection))))
-(transient-define-suffix pichat-tool-picker-cancel ()
-  "Discard edits." (interactive) (pichat-tool-picker--return :cancel))
-(transient-define-suffix pichat-tool-picker-back ()
-  "Return to the outer picker." (interactive)
-  (setf (plist-get pichat-tool-picker--state :page) 0)
-  (transient-setup 'pichat-tool-picker))
 
-(transient-define-prefix pichat-tool-picker ()
-  "Select tools for this runtime."
-  :class pichat-transient-prefix
-  ["Built-in tools" :class transient-column :setup-children pichat-tool-picker--builtins]
-  ["Extension tools" :class transient-column :setup-children pichat-tool-picker--extensions]
-  [:description pichat-tool-picker--mcp-servers-heading
-   :class transient-column :setup-children pichat-tool-picker--servers]
-  [:description pichat-tool-picker--emacs-heading :class transient-column
-   :setup-children pichat-tool-picker--emacs-group-entries]
-  [["Selection"
-    ("a" "All eligible" pichat-tool-picker-all)
-    ("n" "None" pichat-tool-picker-none)
-    ("d" "Reset to preset" pichat-tool-picker-reset)
-    ("r" "Refresh discovery" pichat-tool-picker-refresh)
-    ("?" pichat-tool-picker-status :description pichat-tool-picker--status-description)
-    ("!" pichat-tool-picker-extension-status :description pichat-tool-picker--extension-status)
-    ("[" "Previous page" pichat-tool-picker-prev) ("]" "Next page" pichat-tool-picker-next)]
-   ["Action" ("RET" "Apply" pichat-tool-picker-apply) ("q" "Cancel" pichat-tool-picker-cancel)]]
-  (interactive) (transient-setup 'pichat-tool-picker))
-(transient-define-prefix pichat-tool-picker-emacs-group ()
-  "Select Emacs-defined tools in one group."
-  :class pichat-transient-prefix
-  [:description pichat-tool-picker--group-description
-   :class transient-column :setup-children pichat-tool-picker--emacs-tool-entries]
-  [["Selection" ("a" "All in group" pichat-tool-picker-emacs-group-all)
-    ("n" "None in group" pichat-tool-picker-emacs-group-none)
-    ("[" "Previous page" pichat-tool-picker-prev) ("]" "Next page" pichat-tool-picker-next)]
-   ["Action" ("RET" "Done" pichat-tool-picker-back) ("q" "Back" pichat-tool-picker-back)]]
-  (interactive) (transient-setup 'pichat-tool-picker-emacs-group))
-(transient-define-prefix pichat-tool-picker-extension-group ()
-  "Select the tools of one extension."
-  :class pichat-transient-prefix
-  [:description pichat-tool-picker--extension-group-description
-   :class transient-column :setup-children pichat-tool-picker--extension-tool-entries]
-  [["Selection" ("a" "All in extension" pichat-tool-picker-extension-group-all)
-    ("n" "None in extension" pichat-tool-picker-extension-group-none)
-    ("[" "Previous page" pichat-tool-picker-prev) ("]" "Next page" pichat-tool-picker-next)]
-   ["Action" ("RET" "Done" pichat-tool-picker-back) ("q" "Back" pichat-tool-picker-back)]]
-  (interactive) (transient-setup 'pichat-tool-picker-extension-group))
-(transient-define-prefix pichat-tool-picker-server ()
-  "Select MCP server tools."
-  :class pichat-transient-prefix
-  [:description pichat-tool-picker--server-tools-heading
-   :class transient-column :setup-children pichat-tool-picker--server-tools]
-  [["Selection" ("a" "All eligible" pichat-tool-picker-server-all)
-    ("n" "None" pichat-tool-picker-server-none)
-    ("[" "Previous page" pichat-tool-picker-prev) ("]" "Next page" pichat-tool-picker-next)]
-   ["Action" ("RET" "Done" pichat-tool-picker-back) ("q" "Back" pichat-tool-picker-back)]]
-  (interactive) (transient-setup 'pichat-tool-picker-server))
+(defun pichat-tool-picker-cancel ()
+  "Discard the tool choices and return to the draft."
+  (interactive)
+  (pichat-tool-picker--current)
+  (pichat-tool-picker--return :cancel))
+
+(defvar pichat-tool-picker-mode-map
+  (define-keymap
+    "M" #'pichat-tool-picker-mark-all
+    "U" #'pichat-tool-picker-unmark-all
+    "R" #'pichat-tool-picker-reset
+    "r" #'pichat-tool-picker-refresh
+    "RET" #'pichat-tool-picker-apply
+    "<return>" #'pichat-tool-picker-apply
+    "q" #'pichat-tool-picker-cancel
+    "C-c C-k" #'pichat-tool-picker-cancel)
+  "Keymap for the Tools list.")
+
+(define-derived-mode pichat-tool-picker-mode pichat-marked-list-mode "PiChat Tools"
+  "Choose the tools of a launch, restart or job draft.
+Marking a heading selects the eligible tools under it.
+
+\\{pichat-tool-picker-mode-map}"
+  (setq tabulated-list-format [("Tool" 30 nil) ("Details" 0 nil)]
+        pichat-marked-list-markable-p #'consp
+        pichat-marked-list-mark-function #'pichat-tool-picker--mark
+        revert-buffer-function (lambda (&rest _) (pichat-tool-picker--print)))
+  (add-hook 'kill-buffer-hook #'pichat-tool-picker--killed nil t)
+  (tabulated-list-init-header))
 
 (defun pichat-tool-picker-discovery-context (preset directory transport executable
                                                    &optional model extensions)
@@ -1079,45 +971,57 @@ probe.  Signal when discovery is unavailable there.  Start nothing."
                                      (copy-sequence extensions))))
     (cons runtime-cwd probe-context)))
 
+
+(defconst pichat-tool-picker--keys
+  '(:draft :callback :servers :loaded :error :version :cancel :cancel-extension-start)
+  "Keys of picker state that change while the list is open.")
+
+(defun pichat-tool-picker--setup (state)
+  "Return a new Tools list buffer owning picker STATE, without discovery."
+  (let ((buffer (generate-new-buffer (pichat-buffer-name "Tools"))))
+    (with-current-buffer buffer
+      (pichat-tool-picker-mode)
+      ;; With every changing key present, updates keep the plist's identity,
+      ;; by which discovery callbacks recognize the list that owns them.
+      (setq pichat-tool-picker--state
+            (append state (cl-loop for key in pichat-tool-picker--keys
+                                   unless (plist-member state key) append (list key nil))))
+      ;; A reused ready cache shows included future tools checked at once.
+      (pichat-tool-picker--materialize-all)
+      (pichat-tool-picker--print))
+    buffer))
+
 (defun pichat-tool-picker-open (preset selection directory transport executable callback
                                      &optional model discovery extensions)
-  "Open the Tools picker for PRESET with the initial tool SELECTION.
+  "Open the Tools list for PRESET with the initial tool SELECTION.
 If SELECTION is nil, start with the preset's choices.  DIRECTORY is the
 host working directory, TRANSPORT identifies the target, and EXECUTABLE
 is the Pi command on that target.  CALLBACK receives the tool selection,
 nil if unchanged from the preset, or :cancel if discarded.  Optional
 MODEL and added EXTENSIONS also apply to discovery, whose results can be
-reused from the owner's DISCOVERY draft."
+reused from the owner's DISCOVERY draft.  A list already open on the same
+DISCOVERY is discarded without calling its callback.  Return the buffer."
   (when (eq (plist-get preset :tools) :default)
     (user-error "Preset %s uses Pi defaults; Tools cannot customize it" (plist-get preset :name)))
   (pcase-let* ((`(,runtime-cwd . ,probe-context)
                 (pichat-tool-picker-discovery-context
                  preset directory transport executable model extensions))
                (discovery (or discovery (pichat-tool-discovery-draft-create))))
-    (when pichat-tool-picker--state (pichat-tool-picker--stop-discovery))
+    (dolist (buffer (buffer-list))
+      (when (with-current-buffer buffer
+              (and (derived-mode-p 'pichat-tool-picker-mode)
+                   (eq discovery (plist-get pichat-tool-picker--state :discovery))
+                   (progn (pichat-tool-picker--take-callback) t)))
+        (kill-buffer buffer)))
     (pichat-tool-discovery-draft-reset discovery probe-context)
-    (setq pichat-tool-picker--state
-          (list :preset preset :baseline (copy-sequence (plist-get preset :tools))
-                :draft (copy-tree (or selection (pichat-tool-selection-resolve preset)))
-                :discovery discovery :transport transport :runtime-cwd runtime-cwd
-                :emacs-catalogue (pichat-tools-catalogue) :emacs-group nil
-                :extension-group nil
-                :executable executable :callback callback :page 0 :cancel nil
-                :cancel-extension-start nil
-                ;; Entering a server page must preserve the plist identity
-                ;; captured by the asynchronous discovery callbacks.
-                :servers nil :server nil :loaded nil :error nil :version 0))
-    ;; A reused ready cache shows included future tools checked at once.
-    (pichat-tool-picker--materialize-all)
-    (transient-setup 'pichat-tool-picker)
-    (pichat-tool-picker--discover)))
-
-(defun pichat-tool-picker--abandoned ()
-  "Release probes when the user quits the entire Transient stack."
-  (when pichat-tool-picker--state
-    (pichat-tool-picker--stop-discovery)
-    (setq pichat-tool-picker--state nil)))
-(add-hook 'transient-post-exit-hook #'pichat-tool-picker--abandoned)
+    (let ((buffer (pichat-tool-picker--setup
+                   (list :preset preset :baseline (copy-sequence (plist-get preset :tools))
+                         :draft (copy-tree (or selection (pichat-tool-selection-resolve preset)))
+                         :discovery discovery :transport transport :runtime-cwd runtime-cwd
+                         :emacs-catalogue (pichat-tools-catalogue)
+                         :executable executable :callback callback))))
+      (with-current-buffer buffer (pichat-tool-picker--discover))
+      (pichat-view-display buffer 'pichat-tools t))))
 
 (provide 'pichat-tool-picker)
 ;;; pichat-tool-picker.el ends here

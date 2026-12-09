@@ -223,55 +223,46 @@
       (should-not (cl-some (lambda (text) (string-match-p "not available" text)) messages)))))
 
 (defmacro pichat-test-with-emacs-picker (preset draft &rest body)
-  "Run BODY with an Emacs-tool picker state for PRESET and DRAFT."
+  "Run BODY in a Tools list for PRESET and DRAFT."
   (declare (indent 2))
-  `(let* ((pichat-tool-picker--state
-           (list :preset ,preset :baseline (copy-sequence (plist-get ,preset :tools))
-                 :draft ,draft :discovery (pichat-tool-discovery-draft-create :status 'ready)
-                 :servers nil :loaded t :page 0
-                 :emacs-catalogue (pichat-tools-catalogue) :emacs-group nil)))
+  `(pichat-test-with-tool-picker
+       (list :preset ,preset :baseline (copy-sequence (plist-get ,preset :tools))
+             :draft ,draft :discovery (pichat-tool-discovery-draft-create :status 'ready)
+             :servers nil :loaded t
+             :emacs-catalogue (pichat-tools-catalogue))
      ,@body))
 
 (ert-deftest pichat-emacs-tools-picker-groups-support-all-none-and-partial-selection ()
   (pichat-test-with-emacs-tools
-    (let ((preset (pichat-test-emacs-preset "pichat_test_buffer")))
+    (let ((preset (pichat-test-emacs-preset "pichat_test_buffer"))
+          (emacs (lambda () (plist-get (pichat-tool-picker--selection) :emacs))))
       (pichat-test-with-emacs-picker preset
           (copy-tree (pichat-tool-selection-resolve preset))
-        (let* ((transient--prefix (transient--init-prefix 'pichat-tool-picker))
-               (transient--layout (transient--init-suffixes 'pichat-tool-picker))
-               (transient--suffixes (transient--flatten-suffixes transient--layout)))
-          (with-temp-buffer
-            (transient--insert-groups)
-            (should (string-match-p "Emacs-defined tools" (buffer-string)))
-            (should (string-match-p "Buffers (1/1)" (buffer-string)))
-            (should (string-match-p "Jobs (0/2)" (buffer-string)))
-            (should (string-match-p "Other (0/1)" (buffer-string)))))
+        (should (string-match-p "^  Emacs-defined tools +.*$"
+                                (pichat-test-tool-picker-line '(heading emacs))))
+        (should (string-match-p "^\\*   Buffers +1/1$"
+                                (pichat-test-tool-picker-line '(heading emacs "Buffers"))))
+        (should (string-match-p "^    Jobs +0/2$" (pichat-test-tool-picker-line '(heading emacs "Jobs"))))
+        (should (string-match-p "^    Other +0/1$" (pichat-test-tool-picker-line '(heading emacs "Other"))))
+        (should (string-match-p "^      pichat_test_set +approval · Set"
+                                (pichat-test-tool-picker-line '(emacs . "pichat_test_set"))))
         ;; Global select-all leaves Emacs-defined tools explicit.
-        (pichat-tool-picker-all)
-        (should (equal '("pichat_test_buffer")
-                       (plist-get (pichat-tool-picker--selection) :emacs)))
-        (setf (plist-get pichat-tool-picker--state :emacs-group) "Jobs")
-        (let* ((transient--prefix (transient--init-prefix 'pichat-tool-picker-emacs-group))
-               (transient--layout (transient--init-suffixes 'pichat-tool-picker-emacs-group))
-               (transient--suffixes (transient--flatten-suffixes transient--layout)))
-          (with-temp-buffer
-            (transient--insert-groups)
-            (should (string-match-p "\\[ \\] pichat_test_set (approval) — Set" (buffer-string)))
-            (should (string-match-p "does not approve" (buffer-string)))))
-        (pichat-tool-picker-emacs-group-all)
+        (pichat-tool-picker-mark-all)
+        (should (equal '("pichat_test_buffer") (funcall emacs)))
+        (pichat-test-tool-picker-mark '(heading emacs "Jobs"))
         (should (equal '("pichat_test_buffer" "pichat_test_list" "pichat_test_set")
-                       (plist-get (pichat-tool-picker--selection) :emacs)))
-        (pichat-tool-picker--toggle :emacs "pichat_test_set")
-        (should (equal '("pichat_test_buffer" "pichat_test_list")
-                       (plist-get (pichat-tool-picker--selection) :emacs)))
-        (pichat-tool-picker-emacs-group-none)
-        (should (equal '("pichat_test_buffer")
-                       (plist-get (pichat-tool-picker--selection) :emacs)))
-        (pichat-tool-picker-none)
-        (should-not (plist-get (pichat-tool-picker--selection) :emacs))
+                       (funcall emacs)))
+        (pichat-test-tool-picker-mark '(emacs . "pichat_test_set") 'toggle)
+        (should (equal '("pichat_test_buffer" "pichat_test_list") (funcall emacs)))
+        (pichat-test-tool-picker-mark '(heading emacs "Jobs") 'unmark)
+        (should (equal '("pichat_test_buffer") (funcall emacs)))
+        ;; The section heading selects every Emacs-defined tool listed.
+        (pichat-test-tool-picker-mark '(heading emacs))
+        (should (= 4 (length (funcall emacs))))
+        (pichat-tool-picker-unmark-all)
+        (should-not (funcall emacs))
         (pichat-tool-picker-reset)
-        (should (equal '("pichat_test_buffer")
-                       (plist-get (pichat-tool-picker--selection) :emacs)))))))
+        (should (equal '("pichat_test_buffer") (funcall emacs)))))))
 
 (ert-deftest pichat-emacs-tools-picker-apply-cancel-and-refresh-keep-exact-selection ()
   (pichat-test-with-emacs-tools
@@ -279,14 +270,12 @@
       (pichat-test-with-emacs-picker preset
           (copy-tree (pichat-tool-selection-resolve preset))
         (setf (plist-get pichat-tool-picker--state :callback) (lambda (value) (setq result value)))
-        (setf (plist-get pichat-tool-picker--state :emacs-group) "Jobs")
-        (pichat-tool-picker-emacs-group-all)
+        (pichat-test-tool-picker-mark '(heading emacs "Jobs"))
         ;; A tool registered later in the same group is listed, not selected.
         (pichat-define-tool pichat_test_new (:group "Jobs") "new")
-        (cl-letf (((symbol-function 'pichat-tool-picker--discover) #'ignore)
-                  ((symbol-function 'pichat-tool-picker--discover-extensions) #'ignore))
+        (cl-letf (((symbol-function 'pichat-tool-picker--discover) #'ignore))
           (pichat-tool-picker-refresh))
-        (should (= 3 (length (pichat-tool-picker--emacs-group-tools "Jobs"))))
+        (should (string-match-p "Jobs +2/3" (pichat-test-tool-picker-line '(heading emacs "Jobs"))))
         (should (equal '("pichat_test_list" "pichat_test_set")
                        (plist-get (pichat-tool-picker--selection) :emacs)))
         (pichat-tool-picker-apply)
@@ -295,16 +284,24 @@
           (list :builtins nil :emacs '("pichat_test_list"))
         (setf (plist-get pichat-tool-picker--state :callback) (lambda (value) (setq result value)))
         (remhash "pichat_test_list" pichat-tools-registry)
-        (cl-letf (((symbol-function 'pichat-tool-picker--discover) #'ignore)
-                  ((symbol-function 'pichat-tool-picker--discover-extensions) #'ignore))
+        (cl-letf (((symbol-function 'pichat-tool-picker--discover) #'ignore))
           (pichat-tool-picker-refresh))
         ;; The section says what will be skipped; Apply still succeeds.
         (let ((pichat-bridge-extension-file "/bridge.ts"))
+          (revert-buffer)
           (should (string-match-p "Not loaded, skipped: pichat_test_list"
-                                  (pichat-tool-picker--emacs-heading))))
+                                  (pichat-test-tool-picker-line '(heading emacs)))))
         (let ((pichat-rpc-bundled-bridge "/missing/pichat-bridge.ts"))
-          (should (string-match-p "(no PiChat bridge)"
-                                  (pichat-tool-picker--emacs-heading))))
+          (revert-buffer)
+          (should (string-match-p "no PiChat bridge"
+                                  (pichat-test-tool-picker-line '(heading emacs)))))
+        (let ((pichat-bridge-extension-file "/bridge.ts"))
+          (setf (plist-get pichat-tool-picker--state :transport)
+                (pichat-transport-resolve "/ssh:devbox:/tmp/" nil))
+          (revert-buffer)
+          (should (string-match-p "Emacs-defined tools +not over SSH$"
+                                  (pichat-test-tool-picker-line '(heading emacs))))
+          (setf (plist-get pichat-tool-picker--state :transport) nil))
         (pichat-tool-picker-apply)
         (should (equal '("pichat_test_list") (plist-get result :emacs)))))))
 

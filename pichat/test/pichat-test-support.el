@@ -26,6 +26,43 @@ in the selected window."
        (prog1 (progn ,@body)
          (should (memq (window-buffer (selected-window)) ,matched))))))
 
+;; Tools list
+
+(defmacro pichat-test-with-tool-picker (state &rest body)
+  "Run BODY in a Tools list buffer owning picker STATE.
+No discovery starts.  The buffer is killed afterwards without calling
+STATE's callback."
+  (declare (indent 1) (debug (form body)))
+  (let ((buffer (make-symbol "buffer")))
+    `(let ((,buffer (pichat-tool-picker--setup ,state)))
+       (unwind-protect
+           (with-current-buffer ,buffer ,@body)
+         (when (buffer-live-p ,buffer)
+           (with-current-buffer ,buffer (pichat-tool-picker--take-callback))
+           (kill-buffer ,buffer))))))
+
+(defun pichat-test-tool-picker-goto (id)
+  "Move point to the Tools list row ID, failing the test without one."
+  (goto-char (point-min))
+  (while (and (not (eobp)) (not (equal id (tabulated-list-get-id))))
+    (forward-line 1))
+  (should (equal id (tabulated-list-get-id))))
+
+(defun pichat-test-tool-picker-mark (id &optional operation)
+  "Run OPERATION, `mark' by default, `unmark' or `toggle', on row ID."
+  (pichat-test-tool-picker-goto id)
+  (pcase (or operation 'mark)
+    ('mark (pichat-marked-list-mark))
+    ('unmark (pichat-marked-list-unmark))
+    ('toggle (pichat-marked-list-toggle))))
+
+(defun pichat-test-tool-picker-line (id)
+  "Return the text of the Tools list row ID, without trailing spaces."
+  (save-excursion
+    (pichat-test-tool-picker-goto id)
+    (string-trim-right
+     (buffer-substring-no-properties (line-beginning-position) (line-end-position)))))
+
 (defvar pichat-test-include-integration nil
   "When non-nil, load and run real Pi integration tests.")
 

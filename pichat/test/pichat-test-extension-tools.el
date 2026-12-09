@@ -46,31 +46,36 @@
          (cache (pichat-tool-discovery-draft-create
                  :status 'ready :tools '((:name "child" :description "Useful child" :eligible t)
                                          (:name "hidden" :description "Hidden" :eligible nil))))
-         (pichat-tool-picker--state
-          (list :preset spec :baseline '("read") :draft '(:builtins ("read") :extensions ("child"))
-                :discovery cache :servers nil :loaded t :page 0))
-         (transient--prefix (transient--init-prefix 'pichat-tool-picker))
-         (transient--layout (transient--init-suffixes 'pichat-tool-picker))
-         (transient--suffixes (transient--flatten-suffixes transient--layout)))
-    (with-temp-buffer
-      (transient--insert-groups)
-      (should (string-match-p "Extension tools" (buffer-string)))
-      (should (string-match-p "Useful child" (buffer-string)))
-      (should (string-match-p "\\[✓\\] child" (buffer-string)))
-      (should-not (string-match-p "inactive" (buffer-string))))
-    (let ((hidden (cl-find "e2" transient--suffixes :key (lambda (suffix) (oref suffix key)) :test #'equal)))
-      (should hidden)
-      (should-error (funcall (oref hidden command)) :type 'user-error))
-    (pichat-tool-picker-none)
-    (should-not (plist-get (pichat-tool-picker--selection) :extensions))
-    (pichat-tool-picker-reset)
-    (should (equal '("child") (plist-get (pichat-tool-picker--selection) :extensions)))
-    (let (result)
-      (setf (plist-get pichat-tool-picker--state :callback) (lambda (value) (setq result value)))
-      (pichat-tool-picker--toggle :extensions "child")
-      (pichat-tool-picker-cancel)
-      (should (eq result :cancel))
-      (should (equal '("child") (plist-get spec :extensions))))))
+         result)
+    (pichat-test-with-tool-picker
+        (list :preset spec :baseline '("read") :draft '(:builtins ("read") :extensions ("child"))
+              :discovery cache :servers nil :loaded t
+              :callback (lambda (value) (setq result value)))
+      ;; A heading is marked when all of its eligible tools are.
+      (should (string-match-p "^\\* Extension tools +2 found$"
+                              (pichat-test-tool-picker-line '(heading extension))))
+      (should (string-match-p "^\\*   child +Useful child$"
+                              (pichat-test-tool-picker-line '(extension . "child"))))
+      (should (string-match-p "unavailable · Hidden"
+                              (pichat-test-tool-picker-line '(extension . "hidden"))))
+      ;; The whole description is reachable with `C-h .' on a truncated line.
+      (pichat-test-tool-picker-goto '(extension . "child"))
+      (should (equal "child: Useful child" (get-text-property (point) 'help-echo)))
+      (should (equal "child: Useful child"
+                     (get-text-property (1- (line-end-position)) 'help-echo)))
+      (should-error (pichat-test-tool-picker-mark '(extension . "hidden")) :type 'user-error)
+      (pichat-tool-picker-unmark-all)
+      (should-not (plist-get (pichat-tool-picker--selection) :extensions))
+      (should (string-match-p "^    child" (pichat-test-tool-picker-line '(extension . "child"))))
+      (pichat-tool-picker-reset)
+      (should (equal '("child") (plist-get (pichat-tool-picker--selection) :extensions)))
+      (pichat-test-tool-picker-mark '(extension . "child") 'toggle)
+      (should-not (plist-get (pichat-tool-picker--selection) :extensions))
+      (let ((buffer (current-buffer)))
+        (pichat-tool-picker-cancel)
+        (should-not (buffer-live-p buffer))))
+    (should (eq result :cancel))
+    (should (equal '("child") (plist-get spec :extensions)))))
 
 (ert-deftest pichat-extension-tools-picker-partitions-exact-known-names-without-prefix-guesses ()
   (let ((pichat-tool-picker--state
@@ -131,21 +136,11 @@ EXTRA-TOOLS are appended to the catalogue."
                         :source (funcall builtin "tool-search")))
             extra-tools)))))
 
-(defun pichat-test-extension-tools-render (prefix)
-  "Return the text of PREFIX for the current picker state."
-  (let* ((transient--prefix (transient--init-prefix prefix))
-         (transient--layout (transient--init-suffixes prefix))
-         (transient--suffixes (transient--flatten-suffixes transient--layout)))
-    (with-temp-buffer (transient--insert-groups) (buffer-string))))
-
-(defun pichat-test-extension-tools-run (prefix key)
-  "Run the suffix bound to KEY in PREFIX for the current picker state."
-  (let* ((transient--prefix (transient--init-prefix prefix))
-         (transient--layout (transient--init-suffixes prefix))
-         (suffix (cl-find key (transient--flatten-suffixes transient--layout)
-                          :key (lambda (suffix) (oref suffix key)) :test #'equal)))
-    (should suffix)
-    (funcall (oref suffix command))))
+(defun pichat-test-extension-tools-group-keys ()
+  "Return the keys of the extension group headings in the current list."
+  (cl-loop for (id) in tabulated-list-entries
+           when (and (eq (car id) 'heading) (eq (cadr id) 'extension) (cddr id))
+           collect (nth 2 id)))
 
 (ert-deftest pichat-extension-tools-picker-groups-by-provenance-with-pi-built-in-last ()
   (let ((pichat-tool-picker--state (pichat-test-extension-tools-grouped-state)))
@@ -164,13 +159,20 @@ EXTRA-TOOLS are appended to the catalogue."
                              (append (list (car group) (cadr group))
                                      (mapcar (lambda (tool) (plist-get tool :name)) (cddr group))))
                            (pichat-tool-picker--extension-groups))))
-    (let ((text (pichat-test-extension-tools-render 'pichat-tool-picker)))
-      (should (string-match-p "e1 pi-guardrails (1/3) →" text))
-      (should (string-match-p "e2 pi-archive (0/1) →" text))
-      (should (string-match-p "e3 probe (0/1) →" text))
-      (should (string-match-p "e4 Unattributed (0/1) →" text))
-      (should (string-match-p "e5 Pi built-in (0/2) →" text))
-      (should-not (string-match-p "guardrails_policy\\|mcp__" text)))
+    (pichat-test-with-tool-picker (pichat-test-extension-tools-grouped-state)
+      (should (equal '("npm:@pi-vault/pi-guardrails@1.2.3" "git:github.com/example/pi-archive@v1"
+                       "/ext/probe.ts" :unattributed :builtin)
+                     (pichat-test-extension-tools-group-keys)))
+      (dolist (row '(((heading extension "npm:@pi-vault/pi-guardrails@1.2.3")
+                      "^    pi-guardrails +1/3 · npm:@pi-vault/pi-guardrails@1\\.2\\.3$")
+                     ((heading extension "git:github.com/example/pi-archive@v1")
+                      "^    pi-archive +0/1 · git:")
+                     ((heading extension "/ext/probe.ts") "^    probe +0/1 · /ext/probe\\.ts$")
+                     ((heading extension :unattributed) "^    Unattributed +0/1$")
+                     ((heading extension :builtin) "^    Pi built-in +0/2$")
+                     ((extension . "guardrails_policy") "^      guardrails_policy +Policy$")))
+        (should (string-match-p (cadr row) (pichat-test-tool-picker-line (car row)))))
+      (should-not (string-match-p "mcp__" (buffer-string))))
     ;; Labels shared by two packages fall back to the exact source.
     (let ((pichat-tool-picker--state
            (pichat-test-extension-tools-grouped-state
@@ -181,58 +183,50 @@ EXTRA-TOOLS are appended to the catalogue."
       (should (equal '("npm:@pi-vault/pi-guardrails@1.2.3" "pi-archive" "probe" "npm:pi-guardrails")
                      (cl-subseq (mapcar #'cadr (pichat-tool-picker--extension-groups)) 0 4))))))
 
-(ert-deftest pichat-extension-tools-picker-group-page-checks-pages-and-returns ()
-  (let ((pichat-tool-picker--state
-         (pichat-test-extension-tools-grouped-state
-          ;; 21 more guardrails tools need a second group page.
-          (cl-loop for index from 1 to 21
-                   collect (list :name (format "guard_%02d" index) :eligible t :description "More"
-                                 :source (pichat-test-extension-tools-source
-                                          "npm:@pi-vault/pi-guardrails@1.2.3" "/cache/g/index.ts"
-                                          "/cache/node_modules/@pi-vault/pi-guardrails")))))
-        opened)
-    (setf (plist-get pichat-tool-picker--state :draft)
-          '(:builtins ("read") :mcp nil :extensions ("guardrails_status" "codemode") :emacs nil))
-    (cl-letf (((symbol-function 'transient-setup) (lambda (prefix &rest _) (setq opened prefix))))
-      (pichat-test-extension-tools-run 'pichat-tool-picker "e1")
-      (should (eq opened 'pichat-tool-picker-extension-group))
-      (should (equal "npm:@pi-vault/pi-guardrails@1.2.3"
-                     (plist-get pichat-tool-picker--state :extension-group)))
-      (let ((text (pichat-test-extension-tools-render 'pichat-tool-picker-extension-group)))
-        (should (string-match-p "^pi-guardrails: 1/24 selected$" text))
-        (should (string-match-p "npm:@pi-vault/pi-guardrails@1\\.2\\.3" text))
-        (should (string-match-p "\\[✓\\] guardrails_status — Status" text))
-        (should (string-match-p "guardrails_hidden (unavailable)" text))
-        (should (string-match-p "All in extension" text))
-        (should-not (string-match-p "guard_21\\|archive_search" text)))
-      ;; Checkboxes toggle exact names; hidden tools cannot be enabled.
-      (pichat-test-extension-tools-run 'pichat-tool-picker-extension-group "2")
+(ert-deftest pichat-extension-tools-picker-group-heading-marks-eligible-tools ()
+  (let ((guardrails '(heading extension "npm:@pi-vault/pi-guardrails@1.2.3")))
+    (pichat-test-with-tool-picker
+        (pichat-test-extension-tools-grouped-state
+         ;; Long groups are listed whole, without pages.
+         (cl-loop for index from 1 to 21
+                  collect (list :name (format "guard_%02d" index) :eligible t :description "More"
+                                :source (pichat-test-extension-tools-source
+                                         "npm:@pi-vault/pi-guardrails@1.2.3" "/cache/g/index.ts"
+                                         "/cache/node_modules/@pi-vault/pi-guardrails"))))
+      (setf (plist-get pichat-tool-picker--state :draft)
+            '(:builtins ("read") :mcp nil :extensions ("guardrails_status" "codemode") :emacs nil))
+      (revert-buffer)
+      (should (string-match-p "pi-guardrails +1/24 · npm:" (pichat-test-tool-picker-line guardrails)))
+      (should (string-match-p "^\\*     guardrails_status +Status$"
+                              (pichat-test-tool-picker-line '(extension . "guardrails_status"))))
+      (should (pichat-test-tool-picker-line '(extension . "guard_21")))
+      ;; Rows select exact names; unavailable tools cannot be selected.
+      (pichat-test-tool-picker-mark '(extension . "guardrails_policy"))
       (should (member "guardrails_policy" (plist-get (pichat-tool-picker--selection) :extensions)))
-      (should-error (pichat-test-extension-tools-run 'pichat-tool-picker-extension-group "3")
+      (should-error (pichat-test-tool-picker-mark '(extension . "guardrails_hidden"))
                     :type 'user-error)
-      ;; All/None change only this group's current eligible tools.
-      (pichat-tool-picker-extension-group-all)
+      ;; The heading selects or clears only this group's current eligible tools.
+      (pichat-test-tool-picker-mark guardrails)
       (let ((checked (plist-get (pichat-tool-picker--selection) :extensions)))
         (should (= 24 (length checked)))
         (should (member "codemode" checked))
         (should (member "guard_21" checked))
         (should-not (member "guardrails_hidden" checked)))
-      (pichat-tool-picker-extension-group-none)
+      (should (string-prefix-p "*" (pichat-test-tool-picker-line guardrails)))
+      (pichat-test-tool-picker-mark guardrails 'toggle)
       (should (equal '("codemode") (plist-get (pichat-tool-picker--selection) :extensions)))
-      ;; Paging stays within the group's tools.
-      (pichat-tool-picker--page 1 'pichat-tool-picker-extension-group)
-      (should (= 1 (plist-get pichat-tool-picker--state :page)))
-      (pichat-tool-picker--page 1 'pichat-tool-picker-extension-group)
-      (should (= 1 (plist-get pichat-tool-picker--state :page)))
-      (should (string-match-p "guard_21" (pichat-test-extension-tools-render
-                                          'pichat-tool-picker-extension-group)))
-      (pichat-tool-picker-back)
-      (should (eq opened 'pichat-tool-picker))
-      (should (= 0 (plist-get pichat-tool-picker--state :page)))
-      (should (string-match-p "e5 Pi built-in (1/2) →"
-                              (pichat-test-extension-tools-render 'pichat-tool-picker)))
-      ;; Top-level All checks every visible eligible extension tool.
-      (pichat-tool-picker-all)
+      (should (string-match-p "Pi built-in +1/2"
+                              (pichat-test-tool-picker-line '(heading extension :builtin))))
+      ;; Marking the section selects every eligible extension tool.
+      (pichat-test-tool-picker-mark '(heading extension))
+      (should (equal (sort (cl-loop for tool in (pichat-tool-picker--extension-tools)
+                                    when (plist-get tool :eligible) collect (plist-get tool :name))
+                           #'string<)
+                     (sort (copy-sequence (plist-get (pichat-tool-picker--selection) :extensions))
+                           #'string<)))
+      ;; M selects all eligible tools in discovery order.
+      (pichat-tool-picker-unmark-all)
+      (pichat-tool-picker-mark-all)
       (should (equal (cl-loop for tool in (pichat-tool-picker--extension-tools)
                               when (plist-get tool :eligible) collect (plist-get tool :name))
                      (plist-get (pichat-tool-picker--selection) :extensions))))))
@@ -242,88 +236,78 @@ EXTRA-TOOLS are appended to the catalogue."
         (pichat-saved-presets nil)
         (pichat-append-system-prompt nil)
         (guardrails "npm:@pi-vault/pi-guardrails@1.2.3")
-        result opened)
+        result)
     (pichat-make-preset 'future
       :tools '("read" ("npm:@pi-vault/pi-guardrails@1.2.3" . :all)))
     (let* ((preset (pichat-presets-resolve 'future))
-           (pichat-tool-picker--state (pichat-test-extension-tools-grouped-state)))
-      ;; The picker opens on the unexpanded baseline; once discovery is
-      ;; ready the group's current eligible tools show checked.
-      (setf (plist-get pichat-tool-picker--state :preset) preset
-            (plist-get pichat-tool-picker--state :draft) (pichat-tool-selection-resolve preset)
-            (plist-get pichat-tool-picker--state :callback) (lambda (value) (setq result value)))
-      (should (plist-get (pichat-tool-picker--selection) :unexpanded))
-      (pichat-tool-picker--materialize-all)
-      (should-not (plist-member (pichat-tool-picker--selection) :unexpanded))
-      (should (equal '("guardrails_status" "guardrails_policy")
-                     (plist-get (pichat-tool-picker--selection) :extensions)))
-      (should (string-match-p "e1 pi-guardrails (all) →"
-                              (pichat-test-extension-tools-render 'pichat-tool-picker)))
-      (cl-letf (((symbol-function 'transient-setup) (lambda (prefix &rest _) (setq opened prefix))))
-        (pichat-test-extension-tools-run 'pichat-tool-picker "e1")
-        (should (eq opened 'pichat-tool-picker-extension-group))
-        (let ((text (pichat-test-extension-tools-render 'pichat-tool-picker-extension-group)))
-          (should (string-match-p "^ \\* \\[✓\\] Include future tools$" text))
-          (should (string-match-p "\\[✓\\] guardrails_policy" text)))
+           (state (pichat-test-extension-tools-grouped-state))
+           (group (list 'heading 'extension guardrails))
+           (future (cons 'future guardrails))
+           (extensions (lambda () (plist-get (pichat-tool-picker--selection) :extensions)))
+           (all (lambda () (plist-get (pichat-tool-picker--selection) :all))))
+      (setf (plist-get state :preset) preset
+            (plist-get state :draft) (pichat-tool-selection-resolve preset)
+            (plist-get state :callback) (lambda (value) (setq result value)))
+      (should (plist-get (plist-get state :draft) :unexpanded))
+      ;; With discovery ready, the list opens with the group's current
+      ;; eligible tools checked.
+      (pichat-test-with-tool-picker state
+        (should-not (plist-member (pichat-tool-picker--selection) :unexpanded))
+        (should (equal '("guardrails_status" "guardrails_policy") (funcall extensions)))
+        (should (string-match-p "pi-guardrails +all · npm:" (pichat-test-tool-picker-line group)))
+        (should (string-match-p "^\\*     Include future tools" (pichat-test-tool-picker-line future)))
         ;; Unchecking a tool of the group keeps exact names, without :all.
-        (pichat-test-extension-tools-run 'pichat-tool-picker-extension-group "2")
-        (should-not (plist-get (pichat-tool-picker--selection) :all))
-        (should (equal '("guardrails_status") (plist-get (pichat-tool-picker--selection) :extensions)))
-        (should (string-match-p "\\[ \\] Include future tools"
-                                (pichat-test-extension-tools-render
-                                 'pichat-tool-picker-extension-group)))
-        (should (string-match-p "e1 pi-guardrails (1/3) →"
-                                (pichat-test-extension-tools-render 'pichat-tool-picker)))
+        (pichat-test-tool-picker-mark '(extension . "guardrails_policy") 'unmark)
+        (should-not (funcall all))
+        (should (equal '("guardrails_status") (funcall extensions)))
+        (should (string-match-p "^      Include future tools" (pichat-test-tool-picker-line future)))
+        (should (string-match-p "pi-guardrails +1/3" (pichat-test-tool-picker-line group)))
         ;; Turning it on checks every current eligible tool again.
-        (pichat-test-extension-tools-run 'pichat-tool-picker-extension-group "*")
-        (should (equal (list guardrails) (plist-get (pichat-tool-picker--selection) :all)))
-        (should (equal '("guardrails_status" "guardrails_policy")
-                       (plist-get (pichat-tool-picker--selection) :extensions)))
-        ;; Turning it off keeps the tools checked; None also turns it off.
-        (pichat-test-extension-tools-run 'pichat-tool-picker-extension-group "*")
-        (should-not (plist-get (pichat-tool-picker--selection) :all))
-        (should (equal '("guardrails_status" "guardrails_policy")
-                       (plist-get (pichat-tool-picker--selection) :extensions)))
-        (pichat-test-extension-tools-run 'pichat-tool-picker-extension-group "*")
-        (pichat-tool-picker-extension-group-none)
-        (should-not (plist-get (pichat-tool-picker--selection) :all))
-        (should-not (plist-get (pichat-tool-picker--selection) :extensions))
+        (pichat-test-tool-picker-mark future)
+        (should (equal (list guardrails) (funcall all)))
+        (should (equal '("guardrails_status" "guardrails_policy") (funcall extensions)))
+        ;; Turning it off keeps the tools checked; clearing the group also
+        ;; turns it off.
+        (pichat-test-tool-picker-mark future 'toggle)
+        (should-not (funcall all))
+        (should (equal '("guardrails_status" "guardrails_policy") (funcall extensions)))
+        (pichat-test-tool-picker-mark future)
+        (pichat-test-tool-picker-mark group 'unmark)
+        (should-not (funcall all))
+        (should-not (funcall extensions))
         ;; Groups without a stable source, such as Pi built-in, have no row.
-        (setf (plist-get pichat-tool-picker--state :extension-group) :builtin)
-        (should-not (string-match-p "Include future tools"
-                                    (pichat-test-extension-tools-render
-                                     'pichat-tool-picker-extension-group))))
-      ;; Reset restores the preset's :all with its current tools; top-level
-      ;; All never adds :all, None clears it.
-      (pichat-tool-picker-reset)
-      (should (equal (list guardrails) (plist-get (pichat-tool-picker--selection) :all)))
-      (should (equal '("guardrails_status" "guardrails_policy")
-                     (plist-get (pichat-tool-picker--selection) :extensions)))
-      (pichat-tool-picker-none)
-      (pichat-tool-picker-all)
-      (should-not (plist-get (pichat-tool-picker--selection) :all))
-      (pichat-tool-picker-reset)
-      ;; Apply returns the exact names found now with :all; the snapshot is
-      ;; complete, so a runtime can start from it.
-      (pichat-tool-picker-apply)
+        (should-not (cl-find-if (lambda (entry) (and (eq 'future (car (car entry)))
+                                                     (not (stringp (cdr (car entry))))))
+                                tabulated-list-entries))
+        ;; Reset restores the preset's :all with its current tools; M never
+        ;; adds :all, U clears it.
+        (pichat-tool-picker-reset)
+        (should (equal (list guardrails) (funcall all)))
+        (should (equal '("guardrails_status" "guardrails_policy") (funcall extensions)))
+        (pichat-tool-picker-unmark-all)
+        (pichat-tool-picker-mark-all)
+        (should-not (funcall all))
+        (pichat-tool-picker-reset)
+        ;; Apply returns the exact names found now with :all; the snapshot
+        ;; is complete, so a runtime can start from it.
+        (pichat-tool-picker-apply))
       (should (equal (list guardrails) (plist-get result :all)))
       (let ((tools (pichat-tool-selection-resolve preset result)))
         (should-not (plist-get tools :unexpanded))
         (should (equal '("--tools" "read,guardrails_policy,guardrails_status" "--no-mcp")
                        (pichat-tool-selection-args tools)))))
     ;; Without ready discovery the baseline cannot be applied.
-    (let* ((preset (pichat-presets-resolve 'future))
-           (pichat-tool-picker--state
-            (list :preset preset :baseline '("read")
-                  :draft (pichat-tool-selection-resolve preset)
-                  :discovery (pichat-tool-discovery-draft-create :status 'failed :error "boom")
-                  :servers nil :loaded t :page 0)))
-      (pichat-tool-picker--materialize-all)
-      (should (plist-get (pichat-tool-picker--selection) :unexpanded))
-      (should-error (pichat-tool-picker-apply) :type 'user-error)
-      (setf (plist-get pichat-tool-picker--state :extension-group) guardrails)
-      (setf (plist-get pichat-tool-picker--state :draft) '(:builtins ("read")))
-      (should-error (pichat-tool-picker--toggle-future guardrails) :type 'user-error))))
+    (let ((preset (pichat-presets-resolve 'future)))
+      (pichat-test-with-tool-picker
+          (list :preset preset :baseline '("read")
+                :draft (pichat-tool-selection-resolve preset)
+                :discovery (pichat-tool-discovery-draft-create :status 'failed :error "boom")
+                :servers nil :loaded t)
+        (should (plist-get (pichat-tool-picker--selection) :unexpanded))
+        (should (string-match-p "failed: boom" (pichat-test-tool-picker-line '(heading extension))))
+        (should-error (pichat-tool-picker-apply) :type 'user-error)
+        (setf (plist-get pichat-tool-picker--state :draft) '(:builtins ("read")))
+        (should-error (pichat-tool-picker--toggle-future guardrails) :type 'user-error)))))
 
 (ert-deftest pichat-extension-tools-expand-all-uses-provenance-and-eligibility ()
   (let* ((builtin (lambda (name) (pichat-test-extension-tools-source "builtin" (concat "builtin:" name))))
@@ -387,7 +371,7 @@ EXTRA-TOOLS are appended to the catalogue."
                     '("pkg_a") (pichat-tool-discovery-draft-create :status 'failed))))
     (should (equal '(("pkg_a")) (pichat-tool-picker-tool-sources '("pkg_a") nil)))))
 
-(ert-deftest pichat-extension-tools-picker-labels-sources-and-pages-groups ()
+(ert-deftest pichat-extension-tools-picker-labels-sources-and-lists-all-groups ()
   ;; Path-loaded sources group by package directory (or file) and are
   ;; labelled by file name, or by directory name for index files.
   (dolist (case `(("local" "/ext/pkg/index.ts" "/ext/pkg" "/ext/pkg" "pkg")
@@ -404,21 +388,18 @@ EXTRA-TOOLS are appended to the catalogue."
       (should (equal key (pichat-tool-picker--extension-group-key tool)))
       (should (equal label (pichat-tool-picker--extension-group-label key)))))
   (should (eq :unattributed (pichat-tool-picker--extension-group-key '(:name "t"))))
-  ;; More groups than one page: the main page pages groups, not tools.
-  (let ((pichat-tool-picker--state
-         (pichat-test-extension-tools-grouped-state
-          (cl-loop for index from 1 to 20
-                   collect (list :name (format "extra_%02d" index) :eligible t :description ""
-                                 :source (pichat-test-extension-tools-source
-                                          "cli" (format "/ext/extra-%02d.ts" index)))))))
-    (should (= 25 (length (pichat-tool-picker--extension-groups))))
-    (should-not (string-match-p "Pi built-in" (pichat-test-extension-tools-render 'pichat-tool-picker)))
-    (cl-letf (((symbol-function 'transient-setup) #'ignore))
-      (pichat-tool-picker--page 1 'pichat-tool-picker))
-    (should (= 1 (plist-get pichat-tool-picker--state :page)))
-    (let ((text (pichat-test-extension-tools-render 'pichat-tool-picker)))
-      (should (string-match-p "e1 extra-18 (0/1) →" text))
-      (should (string-match-p "e5 Pi built-in (0/2) →" text)))))
+  ;; Many groups are listed whole, without pages.
+  (pichat-test-with-tool-picker
+      (pichat-test-extension-tools-grouped-state
+       (cl-loop for index from 1 to 20
+                collect (list :name (format "extra_%02d" index) :eligible t :description ""
+                              :source (pichat-test-extension-tools-source
+                                       "cli" (format "/ext/extra-%02d.ts" index)))))
+    (should (= 25 (length (pichat-test-extension-tools-group-keys))))
+    (should (string-match-p "^    extra-18 +0/1"
+                            (pichat-test-tool-picker-line '(heading extension "/ext/extra-18.ts"))))
+    (should (string-match-p "^    Pi built-in +0/2"
+                            (pichat-test-tool-picker-line '(heading extension :builtin))))))
 
 (ert-deftest pichat-extension-tools-picker-attributes-added-extension-tools-by-resolved-path ()
   (let* ((dir (make-temp-file "pichat-added-" t))
@@ -452,14 +433,14 @@ EXTRA-TOOLS are appended to the catalogue."
                                (concat agent "npm/f35b2129/node_modules/other/index.ts"))
                       (funcall cli "probe_child" "/ext/probe.ts")))
           ;; Added specs, as given, become the group keys.
-          (let ((pichat-tool-picker--state
-                 (list :preset (pichat-presets-resolve 'manual) :baseline '("read")
-                       :draft '(:builtins ("read") :mcp nil :extensions ("guard_check") :emacs nil)
-                       :servers nil :loaded t :page 0
-                       :discovery (pichat-tool-discovery-draft-create
-                                   :status 'ready :tools tools
-                                   :context (list :transport pichat-transport-local :cwd cwd
-                                                  :extensions specs)))))
+          (pichat-test-with-tool-picker
+              (list :preset (pichat-presets-resolve 'manual) :baseline '("read")
+                    :draft '(:builtins ("read") :mcp nil :extensions ("guard_check") :emacs nil)
+                    :servers nil :loaded t
+                    :discovery (pichat-tool-discovery-draft-create
+                                :status 'ready :tools tools
+                                :context (list :transport pichat-transport-local :cwd cwd
+                                               :extensions specs)))
             (should (equal '(("./guard.ts" "guard" "guard_check")
                              ("pkg-link/" "pkg-link" "pkg_tool")
                              ("npm:@pi-vault/pi-guardrails@1.2.3" "pi-guardrails" "guardrails_status")
@@ -472,13 +453,12 @@ EXTRA-TOOLS are appended to the catalogue."
                                              (mapcar (lambda (tool) (plist-get tool :name))
                                                      (cddr group))))
                                    (pichat-tool-picker--extension-groups))))
-            (let ((text (pichat-test-extension-tools-render 'pichat-tool-picker)))
-              (should (string-match-p "e1 guard (1/1) →" text))
-              (should (string-match-p "e3 pi-guardrails (0/1) →" text)))
-            (setf (plist-get pichat-tool-picker--state :extension-group) "./guard.ts")
-            (should (string-match-p "^guard: 1/1 selected\n.*\\./guard\\.ts"
-                                    (pichat-test-extension-tools-render
-                                     'pichat-tool-picker-extension-group))))
+            (should (string-match-p "^\\*   guard +1/1 · \\./guard\\.ts$"
+                                    (pichat-test-tool-picker-line
+                                     '(heading extension "./guard.ts"))))
+            (should (string-match-p "^    pi-guardrails +0/1 · npm:"
+                                    (pichat-test-tool-picker-line
+                                     '(heading extension "npm:@pi-vault/pi-guardrails@1.2.3")))))
           ;; Without added extensions: paths group as before, and package
           ;; cache paths, which name no stable extension, are unattributed.
           (should (equal (expand-file-name "guard.ts" dir)
@@ -532,32 +512,86 @@ EXTRA-TOOLS are appended to the catalogue."
 (ert-deftest pichat-extension-tools-picker-reuses-draft-and-invalidates-model-and-prompt-context ()
   (let ((pichat-rpc-command nil) (pichat-pi-extra-args nil)
         (pichat-pi-default-args '("--mode" "rpc")) (pichat-default-model nil)
-        (pichat-bridge-extension-file nil) (pichat-tool-picker--state nil)
+        (pichat-bridge-extension-file nil)
         (cache (pichat-tool-discovery-draft-create))
         (spec '(:name test :tools ("read") :append-system-prompt "Captured instructions\n"))
-        (calls 0) captured)
-    (cl-letf (((symbol-function 'transient-setup) #'ignore)
-              ((symbol-function 'pichat-tool-picker--refresh-display) #'ignore)
-              ((symbol-function 'pichat-tool-picker--refresh-children) #'ignore)
-              ((symbol-function 'pichat-mcp-discovery-start)
+        (calls 0) captured lists)
+    (cl-letf (((symbol-function 'pichat-mcp-discovery-start)
                (lambda (_transport _cwd _exe callback) (funcall callback nil nil) #'ignore))
               ((symbol-function 'pichat-tool-discovery-start)
                (lambda (_transport _cwd _exe callback &rest options)
                  (cl-incf calls) (setq captured (plist-get options :args))
                  (funcall callback '((:name "child" :description "Child" :eligible t)) nil) #'ignore)))
-      (pichat-tool-picker-open spec nil default-directory pichat-transport-local "pi" #'ignore "provider/a" cache)
-      (should (= calls 1))
-      (should (member "provider/a" captured))
-      (should (member "Captured instructions\n" captured))
-      (pichat-tool-picker-open spec nil default-directory pichat-transport-local "pi" #'ignore "provider/a" cache)
-      (should (= calls 1))
-      (pichat-tool-picker-refresh)
-      (should (= calls 2))
-      (pichat-tool-picker-open spec nil default-directory pichat-transport-local "pi" #'ignore "provider/b" cache)
-      (should (= calls 3))
-      (should (member "provider/b" captured))
-      (pichat-tool-picker--abandoned)
-      (should-not pichat-tool-picker--state))))
+      (unwind-protect
+          (progn
+            (push (pichat-tool-picker-open spec nil default-directory pichat-transport-local "pi"
+                                           #'ignore "provider/a" cache)
+                  lists)
+            (should (= calls 1))
+            (should (member "provider/a" captured))
+            (should (member "Captured instructions\n" captured))
+            (push (pichat-tool-picker-open spec nil default-directory pichat-transport-local "pi"
+                                           #'ignore "provider/a" cache)
+                  lists)
+            (should (= calls 1))
+            ;; The second list replaced the first one on the same discovery.
+            (should-not (buffer-live-p (cadr lists)))
+            (with-current-buffer (car lists)
+              (should (pichat-test-tool-picker-line '(extension . "child")))
+              (pichat-tool-picker-refresh))
+            (should (= calls 2))
+            (push (pichat-tool-picker-open spec nil default-directory pichat-transport-local "pi"
+                                           #'ignore "provider/b" cache)
+                  lists)
+            (should (= calls 3))
+            (should (member "provider/b" captured)))
+        (dolist (buffer lists) (when (buffer-live-p buffer) (kill-buffer buffer)))))))
+
+(ert-deftest pichat-extension-tools-picker-owns-its-discovery ()
+  (let* ((pichat-rpc-command nil) (pichat-pi-extra-args nil)
+         (pichat-pi-default-args '("--mode" "rpc")) (pichat-default-model nil)
+         (pichat-bridge-extension-file nil)
+         (spec '(:name test :tools ("read")))
+         (cancelled nil) (results nil) mcp-done tools-done buffer)
+    (cl-letf (((symbol-function 'pichat-mcp-discovery-start)
+               (lambda (_transport _cwd _exe callback)
+                 (setq mcp-done callback)
+                 (lambda () (push 'mcp cancelled))))
+              ((symbol-function 'pichat-tool-discovery-start)
+               (lambda (_transport _cwd _exe callback &rest _options)
+                 (setq tools-done callback)
+                 (lambda () (push 'extensions cancelled)))))
+      (unwind-protect
+          (progn
+            (setq buffer (pichat-tool-picker-open
+                          spec nil default-directory pichat-transport-local "pi"
+                          (lambda (value) (push value results))))
+            ;; Progress shows in the list; the list stays usable meanwhile.
+            (with-current-buffer buffer
+              (should (string-match-p "Discovering MCP servers"
+                                      (pichat-test-tool-picker-line '(heading mcp))))
+              (should (string-match-p "discovering…"
+                                      (pichat-test-tool-picker-line '(heading extension))))
+              (pichat-test-tool-picker-mark '(builtin . "read") 'unmark))
+            ;; Results arriving while another buffer is current update the
+            ;; list in place without selecting it.
+            (with-temp-buffer
+              (funcall mcp-done nil '("no config"))
+              (funcall tools-done '((:name "child" :description "Child" :eligible t)) nil))
+            (with-current-buffer buffer
+              (should (string-match-p "no config" (pichat-test-tool-picker-line '(heading mcp))))
+              (should (pichat-test-tool-picker-line '(extension . "child")))
+              (should-not (plist-get (pichat-tool-picker--selection) :builtins))
+              ;; Killing the list stops pending discovery and cancels once.
+              (pichat-tool-picker-refresh))
+            (setq cancelled nil)
+            (kill-buffer buffer)
+            (should (memq 'mcp cancelled))
+            (should (memq 'extensions cancelled))
+            (should-not results)
+            (pichat-test-wait-until (lambda () results) 2 "cancel after kill")
+            (should (equal '(:cancel) results)))
+        (when (buffer-live-p buffer) (kill-buffer buffer))))))
 
 (defun pichat-test-extension-tools-active (session)
   "Query the fixture's real observed active names in SESSION, without a model."

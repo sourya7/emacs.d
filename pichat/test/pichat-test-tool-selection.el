@@ -127,10 +127,10 @@
                    (plist-get (plist-get profile :tools) :mcp)))))
 
 (ert-deftest pichat-tool-selection-picker-reset-and-empty-are-distinct ()
-  (let ((pichat-tool-picker--state
-         (list :baseline '("read" "edit")
-               :draft '(:builtins ("read") :mcp nil))))
-    (pichat-tool-picker--toggle :builtins "read")
+  (pichat-test-with-tool-picker
+      (list :baseline '("read" "edit")
+            :draft '(:builtins ("read") :mcp nil))
+    (pichat-test-tool-picker-mark '(builtin . "read") 'toggle)
     (should-not (plist-get (pichat-tool-picker--selection) :builtins))
     (pichat-tool-picker-reset)
     (should (equal '("read" "edit")
@@ -150,77 +150,80 @@
     (should-not (plist-get scope :tool-selection))
     (should-not (plist-get scope :tool-target))))
 
-(ert-deftest pichat-tool-picker-transients-render-dynamic-groups ()
-  (let ((pichat-tool-picker--state
-         (list :preset (pichat-presets-resolve 'manual)
-               :baseline '("read" "edit")
-               :draft '(:builtins ("read" "edit") :mcp nil)
-               :loaded t :page 0 :server "probe"
-               :servers (list (list :name "probe" :state "connected"
-                                    :tools (list (list :name "search"
-                                                       :exposure "direct"
-                                                       :eligible t)))))))
-    (dolist (prefix '(pichat-tool-picker pichat-tool-picker-server))
-      (let* ((transient--prefix (transient--init-prefix prefix))
-             (transient--layout (transient--init-suffixes prefix))
-             (transient--suffixes (transient--flatten-suffixes transient--layout)))
-        (with-temp-buffer
-          (transient--insert-groups)
-          (if (eq prefix 'pichat-tool-picker)
-              (progn
-                (should (string-match-p "\\[✓\\]" (buffer-string)))
-                (should (string-match-p "probe" (buffer-string))))
-            (should (string-match-p "search" (buffer-string)))))))))
+(ert-deftest pichat-tool-picker-lists-builtins-and-mcp-servers-by-group ()
+  (pichat-test-with-tool-picker
+      (list :preset (pichat-presets-resolve 'manual)
+            :baseline '("read" "edit")
+            :draft '(:builtins ("read") :mcp nil)
+            :loaded t
+            :servers (list (list :name "probe" :state "connected"
+                                 :tools (list (list :name "search"
+                                                    :exposure "direct"
+                                                    :eligible t)))))
+    (should (equal '((heading builtin) (builtin . "read") (builtin . "edit")
+                     (heading extension) (heading mcp) (heading mcp "probe")
+                     (mcp "probe" . "search") (heading emacs))
+                   (mapcar #'car tabulated-list-entries)))
+    (should (string-match-p "^  Built-in tools +1/2$" (pichat-test-tool-picker-line '(heading builtin))))
+    (should (string-match-p "^\\*   read$" (pichat-test-tool-picker-line '(builtin . "read"))))
+    (should (string-match-p "^    probe +connected, 0/1$"
+                            (pichat-test-tool-picker-line '(heading mcp "probe"))))
+    ;; The list needs no more than 80 columns apart from descriptions.
+    (should (<= (string-width (pichat-test-tool-picker-line '(heading mcp "probe"))) 80))))
 
 (ert-deftest pichat-tool-picker-renders-mcp-exposures-and-derived-route ()
-  (let ((pichat-tool-picker--state
-         (list :draft '(:mcp (("probe" . "later")))
-               :loaded t :page 0 :server "probe"
-               :servers (pichat-test-mcp-eligibility-catalogue)
-               :discovery (pichat-tool-discovery-draft-create
-                           :status 'ready
-                           :tools '((:name "tool_search" :description "Search tools"
-                                     :eligible t :reaches-tools t))))))
-    (dolist (prefix '(pichat-tool-picker pichat-tool-picker-server))
-      (let* ((transient--prefix (transient--init-prefix prefix))
-             (transient--layout (transient--init-suffixes prefix))
-             (transient--suffixes (transient--flatten-suffixes transient--layout)))
-        (with-temp-buffer
-          (transient--insert-groups)
-          (should (string-search "tool_search (required by MCP selection" (buffer-string)))
-          (when (eq prefix 'pichat-tool-picker-server)
-            (dolist (row '("[ ] coded (codemode)" "[✓] later (deferred)"
-                           "[ ] direct (direct)" "[ ] hidden (hidden, unavailable)"))
-              (should (string-search row (buffer-string))))))))))
+  (pichat-test-with-tool-picker
+      (list :draft '(:mcp (("probe" . "later")))
+            :loaded t
+            :servers (pichat-test-mcp-eligibility-catalogue)
+            :discovery (pichat-tool-discovery-draft-create
+                        :status 'ready
+                        :tools '((:name "tool_search" :description "Search tools"
+                                  :eligible t :reaches-tools t))))
+    (should (string-search "tool_search (required by MCP selection at launch)"
+                           (pichat-test-tool-picker-line '(heading mcp))))
+    (dolist (row '((("probe" . "coded") . "^      coded +codemode$")
+                   (("probe" . "later") . "^\\*     later +deferred$")
+                   (("probe" . "direct") . "^      direct +direct$")
+                   (("probe" . "hidden") . "^      hidden +hidden, unavailable$")))
+      (should (string-match-p (cdr row) (pichat-test-tool-picker-line (cons 'mcp (car row))))))
+    ;; An unreachable selection is explained in the section, in text.
+    (setf (plist-get pichat-tool-picker--state :discovery)
+          (pichat-tool-discovery-draft-create :status 'ready))
+    (revert-buffer)
+    (should (string-match-p "MCP servers +[0-9]+ servers; ."
+                            (pichat-test-tool-picker-line '(heading mcp))))))
 
 (ert-deftest pichat-tool-picker-mcp-bulk-actions-keep-exact-choices ()
   (let* ((pairs '(("probe" . "coded") ("probe" . "later") ("probe" . "direct")))
          (peer '("peer" . "later"))
-         (baseline '(:mcp (("probe" . "hidden") ("peer" . "later"))))
-         (pichat-tool-picker--state
-          (list :preset baseline :draft (copy-tree baseline) :loaded t :server "probe"
-                :servers (append (pichat-test-mcp-eligibility-catalogue)
-                                 '((:name "peer" :tools ((:name "later" :exposure "direct" :eligible t)))))
-                :discovery (pichat-tool-discovery-draft-create :status 'ready)))
-         (pichat-tool-picker--page-size 2))
-    (pichat-tool-picker-server-all)
-    (should (equal (cons peer pairs) (plist-get (pichat-tool-picker--selection) :mcp)))
-    (pichat-tool-picker-server-none)
-    (should (equal (list peer) (plist-get (pichat-tool-picker--selection) :mcp)))
-    (pichat-tool-picker-all)
-    (should (equal (append pairs (list peer)) (plist-get (pichat-tool-picker--selection) :mcp)))
-    (should-not (plist-get (pichat-tool-picker--selection) :extensions))
-    (pichat-tool-picker-none)
-    (should-not (plist-get (pichat-tool-picker--selection) :mcp))
-    (pichat-tool-picker-reset)
-    (should (equal (plist-get baseline :mcp) (plist-get (pichat-tool-picker--selection) :mcp)))
-    ;; A checked row that became unavailable can be removed but not re-added.
-    (let ((pichat-tool-picker--page-size 20))
-      (cl-letf (((symbol-function 'transient-parse-suffixes) (lambda (_ specs) specs)))
-        (let ((toggle (nth 2 (nth 3 (pichat-tool-picker--server-tools nil)))))
-          (funcall toggle)
-          (should (equal (list peer) (plist-get (pichat-tool-picker--selection) :mcp)))
-          (should-error (funcall toggle) :type 'user-error))))))
+         (hidden '("probe" . "hidden"))
+         (baseline (list :mcp (list hidden peer)))
+         (mcp (lambda () (plist-get (pichat-tool-picker--selection) :mcp))))
+    (pichat-test-with-tool-picker
+        (list :preset baseline :draft (copy-tree baseline) :loaded t
+              :servers (append (pichat-test-mcp-eligibility-catalogue)
+                               '((:name "peer" :tools ((:name "later" :exposure "direct" :eligible t)))))
+              :discovery (pichat-tool-discovery-draft-create :status 'ready))
+      ;; A server heading adds its eligible tools and keeps other choices.
+      (pichat-test-tool-picker-mark '(heading mcp "probe"))
+      (should (equal (append (list hidden peer) pairs) (funcall mcp)))
+      (pichat-test-tool-picker-mark '(heading mcp "probe") 'unmark)
+      (should (equal (list peer) (funcall mcp)))
+      (pichat-tool-picker-mark-all)
+      (should (equal (append pairs (list peer)) (funcall mcp)))
+      (should-not (plist-get (pichat-tool-picker--selection) :extensions))
+      (pichat-tool-picker-unmark-all)
+      (should-not (funcall mcp))
+      (pichat-tool-picker-reset)
+      (should (equal (plist-get baseline :mcp) (funcall mcp)))
+      ;; A checked row that became unavailable can be removed but not re-added.
+      (pichat-test-tool-picker-mark (cons 'mcp hidden) 'toggle)
+      (should (equal (list peer) (funcall mcp)))
+      (should-error (pichat-test-tool-picker-mark (cons 'mcp hidden) 'toggle) :type 'user-error)
+      ;; Before MCP discovery completes, a server heading cannot add tools.
+      (setf (plist-get pichat-tool-picker--state :loaded) nil)
+      (should-error (pichat-test-tool-picker-mark '(heading mcp "probe")) :type 'user-error))))
 
 (ert-deftest pichat-tool-picker-apply-does-not-save-derived-mcp-access ()
   (let* ((selection '(:builtins nil :mcp (("probe" . "later"))))
@@ -238,46 +241,78 @@
     (should (equal (plist-get selection :mcp) (plist-get applied :mcp)))
     (should-not (plist-get applied :extensions))))
 
-(ert-deftest pichat-tool-picker-discovery-rebuilds-visible-choices-without-paging ()
-  (let ((pichat-tool-picker--state
-         (list :preset (pichat-presets-resolve 'manual)
-               :baseline '("read" "edit")
-               :draft '(:builtins ("read" "edit") :mcp nil)
-               :transport (pichat-transport-resolve default-directory 'local)
-               :runtime-cwd default-directory :executable "pi" :page 0))
-        callback)
+(ert-deftest pichat-tool-picker-discovery-updates-the-list-in-place ()
+  (let (callback)
     (cl-letf (((symbol-function 'pichat-mcp-discovery-start)
                (lambda (_transport _cwd _executable done)
                  (setq callback done)
                  (lambda () nil))))
-      (unwind-protect
-          (progn
-            (transient-setup 'pichat-tool-picker)
-            (pichat-tool-picker--discover)
-            (with-temp-buffer
-              (transient--insert-groups)
-              (should (string-match-p "Discovering MCP servers" (buffer-string)))
-              (should-not (string-match-p "probe (connected" (buffer-string))))
+      (pichat-test-with-tool-picker
+          (list :preset (pichat-presets-resolve 'manual)
+                :baseline '("read" "edit")
+                :draft '(:builtins ("read" "edit") :mcp nil)
+                :transport (pichat-transport-resolve default-directory 'local)
+                :runtime-cwd default-directory :executable "pi")
+        (pichat-test-tool-picker-goto '(builtin . "edit"))
+        (pichat-tool-picker--discover)
+        (should (string-match-p "Discovering MCP servers"
+                                (pichat-test-tool-picker-line '(heading mcp))))
+        (let ((picker (current-buffer)))
+          (with-temp-buffer
             (funcall callback
                      (list (list :name "probe" :state "connected"
-                                 :tools (list (list :name "search"
-                                                    :exposure "direct"
-                                                    :eligible t)))) nil)
-            (with-temp-buffer
-              (transient--insert-groups)
-              (should (string-match-p "probe (connected" (buffer-string))))
-            (setq pichat-tool-picker--state
-                  (plist-put pichat-tool-picker--state :server "probe"))
-            (transient-setup 'pichat-tool-picker-server)
+                                 :tools (list (list :name "search" :exposure "direct"
+                                                    :eligible t))))
+                     nil))
+          (should (eq picker (current-buffer))))
+        (should (string-match-p "probe +connected, 0/1"
+                                (pichat-test-tool-picker-line '(heading mcp "probe"))))
+        ;; Point stays on its row while rows are added above and below.
+        (should (equal '(builtin . "edit") (tabulated-list-get-id)))
+        (pichat-tool-picker--discover)
+        (funcall callback
+                 (list (list :name "probe" :state "connected"
+                             :tools (list (list :name "search" :eligible t)
+                                          (list :name "lookup" :eligible t))))
+                 nil)
+        (should (pichat-test-tool-picker-line '(mcp "probe" . "lookup")))
+        ;; A list window that is not selected also keeps its row.
+        (save-window-excursion
+          (let* ((window (progn (switch-to-buffer (current-buffer) nil t)
+                                (selected-window)))
+                 (other (split-window window)))
+            (pichat-test-tool-picker-goto '(builtin . "edit"))
+            (set-window-point window (point))
             (pichat-tool-picker--discover)
-            (funcall callback
-                     (list (list :name "probe" :state "connected"
-                                 :tools (list (list :name "search" :eligible t)
-                                              (list :name "lookup" :eligible t)))) nil)
+            (select-window other)
             (with-temp-buffer
-              (transient--insert-groups)
-              (should (string-match-p "lookup" (buffer-string)))))
-        (transient-quit-all)))))
+              (funcall callback
+                       (list (list :name "probe" :state "connected"
+                                   :tools (list (list :name "search" :eligible t))))
+                       nil))
+            (should (pichat-test-tool-picker-line '(mcp "probe" . "search")))
+            (save-excursion
+              (goto-char (window-point window))
+              (should (equal '(builtin . "edit") (tabulated-list-get-id))))))))))
+
+(ert-deftest pichat-tool-picker-open-uses-the-tools-display-category ()
+  (cl-letf (((symbol-function 'pichat-mcp-discovery-start)
+             (lambda (&rest _) (lambda () nil))))
+    (save-window-excursion
+      (let ((buffer (pichat-test-with-display-category 'pichat-tools
+                      (pichat-tool-picker-open
+                       (pichat-presets-resolve 'manual)
+                       '(:builtins ("read") :mcp nil)
+                       default-directory
+                       (pichat-transport-resolve default-directory 'local)
+                       "pi" #'ignore)
+                      (window-buffer (selected-window)))))
+        (unwind-protect
+            (with-current-buffer buffer
+              (should (derived-mode-p 'pichat-tool-picker-mode)))
+          (when (buffer-live-p buffer)
+            (with-current-buffer buffer (pichat-tool-picker--take-callback))
+            (kill-buffer buffer)))))))
 
 (provide 'pichat-test-tool-selection)
 ;;; pichat-test-tool-selection.el ends here

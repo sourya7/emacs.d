@@ -78,6 +78,8 @@ PiChat's display defaults. For example, to show reports in the selected window:
 - `pichat-manager`: the runtime manager.
 - `pichat-jobs`: Jobs and Runs, and the job file list.
 - `pichat-extensions`: the launcher's added extensions list.
+- `pichat-tools`: the Tools list of the launcher, reconfiguration and job
+  drafts.
 
 The temporary preview in the archive-backed Consult picker has no PiChat
 window display category, so a `pichat-preview` rule in `display-buffer-alist`

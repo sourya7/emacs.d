@@ -7,6 +7,10 @@
 (setq transient-save-history nil)
 
 (defun pichat-test-ssh-ui--wait-for-tools (description)
+  "Wait until the selected Tools list has discovered tools, per DESCRIPTION.
+Leave that list current."
+  (set-buffer (window-buffer (selected-window)))
+  (should (derived-mode-p 'pichat-tool-picker-mode))
   (pichat-test-wait-until
    (lambda ()
      (and (plist-get pichat-tool-picker--state :loaded)
@@ -18,7 +22,7 @@
                     (plist-get pichat-tool-picker--state :transport))))
   (should (cl-some (lambda (tool) (equal "probe_child" (plist-get tool :name)))
                    (pichat-tool-picker--extension-tools)))
-  (should (window-live-p transient--window)))
+  (should (eq (current-buffer) (window-buffer (selected-window)))))
 
 (ert-deftest pichat-integration-ssh-reconfigure-live-ui ()
   "Drive real SSH Tools discovery from ordinary launch, Jobs and restart."
@@ -107,24 +111,14 @@
          (should (equal "Restart · manual → coding" (pichat--reconfigure-action-description)))
          (execute-kbd-macro (kbd "x"))
          (pichat-test-ssh-ui--wait-for-tools "reconfiguration SSH Tools Open")
-         ;; Locate the displayed keys by tool name, not catalogue ordering.
-         ;; Pi reports provenance, so probe_child sits in its extension's group.
-         (let* ((index (cl-position "write" (plist-get pichat-tool-picker--state :baseline)
-                                    :test #'equal))
-                (named (lambda (tool) (equal "probe_child" (plist-get tool :name))))
-                (groups (pichat-tool-picker--extension-groups))
-                (group-index (cl-position-if (lambda (group) (cl-some named (cddr group))) groups))
-                (tool-index (and group-index
-                                 (cl-position-if named (cddr (nth group-index groups))))))
-           (should index)
-           (should (pichat-tool-picker--grouped-p))
-           (should tool-index)
-           (execute-kbd-macro (kbd (nth index pichat-tool-picker--keys)))
-           (execute-kbd-macro (kbd (concat "e" (nth group-index pichat-tool-picker--keys))))
-           (should (eq 'pichat-tool-picker-extension-group (oref transient--prefix command)))
-           (execute-kbd-macro (kbd (nth tool-index pichat-tool-picker--keys)))
-           (execute-kbd-macro (kbd "RET"))
-           (should (eq 'pichat-tool-picker (oref transient--prefix command))))
+         ;; Locate rows by tool name, not catalogue ordering.  Pi reports
+         ;; provenance, so probe_child sits under its extension's group.
+         (should (pichat-tool-picker--grouped-p))
+         (pichat-test-tool-picker-goto '(builtin . "write"))
+         (execute-kbd-macro (kbd "t"))
+         (should (= 2 (plist-get (pichat-tool-picker--row '(extension . "probe_child")) :level)))
+         (pichat-test-tool-picker-goto '(extension . "probe_child"))
+         (execute-kbd-macro (kbd "t"))
          (execute-kbd-macro (kbd "RET"))
          (funcall wait-for-restart-draft "Tools applied to restart draft")
          (should-not (pichat--reconfigure-action-inapt-p))

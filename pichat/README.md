@@ -93,7 +93,7 @@ personal configuration, not part of the package.
   running code from answers.
 - [Launching runtimes](./docs/launching.md): the launcher, models,
   reconfiguring, the runtime manager.
-- [Presets and tools](./docs/presets.md): presets, the Tools picker,
+- [Presets and tools](./docs/presets.md): presets, the Tools list,
   extensions, MCP tools.
 - [Sessions](./docs/sessions.md): Session History, saved-session browsing,
   fork, bookmarks.

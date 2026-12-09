@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 ;; Opt-in separate Emacs only; not loaded by the regular suite.  Drives the real
-;; launcher, Tools picker and model keys in a non-batch Emacs with a private
+;; launcher, Tools list and model keys in a non-batch Emacs with a private
 ;; `custom-file', isolated Pi state, the offline fake provider and the offline
 ;; MCP fixture.  The indirect MCP scenario also launches a real runtime.
 ;; These are programmatic checks, not human visual review.
@@ -59,6 +59,28 @@
                        (if (get-buffer " *transient*")
                            (pichat-test-presets-live--menu)
                          "<none>"))))))
+
+(defun pichat-test-presets-live--wait-tools (regexp what)
+  "Wait until the selected window shows a Tools list matching REGEXP.
+WHAT describes the state waited for."
+  (condition-case err
+      (pichat-test-wait-until
+       (lambda ()
+         (with-current-buffer (window-buffer (selected-window))
+           (and (derived-mode-p 'pichat-tool-picker-mode)
+                (string-match-p regexp (buffer-string)))))
+       30 what)
+    (ert-test-failed
+     (ert-fail (format "%s; selected buffer %s:\n%s" (cadr err)
+                       (window-buffer (selected-window))
+                       (with-current-buffer (window-buffer (selected-window))
+                         (buffer-string)))))))
+
+(defun pichat-test-presets-live--tools-key (id key)
+  "Press KEY on the row ID of the Tools list in the selected window."
+  (set-buffer (window-buffer (selected-window)))
+  (pichat-test-tool-picker-goto id)
+  (execute-kbd-macro (kbd key)))
 
 (defun pichat-test-presets-live--file (file)
   "Return FILE's contents or nil."
@@ -117,15 +139,11 @@
                 (pichat-test-presets-live--expect "Preset" "manual")
                 (execute-kbd-macro (kbd "p"))
                 (pichat-test-presets-live--wait-menu 'pichat-launch "manual" "manual preset")
-                ;; x Tools: select the fixture's direct MCP tool, then Apply.
+                ;; x Tools: mark the fixture's direct MCP tool, then apply.
                 (execute-kbd-macro (kbd "x"))
-                (pichat-test-presets-live--wait-menu
-                 'pichat-tool-picker "probe (connected" "MCP discovery in Tools")
-                (execute-kbd-macro (kbd "A"))
-                (pichat-test-presets-live--wait-menu 'pichat-tool-picker-server "search" "probe tools")
-                (execute-kbd-macro (kbd "1"))
-                (execute-kbd-macro (kbd "RET"))
-                (pichat-test-presets-live--wait-menu 'pichat-tool-picker "probe (connected, 1/" "one MCP tool")
+                (pichat-test-presets-live--wait-tools "probe +connected, 0/" "MCP discovery in Tools")
+                (pichat-test-presets-live--tools-key '(mcp "probe" . "search") "m")
+                (pichat-test-presets-live--wait-tools "probe +connected, 1/" "one MCP tool")
                 (execute-kbd-macro (kbd "RET"))
                 (pichat-test-presets-live--wait-menu 'pichat-launch "Save preset as" "Tools applied")
                 (should (equal '(("probe" . "search"))
@@ -133,8 +151,9 @@
                 ;; Tools Cancel keeps the applied selection and writes nothing.
                 (let ((before (pichat-test-presets-live--file custom-file)))
                   (execute-kbd-macro (kbd "x"))
-                  (pichat-test-presets-live--wait-menu 'pichat-tool-picker "probe" "Tools reopened")
-                  (execute-kbd-macro (kbd "n"))
+                  (pichat-test-presets-live--wait-tools "probe +connected, 1/" "Tools reopened")
+                  (execute-kbd-macro (kbd "U"))
+                  (pichat-test-presets-live--wait-tools "probe +connected, 0/" "Tools cleared")
                   (execute-kbd-macro (kbd "q"))
                   (pichat-test-presets-live--wait-menu 'pichat-launch "Save preset as" "Tools cancelled")
                   (should (equal '(("probe" . "search"))
@@ -280,17 +299,13 @@
                    'pichat-launch "Extensions (1 added)" "extension edit discarded")
                   (should (equal (list (cons fixture t))
                                  (plist-get (pichat--launch-menu-context) :extensions))))
-                ;; x Tools: the fixture's group page, Include future tools on.
+                ;; x Tools: the fixture's group, Include future tools on.
                 (execute-kbd-macro (kbd "x"))
-                (pichat-test-presets-live--wait-menu
-                 'pichat-tool-picker "e1 tool-control-extension (0/" "fixture group in Tools")
-                (execute-kbd-macro (kbd "e 1"))
-                (pichat-test-presets-live--wait-menu
-                 'pichat-tool-picker-extension-group "Include future tools" "group page")
-                (execute-kbd-macro (kbd "*"))
-                (execute-kbd-macro (kbd "RET"))
-                (pichat-test-presets-live--wait-menu
-                 'pichat-tool-picker "tool-control-extension (all)" "future tools on")
+                (pichat-test-presets-live--wait-tools
+                 "tool-control-extension +0/" "fixture group in Tools")
+                (pichat-test-presets-live--tools-key (cons 'future fixture) "t")
+                (pichat-test-presets-live--wait-tools
+                 "tool-control-extension +all · " "future tools on")
                 (execute-kbd-macro (kbd "RET"))
                 (pichat-test-presets-live--wait-menu 'pichat-launch "Save preset as" "Tools applied")
                 (let ((selection (plist-get (pichat--launch-menu-context) :tool-selection)))
@@ -430,17 +445,12 @@
                 (execute-kbd-macro (kbd "p"))
                 (pichat-test-presets-live--wait-menu 'pichat-launch "indirect-fixture" "fixture preset")
                 (execute-kbd-macro (kbd "x"))
-                (pichat-test-presets-live--wait-menu
-                 'pichat-tool-picker "probe (connected" "real MCP discovery")
-                ;; Enter as soon as MCP is ready, even if extension discovery
-                ;; is still pending. Its eventual result must refresh Tools.
-                (execute-kbd-macro (kbd "A"))
-                (pichat-test-presets-live--wait-menu
-                 'pichat-tool-picker-server "coded.*codemode" "exposure on fixture row")
-                (execute-kbd-macro (kbd "1"))
-                (execute-kbd-macro (kbd "RET"))
-                (pichat-test-presets-live--wait-menu
-                 'pichat-tool-picker "codemode (required by MCP selection at launch)" "derived route")
+                (pichat-test-presets-live--wait-tools "coded +codemode$" "exposure on fixture row")
+                ;; Mark as soon as MCP is ready, even if extension discovery
+                ;; is still pending. Its eventual result must update Tools.
+                (pichat-test-presets-live--tools-key '(mcp "probe" . "coded") "m")
+                (pichat-test-presets-live--wait-tools
+                 "codemode (required by MCP selection at launch)" "derived route")
                 (execute-kbd-macro (kbd "RET"))
                 (pichat-test-presets-live--wait-menu 'pichat-launch "indirect-fixture" "applied Tools")
                 (let ((selection (plist-get (pichat--launch-menu-context) :tool-selection)))

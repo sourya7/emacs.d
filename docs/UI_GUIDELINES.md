@@ -96,7 +96,7 @@ packages that do not depend on it today do not start for one view.
 - Show buffers with `display-buffer` or `pop-to-buffer`, passing an action
   with a category: `(display-buffer buf '(nil (category . pichat-report)))`.
   The user matches `(category . pichat-report)` in `display-buffer-alist`
-  instead of buffer names. Document the categories in the README.
+  instead of buffer names. Document the categories in the package's user docs.
 - Do not call `switch-to-buffer`, `delete-other-windows` or
   `display-buffer-in-side-window` directly, and do not save and restore
   window configurations. A side window or a fixed layout is a default the

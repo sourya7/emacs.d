@@ -57,6 +57,25 @@ the first one again.
 
 ## Display
 
+Match a window display category in `display-buffer-alist` to place PiChat
+buffers without depending on their names. Your rules take precedence over
+PiChat's display defaults. For example, to show reports in the selected window:
+
+```elisp
+(add-to-list 'display-buffer-alist
+             '((category . pichat-report) (display-buffer-same-window)))
+```
+
+- `pichat-chat`: chat buffers.
+- `pichat-report`: diagnostics, job run reports and path mapping reports.
+- `pichat-preview`: runtime manager and branch previews, rendered response
+  views, run transcript previews and artifact previews.
+- `pichat-details`: Session History, entry and tool details, and job details.
+- `pichat-compose`: compose editors, job drafts and artifact editing buffers.
+- `pichat-result`: artifact result views and Markdown transcript exports.
+- `pichat-manager`: the runtime manager.
+- `pichat-jobs`: Jobs and Runs, and the job file list.
+
 The temporary preview in the archive-backed Consult picker has no PiChat
 window display category, so a `pichat-preview` rule in `display-buffer-alist`
 does not control it. Consult chooses the preview window and restores the

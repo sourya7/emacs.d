@@ -104,11 +104,18 @@ Keep tables narrow and pad columns for monospace readability.")
 - Try, land, close: only when the user asks for that action by name, following the plans skill.
 Use edit only on plan records (plan.org in the plans store). Never edit code, commit or push, and change no plan record without an explicit request (run to completion is one for the acceptances Continue records)."))
 
-(my/add-all-to-list 'display-buffer-alist
-                    '(("\\`\\*pi:" (display-buffer-same-window))
-                      ("\\`\\*PiChat Sessions" (display-buffer-same-window))
-                      ("\\`\\*PiChat Response:" (display-buffer-same-window))
-                      ("\\`\\*PiChat Jobs" (display-buffer-same-window))))
+;; Keep other previews (including the manager side window) and the job
+;; file list on their usual display paths.
+(my/add-all-to-list
+ 'display-buffer-alist
+ '(((category . pichat-chat) (display-buffer-same-window))
+   ((category . pichat-manager) (display-buffer-same-window))
+   ((and (category . pichat-preview)
+         (derived-mode . pichat-response-view-mode))
+    (display-buffer-same-window))
+   ((and (category . pichat-jobs)
+         (derived-mode . pichat-jobs-mode))
+    (display-buffer-same-window))))
 
 (declare-function bufferlo-local-buffer-p "bufferlo"
                   (buffer &optional frame tabnum include-hidden))
@@ -189,7 +196,7 @@ Never redirect input to another terminal client's frame."
   (when-let* ((buffer (get-buffer name)))
     (if-let* ((session (buffer-local-value 'pichat-chat-session buffer)))
         (my/pichat-display-chat-with-bufferlo session)
-      (switch-to-buffer buffer))))
+      (pop-to-buffer buffer '(nil (category . pichat-chat))))))
 
 (defvar my/consult-source-pichat-buffer
   `(:name     "PiChat"

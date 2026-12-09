@@ -258,7 +258,7 @@
             (let ((get-buffer-create (symbol-function 'get-buffer-create)))
               (cl-letf (((symbol-function 'get-buffer-create)
                          (lambda (name &rest args)
-                           (if (equal name "*PiChat Session History*") buffer
+                           (if (equal name "*pi Session History*") buffer
                              (apply get-buffer-create name args))))
                         ((symbol-function 'pichat-session-alive-p) (lambda (_) t))
                         ((symbol-function 'pichat-rpc-get-tree)

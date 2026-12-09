@@ -273,7 +273,7 @@
 (ert-deftest pichat-sessions-tree-details-bounds-deep-raw-node-printing ()
   (let ((node (pichat-test-sessions-tree--message
                "deep-leaf" "assistant" "leaf"))
-        (details-buffer-name "*PiChat Session Entry*"))
+        (details-buffer-name "*pi Session Entry*"))
     (dotimes (index 220)
       (setq node
             (pichat-test-sessions-tree--set-children

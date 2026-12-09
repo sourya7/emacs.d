@@ -73,9 +73,9 @@ SESSION-ID defaults to a stable Phase 11 fixture identity."
 
 (defun pichat-test-sessions-integration--kill-buffers ()
   "Kill shared history/preview/detail buffers left by an integration test."
-  (dolist (name '("*PiChat Session History*"
-                  "*PiChat Branch Preview*"
-                  "*PiChat Session Entry*"))
+  (dolist (name '("*pi Session History*"
+                  "*pi Branch Preview*"
+                  "*pi Session Entry*"))
     (when-let* ((buffer (get-buffer name)))
       (kill-buffer buffer))))
 
@@ -185,7 +185,7 @@ SESSION-ID defaults to a stable Phase 11 fixture identity."
               (with-current-buffer original-chat
                 (pichat-chat-input-restore-fork-text "Keep this original draft"))
               (pichat-sessions-list session)
-              (let ((history (get-buffer "*PiChat Session History*")))
+              (let ((history (get-buffer "*pi Session History*")))
                 (pichat-test-wait-until
                  (lambda ()
                    (with-current-buffer history
@@ -243,7 +243,7 @@ SESSION-ID defaults to a stable Phase 11 fixture identity."
 
               ;; Open and inspect the tree through the public history command.
               (pichat-sessions-list session)
-              (setq history-buffer (get-buffer "*PiChat Session History*"))
+              (setq history-buffer (get-buffer "*pi Session History*"))
               (pichat-test-wait-until
                (lambda ()
                  (and (buffer-live-p history-buffer)
@@ -334,7 +334,7 @@ SESSION-ID defaults to a stable Phase 11 fixture identity."
                 (goto-char (point-max))
                 (insert "keep cancellation draft"))
               (pichat-sessions-list session)
-              (setq history-buffer (get-buffer "*PiChat Session History*"))
+              (setq history-buffer (get-buffer "*pi Session History*"))
               (pichat-test-wait-until
                (lambda ()
                  (and (buffer-live-p history-buffer)

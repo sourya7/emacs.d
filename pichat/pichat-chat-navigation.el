@@ -14,6 +14,7 @@
 (require 'json)
 (require 'subr-x)
 (require 'pichat-view)
+(require 'pichat-buffer-name)
 (require 'pichat-transcript)
 
 (defun pichat-chat-navigation--property-run-start (position property limit)
@@ -172,7 +173,7 @@ remain separate so they cannot be silently reassigned."
           (or existing
               (generate-new-buffer
                (generate-new-buffer-name
-                (format "*PiChat Compose: %s*" (buffer-name target)))))))
+                (pichat-buffer-name "Compose" (buffer-name target)))))))
     (with-current-buffer buffer
       (unless (derived-mode-p 'pichat-chat-compose-mode)
         (pichat-chat-compose-mode))
@@ -470,7 +471,7 @@ No displayed buffer text, presentation overlay, or inline truncation is read."
   "Create and return a Markdown export buffer for TRANSCRIPT and SOURCE-NAME."
   (let ((buffer
          (generate-new-buffer
-          (format "*PiChat Export: %s*" (or source-name "transcript"))))
+          (pichat-buffer-name "Export" (or source-name "transcript"))))
         (text (pichat-chat-navigation-transcript-markdown transcript)))
     (with-current-buffer buffer
       (insert text)

@@ -13,6 +13,7 @@
 (require 'pichat-archive)
 (require 'pichat-sessions)
 (require 'pichat-view)
+(require 'pichat-buffer-name)
 (require 'consult nil t)
 
 (declare-function consult--async-min-input "consult")
@@ -796,7 +797,7 @@ and SUBJECT describe a relation-picker target when present."
 
 (defun pichat-consult--preview-state ()
   "Return cancellation-aware Consult state for archive previews."
-  (let ((buffer (get-buffer-create "*PiChat Saved Session Preview*"))
+  (let ((buffer (get-buffer-create (pichat-buffer-name "Saved Session Preview")))
         (display-state (consult--buffer-preview))
         (sequence 0) processes)
     (lambda (action candidate)

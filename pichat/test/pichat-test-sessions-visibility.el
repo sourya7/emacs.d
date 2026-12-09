@@ -113,7 +113,7 @@
             (session (pichat-test-sessions-tree--response (list node) "edit"))
           (cl-letf (((symbol-function 'pop-to-buffer) #'ignore))
             (pichat-sessions-preview-branch-at-point))
-          (with-current-buffer "*PiChat Branch Preview*"
+          (with-current-buffer "*pi Branch Preview*"
             (should (string-match-p "context edit.*user" (buffer-string)))
             (should (equal "edit" (get-text-property (point) 'pichat-node-key)))
             (should-not (string-match-p "Never display replacement" (buffer-string)))))

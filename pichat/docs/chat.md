@@ -6,7 +6,11 @@ views opened from a chat. Terms follow [GLOSSARY.md](../GLOSSARY.md).
 
 ## Buffer names and the header
 
-Chat buffers are named `*pi:PROJECT:N*` for project runtimes and `*pi:N*` for
+PiChat buffer names start with `*pi`. Lists and views use names such as
+`*pi Jobs*` and `*pi Report: Run RUN-ID*`. To control where they open,
+use [display categories](./extending.md#display).
+
+Chat buffers are named `*pi: PROJECT N*` for project runtimes and `*pi: N*` for
 global ones. `N` is the runtime number, the same as the ID in the runtime
 manager. It stays the same when the runtime loads another Pi session and is
 not reused until Emacs restarts.

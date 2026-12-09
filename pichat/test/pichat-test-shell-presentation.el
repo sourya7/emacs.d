@@ -330,7 +330,7 @@
           (pichat-chat-collapse-tools-by-default nil)
           (pichat-chat-tool-default-display 'output)
           (pichat-chat-max-tool-output-chars 5)
-          (details-buffer-name "*PiChat Tool Details*")
+          (details-buffer-name "*pi Tool Details*")
           copied buffer)
       (unwind-protect
           (progn

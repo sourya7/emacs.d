@@ -819,7 +819,7 @@
   (pichat-test-with-unit-session (session proc)
     (let ((pichat-chat-stop-session-on-kill nil)
           (pichat-chat-activity-group-display 'latest)
-          (details-buffer-name "*PiChat Tool Details*")
+          (details-buffer-name "*pi Tool Details*")
           buffer expected-anchor)
       (unwind-protect
           (save-window-excursion

@@ -177,9 +177,9 @@
                 (should-not (get-text-property 0 'local-map control)))
               (should-not pichat-chat--handlers))
             (should-not rpc-called)
-            (should-not (get-buffer "*PiChat Session History*"))
+            (should-not (get-buffer "*pi Session History*"))
             (should-error (pichat-sessions-list session) :type 'user-error)
-            (should-not (get-buffer "*PiChat Session History*"))
+            (should-not (get-buffer "*pi Session History*"))
             (should-error
              (pichat-archive-discover session (current-buffer)
                                       #'ignore #'ignore)

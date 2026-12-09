@@ -68,9 +68,9 @@
                 (should (equal collapsed (buffer-string))))
               (cl-letf (((symbol-function 'pop-to-buffer) #'ignore))
                 (call-interactively (key-binding (kbd "C-c C-d"))))
-              (with-current-buffer "*PiChat Transcript Tool Details*"
+              (with-current-buffer "*pi Transcript Tool Details*"
                 (should (string-match-p "Full captured result" (buffer-string))))
-              (kill-buffer "*PiChat Transcript Tool Details*")
+              (kill-buffer "*pi Transcript Tool Details*")
               (should buffer-read-only))))
       (evil-set-initial-state 'pichat-view-mode previous)
       (unless was-active (evil-mode -1)))))

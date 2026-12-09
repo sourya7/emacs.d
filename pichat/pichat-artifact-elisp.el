@@ -3,6 +3,7 @@
 ;; Explicit user action: evaluates in this Emacs, never in Pi or a subprocess.
 ;;; Code:
 (require 'cl-lib)
+(require 'pichat-buffer-name)
 (require 'subr-x)
 (require 'lisp-mode)
 (require 'pichat-artifact-result)
@@ -128,7 +129,7 @@ Unlike subprocess runners, this is synchronous and has no timeout."
                        (when (derived-mode-p 'pichat-chat-mode)
                          (pichat-chat--source-token)))))
          (result (pichat-artifact-elisp--evaluate code directory origin token))
-         (buffer (generate-new-buffer "*PiChat Elisp Run*")))
+         (buffer (generate-new-buffer (pichat-buffer-name "Elisp Run"))))
     (with-current-buffer buffer
       (insert (format "Cwd: %s\n\nCode:\n%s\n\nOutput:\n%s\n\n%s: %s\n\n[s] Share  [w / g y] Copy  [q] Quit\n"
                       directory code

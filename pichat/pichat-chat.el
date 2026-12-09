@@ -35,6 +35,7 @@
 (require 'pichat-chat-navigation)
 (require 'pichat-response-view)
 (require 'pichat-view)
+(require 'pichat-buffer-name)
 (require 'pichat-bridge-transport)
 
 (defvar bookmark-make-record-function)
@@ -630,9 +631,7 @@ user messages, activity groups, and tool blocks."
   (let ((short-id (string-remove-prefix
                    "pichat-runtime-" (pichat-session-runtime-id session)))
         (project-name (pichat-chat--project-name session)))
-    (if project-name
-        (format "*pi:%s:%s*" project-name short-id)
-      (format "*pi:%s*" short-id))))
+    (pichat-buffer-chat-name short-id project-name)))
 
 (defun pichat-chat--rename-buffer-maybe (&optional session)
   "Rename the current chat buffer to match SESSION's compact identity."
@@ -4118,7 +4117,7 @@ This never invokes Pi RPC or reproduces a Pi container/SSH transport."
     (require 'compile)
     (compilation-start
      command 'compilation-mode
-     (lambda (_mode) "*PiChat Shell Rerun*"))))
+     (lambda (_mode) (pichat-buffer-name "Shell Rerun")))))
 
 ;;;###autoload
 (defun pichat-chat-show-tool-details ()
@@ -4137,7 +4136,7 @@ This never invokes Pi RPC or reproduces a Pi container/SSH transport."
                    (pichat-tool-enrichment-build
                     id (plist-get raw :toolName) (plist-get raw :args)
                     (pichat-session-path-context pichat-chat-session)))))
-         (buffer (get-buffer-create "*PiChat Tool Details*")))
+         (buffer (get-buffer-create (pichat-buffer-name "Tool Details"))))
     (unless block (user-error "No tool block at point"))
     (with-current-buffer buffer
       (let ((inhibit-read-only t))

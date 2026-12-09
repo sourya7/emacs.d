@@ -129,7 +129,7 @@
           (pichat-session-model session)
           '(:provider "test" :id "reasoner" :reasoning t)
           (pichat-session-thinking-level session) "high")
-    (should (equal (format "*pi:emacs.mine:%s*"
+    (should (equal (format "*pi: emacs.mine %s*"
                            (string-remove-prefix
                             "pichat-runtime-" (pichat-session-runtime-id session)))
                    (pichat-chat-buffer-name session)))

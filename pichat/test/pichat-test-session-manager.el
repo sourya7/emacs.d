@@ -376,7 +376,7 @@
            (next (pichat-session-make :owner-scope-key "global")))
       (pichat-register-session session)
       (pichat-register-session next)
-      (should (equal "*pi:99*" (pichat-chat-buffer-name session)))
+      (should (equal "*pi: 99*" (pichat-chat-buffer-name session)))
       (dolist (state '((:sessionId "source-a" :sessionName "First")
                        (:sessionId "source-b" :sessionName "Renamed")))
         (pichat-session-apply-rpc-state session state)
@@ -1056,9 +1056,9 @@
               (progn
                 (cl-letf (((symbol-function 'pop-to-buffer) #'ignore))
                   (call-interactively (key-binding (kbd "C-c C-d"))))
-                (with-current-buffer "*PiChat Transcript Tool Details*"
+                (with-current-buffer "*pi Transcript Tool Details*"
                   (should (string-match-p "retained result" (buffer-string)))))
-            (when-let* ((details (get-buffer "*PiChat Transcript Tool Details*")))
+            (when-let* ((details (get-buffer "*pi Transcript Tool Details*")))
               (kill-buffer details)))
           (should (string-match-p "Cached source" (buffer-string)))
           (should (eq #'revert-buffer (key-binding (kbd "g")))))

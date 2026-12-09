@@ -145,7 +145,7 @@
 
 (defun pichat-test-sessions-navigation--kill-history-buffer ()
   "Kill the shared history buffer when present."
-  (when-let* ((buffer (get-buffer "*PiChat Session History*")))
+  (when-let* ((buffer (get-buffer "*pi Session History*")))
     (kill-buffer buffer)))
 
 (ert-deftest pichat-sessions-refresh-newest-callback-wins ()
@@ -162,7 +162,7 @@
                    (lambda (_session id) (push id cancelled) t))
                   ((symbol-function 'pop-to-buffer) #'ignore))
           (pichat-sessions-list session)
-          (with-current-buffer "*PiChat Session History*"
+          (with-current-buffer "*pi Session History*"
             (revert-buffer nil t))
           (let ((newest (car requests))
                 (oldest (cadr requests)))
@@ -176,7 +176,7 @@
                       (list (pichat-test-sessions-tree--message
                              "old" "user" "old")) "old")
                      session))
-          (with-current-buffer "*PiChat Session History*"
+          (with-current-buffer "*pi Session History*"
             (should (equal '("new") pichat-sessions--visible-rows)))
           (should (member "request-1" cancelled)))
       (pichat-test-sessions-navigation--kill-history-buffer))))
@@ -221,7 +221,7 @@
             (funcall (nth 1 old-request)
                      (pichat-test-sessions-navigation--linear-response)
                      old-session))
-          (with-current-buffer "*PiChat Session History*"
+          (with-current-buffer "*pi Session History*"
             (should (eq new-session pichat-sessions-session))
             (should-not pichat-sessions--visible-rows)))
       (pichat-test-sessions-navigation--kill-history-buffer))))
@@ -241,13 +241,13 @@
           (pichat-sessions-list session)
           (funcall (caar requests)
                    (pichat-test-sessions-navigation--linear-response) session)
-          (with-current-buffer "*PiChat Session History*"
+          (with-current-buffer "*pi Session History*"
             (revert-buffer nil t))
-          (let ((before (with-current-buffer "*PiChat Session History*"
+          (let ((before (with-current-buffer "*pi Session History*"
                           (buffer-string)))
                 (pending (car requests)))
             (pichat-emit session 'session-rebinding :command "fork")
-            (with-current-buffer "*PiChat Session History*"
+            (with-current-buffer "*pi Session History*"
               (should pichat-sessions--stale-p)
               (should (string-match-p "stale" (buffer-string))))
             (funcall (car pending)
@@ -255,7 +255,7 @@
                       (list (pichat-test-sessions-tree--message
                              "wrong" "user" "wrong")) "wrong")
                      session)
-            (with-current-buffer "*PiChat Session History*"
+            (with-current-buffer "*pi Session History*"
               (should-not (member "wrong" pichat-sessions--visible-rows))
               (should (string-match-p
                        (regexp-quote (substring before (string-match "\n" before)))
@@ -265,7 +265,7 @@
             (pichat-sessions-list session)
             (funcall (caar requests)
                      (pichat-test-sessions-navigation--linear-response) session)
-            (with-current-buffer "*PiChat Session History*"
+            (with-current-buffer "*pi Session History*"
               (should-not pichat-sessions--stale-p)
               (should-not (string-match-p "stale" (buffer-string))))))
       (pichat-test-sessions-navigation--kill-history-buffer))))
@@ -286,7 +286,7 @@
           (pichat-sessions-list session)
           (funcall (caar requests)
                    (pichat-test-sessions-navigation--linear-response) session)
-          (with-current-buffer "*PiChat Session History*"
+          (with-current-buffer "*pi Session History*"
             (pichat-sessions--goto-id "second")
             (setq pichat-sessions--filter 'all
                   pichat-sessions--query "second")
@@ -294,13 +294,13 @@
             (pichat-sessions--rerender)
             (revert-buffer nil t))
           (should (= 2 (length requests)))
-          (let ((before (with-current-buffer "*PiChat Session History*"
+          (let ((before (with-current-buffer "*pi Session History*"
                           (buffer-string)))
-                (nodes (with-current-buffer "*PiChat Session History*"
+                (nodes (with-current-buffer "*pi Session History*"
                          pichat-sessions--nodes)))
             (funcall (nth 1 (car requests))
                      '(:success nil :error "tree unavailable") session)
-            (with-current-buffer "*PiChat Session History*"
+            (with-current-buffer "*pi Session History*"
               (should (equal before (buffer-string)))
               (should (eq nodes pichat-sessions--nodes))
               (should (equal "second" pichat-sessions--selected-id))

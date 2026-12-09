@@ -104,7 +104,7 @@
                   (should (equal (list reopened) (pichat-session-list)))
                   (should (eq process (pichat-session-process reopened)))
                   (should (equal leaf (pichat-test-bookmark--leaf reopened)))))
-            (dolist (buffer (list origin-chat (get-buffer "*PiChat Session History*")
+            (dolist (buffer (list origin-chat (get-buffer "*pi Session History*")
                                   (get-buffer " *Bookmark jump origin*")))
               (when (buffer-live-p buffer) (kill-buffer buffer)))
             (dolist (runtime (pichat-session-list))

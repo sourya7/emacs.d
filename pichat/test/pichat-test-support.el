@@ -136,9 +136,9 @@ or user configuration are inherited."
 
 (defun pichat-test-reset-globals ()
   "Reset mutable PiChat global state between tests."
-  (when-let* ((manager (get-buffer "*PiChat Sessions*")))
+  (when-let* ((manager (get-buffer "*pi Sessions*")))
     (kill-buffer manager))
-  (when-let* ((preview (get-buffer "*PiChat Runtime Preview*")))
+  (when-let* ((preview (get-buffer "*pi Runtime Preview*")))
     (kill-buffer preview))
   (setq pichat-current-session nil)
   (when (boundp 'pichat--manual-session-counter)

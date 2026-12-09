@@ -861,7 +861,7 @@
                (save-window-excursion ,@body)))
          (dolist (buffer (buffer-list))
            (when (and (not (memq buffer initial))
-                      (string-prefix-p "*PiChat" (buffer-name buffer)))
+                      (string-match-p "\\`\\*pi[ :]" (buffer-name buffer)))
              (kill-buffer buffer)))))))
 
 (ert-deftest pichat-jobs-followup-picker-is-draft-only-and-reports-link-exact-runs ()
@@ -1171,6 +1171,7 @@
                  (lambda (&rest args) (setq edited args))))
         (pichat-test-with-display-category 'pichat-jobs
           (pichat-jobs))
+        (should (equal (buffer-name) "*pi Jobs*"))
         (should (eq pichat-jobs--kind 'jobs))
         (should (search-forward "Waiting" nil t))
         (should-not (assoc "Schedule" (append tabulated-list-format nil)))
@@ -1179,6 +1180,7 @@
         (should (equal (tabulated-list-get-id) id))
         (pichat-test-with-display-category 'pichat-report
           (pichat-jobs-details))
+        (should (equal (buffer-name) (format "*pi Report: Job %s*" id)))
         (should (string-prefix-p (plist-get spec :title) header-line-format))
         (should (string-prefix-p (plist-get spec :instructions) (buffer-string)))
         (should (string-match-p "Workspace: .* · local" (buffer-string)))
@@ -1202,6 +1204,7 @@
         (should (equal (tabulated-list-get-id) run))
         (pichat-test-with-display-category 'pichat-report
           (pichat-jobs-details))
+        (should (equal (buffer-name) (format "*pi Report: Run %s*" run)))
         (should (search-forward "Waiting reason:" nil t))
         (should (equal (plist-get (pichat-job-record store 'runs run) :state) "queued"))
         (should-not (pichat-session-list))))))
@@ -1252,7 +1255,7 @@
 
 (ert-deftest pichat-jobs-composer-redraw-does-not-edit-origin-or-recapture ()
   (pichat-test-with-job-views
-    (pop-to-buffer (generate-new-buffer "*PiChat Composer Origin*"))
+    (pop-to-buffer (generate-new-buffer "*pi Test Composer Origin*"))
     (insert "Ordinary origin text")
     (goto-char 3)
     (pichat-test-job-compose executor 'new (pichat-test-job-spec project-dir))
@@ -4544,7 +4547,7 @@ Only an explicit replacement restores the authored value."
 
 (ert-deftest pichat-jobs-composer-from-chat-leaves-prompt-attachments-and-runtime-alone ()
   (pichat-test-with-job-views
-    (pop-to-buffer (generate-new-buffer "*PiChat Composer Origin*"))
+    (pop-to-buffer (generate-new-buffer "*pi Test Composer Origin*"))
     (pichat-chat-mode)
     (let ((inhibit-read-only t) (pichat-chat--inhibit-edit-guard t))
       (insert "Unsent draft"))
@@ -4614,7 +4617,7 @@ Only an explicit replacement restores the authored value."
 
 (ert-deftest pichat-jobs-composer-source-rebinding-and-replacement-reject-late-return ()
   (pichat-test-with-job-views
-    (pop-to-buffer (generate-new-buffer "*PiChat Composer Origin*"))
+    (pop-to-buffer (generate-new-buffer "*pi Test Composer Origin*"))
     (pichat-chat-mode)
     (pichat-test-job-compose executor 'new (pichat-test-job-spec project-dir))
     (let ((old settings-scope) callback)
@@ -4643,7 +4646,7 @@ Only an explicit replacement restores the authored value."
 (ert-deftest pichat-jobs-composer-cancel-and-dead-origin-retire-discovery ()
   (dolist (close '(cancel replace kill))
     (pichat-test-with-job-views
-      (pop-to-buffer (generate-new-buffer "*PiChat Composer Origin*"))
+      (pop-to-buffer (generate-new-buffer "*pi Test Composer Origin*"))
       (pichat-test-job-compose executor 'new (pichat-test-job-spec project-dir))
       (let* ((scope settings-scope) (cancelled nil)
              (discovery (pichat-tool-discovery-draft-create
@@ -4788,7 +4791,7 @@ The later picker, if any, keeps its token and its own Apply/Cancel decides."
     (pcase-dolist (`(,label . ,stale) pichat-test-jobs--stale-tools)
       (ert-info ((format "%s, stale %s" close label))
         (pichat-test-with-job-views
-          (pop-to-buffer (generate-new-buffer "*PiChat Composer Origin*"))
+          (pop-to-buffer (generate-new-buffer "*pi Test Composer Origin*"))
           (pichat-test-job-compose executor 'new (pichat-test-job-spec project-dir))
           (let ((scope settings-scope) (callbacks nil) (shows 0))
             (pichat-test-jobs--with-tools-pickers callbacks shows

@@ -26,7 +26,7 @@
 
 (ert-deftest pichat-path-report-uses-pichat-view-mode ()
   (let ((pichat-path-mappings nil)
-        (name "*PiChat Path Mappings*"))
+        (name "*pi Path Mappings*"))
     (unwind-protect
         (progn
           (when-let* ((buffer (get-buffer name))) (kill-buffer buffer))

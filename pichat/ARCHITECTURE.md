@@ -87,6 +87,7 @@ identity, markers, callbacks) down explicitly.
   projection transactions that update the buffer.
 - **Presentation modules**, independent of the chat layer:
   - `pichat-display.el`: shared faces and display options.
+  - `pichat-buffer-name.el`: names for chats and other visible buffers.
   - `pichat-transcript-view.el`: renders settled transcripts into
     caller-owned read-only regions.
   - `pichat-markdown-fontification.el`: copies faces from a temporary

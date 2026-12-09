@@ -294,7 +294,7 @@
         (funcall callback '(:data (:tree nil :leafId nil)) session))
       (unwind-protect
           (progn
-            (should (equal "*PiChat Session History*" (buffer-name buffer)))
+            (should (equal "*pi Session History*" (buffer-name buffer)))
             (with-current-buffer buffer
               (should (derived-mode-p 'pichat-sessions-mode))
               (should (equal "PiChat-History" mode-name))))
@@ -421,12 +421,12 @@
          (first (pichat-session-make :owner-scope-key "project:/tmp/project/"
                                       :owner-directory "/tmp/project/"))
          (second (pichat-session-make :owner-scope-key "global")))
-    (should (equal "*pi:project:1*" (pichat-chat-buffer-name first)))
-    (should (equal "*pi:2*" (pichat-chat-buffer-name second)))
+    (should (equal "*pi: project 1*" (pichat-chat-buffer-name first)))
+    (should (equal "*pi: 2*" (pichat-chat-buffer-name second)))
     ;; Learning or rebinding the Pi source does not rename the runtime's chat.
     (dolist (id '("first-source" "second-source" nil))
       (setf (pichat-session-id first) id)
-      (should (equal "*pi:project:1*" (pichat-chat-buffer-name first))))))
+      (should (equal "*pi: project 1*" (pichat-chat-buffer-name first))))))
 
 (ert-deftest pichat-chat-transcript-is-protected-while-current-input-is-editable ()
   (pichat-test-with-unit-session (session proc)

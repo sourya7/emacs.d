@@ -17,6 +17,7 @@
 (require 'pichat-render)
 (require 'pichat-path)
 (require 'pichat-view)
+(require 'pichat-buffer-name)
 (require 'pichat-transcript-view)
 (require 'pichat-chat-diagnostics)
 
@@ -1248,7 +1249,7 @@ Optional ACCEPT-P controls whether the requested result may still be installed."
     (unless session (user-error "No current PiChat session"))
     (pichat-backend-require-capability
      session 'session-history "Session history")
-    (let ((buffer (get-buffer-create "*PiChat Session History*")))
+    (let ((buffer (get-buffer-create (pichat-buffer-name "Session History"))))
       (with-current-buffer buffer
         (unless (derived-mode-p 'pichat-sessions-mode)
           (pichat-sessions-mode)))
@@ -2232,7 +2233,7 @@ node's entire descendant subtree; ENTRY is printed separately by the caller."
                       (gethash id pichat-sessions--parents)))
          (children (and id pichat-sessions--children
                         (gethash id pichat-sessions--children)))
-         (buffer (get-buffer-create "*PiChat Session Entry*")))
+         (buffer (get-buffer-create (pichat-buffer-name "Session Entry"))))
     (unless node (user-error "No entry at point"))
     (with-current-buffer buffer
       (let ((inhibit-read-only t))
@@ -2419,7 +2420,7 @@ normalization `:diagnostics'.  An empty session produces a nil path."
          (session pichat-sessions-session)
          (source-token pichat-sessions--source-token)
          (status (and id model (pichat-sessions--preview-status model id)))
-         (buffer (get-buffer-create "*PiChat Branch Preview*")))
+         (buffer (get-buffer-create (pichat-buffer-name "Branch Preview"))))
     (unless id (user-error "No entry at point"))
     (unless path (user-error "Selected entry has no previewable branch"))
     (with-current-buffer buffer
@@ -2455,7 +2456,7 @@ normalization `:diagnostics'.  An empty session produces a nil path."
   (interactive)
   (let* ((selected (car (last pichat-sessions-preview--path)))
          (entry (plist-get selected :entry))
-         (buffer (get-buffer-create "*PiChat Session Entry*")))
+         (buffer (get-buffer-create (pichat-buffer-name "Session Entry"))))
     (unless selected (user-error "Preview has no selected entry"))
     (with-current-buffer buffer
       (let ((inhibit-read-only t)

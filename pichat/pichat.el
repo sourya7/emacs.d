@@ -17,6 +17,7 @@
 (require 'pichat-backend)
 (require 'pichat-events)
 (require 'pichat-path)
+(require 'pichat-buffer-name)
 (require 'pichat-rpc)
 (require 'pichat-reconfigure)
 (require 'pichat-tool-picker)
@@ -1076,7 +1077,7 @@ provider represented in MODELS."
                          (with-current-buffer stderr
                            (rename-buffer
                             (generate-new-buffer-name
-                             "*PiChat Model List Errors*") t)
+                             (pichat-buffer-name "Model List Errors")) t)
                            (goto-char (point-min))
                            (special-mode)
                            (message "Listing Pi models failed (exit %d); see %s"

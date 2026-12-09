@@ -887,20 +887,20 @@
             (should (cl-every #'process-live-p processes))
             ;; Late data after exit must not recreate or mutate the view/cache.
             (dolist (callback callbacks) (funcall callback nil))
-            (should-not (get-buffer "*PiChat Saved Session Preview*"))
+            (should-not (get-buffer "*pi Saved Session Preview*"))
             (should (= 0 (hash-table-count (plist-get capability :preview-cache)))))
           (pichat-test-wait-until
            (lambda () (not (cl-some #'process-live-p processes)))
            1 "retired preview endpoints"))
       (dolist (process processes)
         (when (process-live-p process) (delete-process process)))
-      (when (get-buffer "*PiChat Saved Session Preview*")
-        (kill-buffer "*PiChat Saved Session Preview*")))))
+      (when (get-buffer "*pi Saved Session Preview*")
+        (kill-buffer "*pi Saved Session Preview*")))))
 
 (ert-deftest pichat-consult-preview-state-uses-standard-consult-window-lifecycle ()
   (let ((context-cache (make-hash-table :test #'equal))
         (info-cache (make-hash-table :test #'equal))
-        (preview-name "*PiChat Saved Session Preview*")
+        (preview-name "*pi Saved Session Preview*")
         events state)
     (puthash "session-1" nil context-cache)
     (puthash "session-1" nil info-cache)
@@ -958,7 +958,7 @@
             :parent-resolution missing :fork-point-status missing
             :fork-position nil :selected-entry-id nil :shared-base-entry-id nil
             :related-session nil))
-         (preview-name "*PiChat Saved Session Preview*") state)
+         (preview-name "*pi Saved Session Preview*") state)
     (puthash "child" nil context-cache)
     (puthash "child" nil info-cache)
     (when-let* ((buffer (get-buffer preview-name))) (kill-buffer buffer))

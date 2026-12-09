@@ -25,6 +25,7 @@
 (require 'pichat-pi)
 (require 'pichat-sessions)
 (require 'pichat-view)
+(require 'pichat-buffer-name)
 (require 'pichat-transcript-view)
 (require 'pichat-chat-diagnostics)
 
@@ -70,11 +71,11 @@ The historical option name is retained for configuration compatibility."
   :type 'integer
   :group 'pichat-session-manager)
 
-(defconst pichat-session-manager-buffer-name "*PiChat Sessions*"
+(defconst pichat-session-manager-buffer-name (pichat-buffer-name "Sessions")
   "Name of the global runtime-session manager buffer.")
 
 (defconst pichat-session-manager-preview-buffer-name
-  "*PiChat Runtime Preview*"
+  (pichat-buffer-name "Runtime Preview")
   "Name of the runtime preview buffer owned by the global manager.")
 
 (defvar-local pichat-session-manager--event-handlers nil

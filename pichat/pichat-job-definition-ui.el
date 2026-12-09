@@ -7,6 +7,7 @@
 ;;; Code:
 (require 'pichat-jobs)
 (require 'pichat-job-import)
+(require 'pichat-buffer-name)
 
 (defvar-local pichat-job-definition-ui--roots nil)
 (defvar-local pichat-job-definition-ui--definitions nil)
@@ -163,7 +164,8 @@ Only Save writes the saved job.  Run and timing are separate actions."
   (let ((roots (copy-sequence pichat-job-definition-ui--roots))
         (diagnostics (pichat-job--copy pichat-job-definition-ui--diagnostics))
         (buffer (pichat-job-definition-ui--buffer
-                 "*PiChat Job File Diagnostics*" #'pichat-job-definition-diagnostics-mode)))
+                 (pichat-buffer-name "Job File Diagnostics")
+                 #'pichat-job-definition-diagnostics-mode)))
     (with-current-buffer buffer
       (setq pichat-job-definition-ui--roots roots
             pichat-job-definition-ui--diagnostics diagnostics)
@@ -178,7 +180,8 @@ opens the job store, resolves execution settings or initializes the executor."
   (interactive (list (if current-prefix-arg
                          (read-directory-name "Selected project root: ")
                        (pichat--project-root))))
-  (let ((buffer (pichat-job-definition-ui--buffer "*PiChat Job Files*" #'pichat-job-definitions-mode)))
+  (let ((buffer (pichat-job-definition-ui--buffer
+                 (pichat-buffer-name "Job Files") #'pichat-job-definitions-mode)))
     (with-current-buffer buffer
       (setq pichat-job-definition-ui--roots
             (list (pichat-job-definition-agent-directory) project-root))
@@ -589,7 +592,8 @@ This view never recaptures."
          (buffer (plist-get session :inspector)))
     (unless (buffer-live-p buffer)
       (setq buffer (pichat-job-definition-ui--buffer
-                    "*PiChat Job Import*" #'pichat-job-definition-inspector-mode))
+                    (pichat-buffer-name "Job Import")
+                    #'pichat-job-definition-inspector-mode))
       (setf (plist-get session :inspector) buffer))
     (with-current-buffer buffer
       (setq pichat-job-definition-ui--session session)

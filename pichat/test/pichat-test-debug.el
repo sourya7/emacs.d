@@ -16,7 +16,7 @@
   `(pichat-test-with-clean-state
      (let* ((,session (pichat-session-make :id "source-a" :name "Review" :state 'idle
                                            :cwd "/tmp/project/"))
-            (,buffer (generate-new-buffer "*pi:debug-test*")))
+            (,buffer (generate-new-buffer "*pi: 1*")))
        (unwind-protect
            (progn
              (with-current-buffer ,buffer

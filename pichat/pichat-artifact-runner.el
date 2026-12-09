@@ -4,6 +4,7 @@
 ;; selected host.  Pi tool permissions do not govern these subprocesses.
 ;;; Code:
 (require 'cl-lib)
+(require 'pichat-buffer-name)
 (require 'subr-x)
 (require 'pichat-artifact-elisp)
 (require 'pichat-view)
@@ -520,7 +521,7 @@ responsibility for executable checks, resource limits, and cancellation."
                       (or (plist-get plan :executable)
                           (plist-get (cdr spec) :executable))
                       transport emacs-cwd))
-         (buffer (generate-new-buffer "*PiChat Code Run*"))
+         (buffer (generate-new-buffer (pichat-buffer-name "Code Run")))
          (remote (eq (pichat-transport-kind transport) 'ssh))
          file)
     (condition-case error-data

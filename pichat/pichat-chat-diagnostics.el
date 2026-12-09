@@ -19,6 +19,7 @@
 (require 'pichat-pi-environment)
 (require 'pichat-path)
 (require 'pichat-view)
+(require 'pichat-buffer-name)
 (require 'pichat-diagnostic)
 (require 'pichat-diagnostics-report)
 
@@ -505,16 +506,16 @@ SSH setup is unsupported; run setup directly on the target."
              (buffer-list))))
       (unless buffer
         ;; A mismatched or untracked terminal is never stopped or overwritten.
-        ;; `make-term' accepts a name without the surrounding stars.
-        (let* ((base (format "PiChat Pi Setup %s"
-                             (if session (pichat-session-runtime-id session)
-                               "local")))
-               (name base)
+        (let* ((target (if session (pichat-session-runtime-id session) "local"))
+               (name (pichat-buffer-name "Pi Setup" target))
                (index 1))
-          (while (get-buffer (format "*%s*" name))
+          (while (get-buffer name)
             (setq index (1+ index)
-                  name (format "%s <%d>" base index)))
-          (setq buffer (apply #'make-term name (car argv) nil (cdr argv)))
+                  name (pichat-buffer-name "Pi Setup"
+                                           (format "%s <%d>" target index))))
+          ;; `make-term' adds the surrounding stars.
+          (setq buffer (apply #'make-term (substring name 1 -1)
+                              (car argv) nil (cdr argv)))
           (with-current-buffer buffer
             (term-char-mode)
             (setq-local pichat-diagnostics--setup-context context))))
@@ -615,8 +616,8 @@ not healthy.  Collector lifetimes and retention remain unchanged."
   (let* ((session (pichat-chat-diagnostics--session session))
          (_owner (unless session (user-error "No PiChat session")))
          (buffer (get-buffer-create
-                  (format "*PiChat Diagnostics %s*"
-                          (pichat-session-runtime-id session)))))
+                  (pichat-buffer-name "Diagnostics"
+                                      (pichat-session-runtime-id session)))))
     (let ((sections (pichat-chat-diagnostics-sections session)))
       (with-current-buffer buffer
         (unless (eq major-mode 'pichat-diagnostics-mode)

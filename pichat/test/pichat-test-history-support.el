@@ -90,7 +90,7 @@ PARENT-ID is deliberately raw protocol metadata; model parents come from nesting
 
 (defun pichat-test-sessions-preview--kill-buffers ()
   "Kill auxiliary history buffers when present."
-  (dolist (name '("*PiChat Branch Preview*" "*PiChat Session Entry*"))
+  (dolist (name '("*pi Branch Preview*" "*pi Session Entry*"))
     (when-let* ((buffer (get-buffer name)))
       (kill-buffer buffer))))
 

@@ -10,6 +10,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'pichat-view)
+(require 'pichat-buffer-name)
 (require 'pichat-transport)
 
 (declare-function pichat-session-current "pichat-session" (&optional session))
@@ -147,7 +148,7 @@ When EXPLICIT-P is nil, a nil MAPPINGS value uses the compatibility global."
               (pichat-session-current))))
   (let* ((context (pichat-path--validation-context subject))
          (mappings (pichat-path--context-mappings context)))
-    (with-current-buffer (get-buffer-create "*PiChat Path Mappings*")
+    (with-current-buffer (get-buffer-create (pichat-buffer-name "Path Mappings"))
       (let ((inhibit-read-only t))
         (erase-buffer)
         (insert "PiChat path mappings\n\n")

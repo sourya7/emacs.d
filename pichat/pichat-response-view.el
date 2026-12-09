@@ -18,6 +18,7 @@
 (require 'url-parse)
 (require 'pichat-chat-navigation)
 (require 'pichat-view)
+(require 'pichat-buffer-name)
 
 (declare-function markdown "markdown-mode" (&optional output-buffer-name))
 (declare-function markdown-mode "markdown-mode" ())
@@ -481,7 +482,7 @@ ADJACENT-FUNCTION is called in ORIGIN with the current response and direction."
     (error "Invalid canonical PiChat response"))
   (let ((buffer
          (generate-new-buffer
-          (format "*PiChat Response: %s*" (or source-name "assistant")))))
+          (pichat-buffer-name "Response" (or source-name "assistant")))))
     (condition-case error-data
         (progn
           (with-current-buffer buffer

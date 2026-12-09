@@ -211,7 +211,8 @@ Never redirect input to another terminal client's frame."
                  (mapcar #'my/pichat-consult--candidate
                          (consult--buffer-query :mode 'pichat-chat-mode
                                                 :sort 'visibility))))
-  "Live PiChat chat buffers across tabs, matchable by runtime label.")
+  "Live chats across Bufferlo tabs, matchable by buffer name or runtime label.
+Membership uses `pichat-chat-mode', independent of buffer names.")
 
 (add-to-list 'my/bufferlo-consult-buffer-sources
              'my/consult-source-pichat-buffer t)

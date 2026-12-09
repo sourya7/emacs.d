@@ -238,15 +238,12 @@
           (pichat-rpc-command nil)
           (pichat-pi-executable "/opt/pi")
           captured)
-      (unwind-protect
-          (cl-letf (((symbol-function 'make-term)
-                     (lambda (&rest _args)
-                       (setq captured (getenv "PICHAT_INTERACTIVE_ENV"))
-                       (error "Stop after environment capture"))))
-            (should-error (pichat-diagnostics-open-interactive-pi))
-            (should (equal "interactive" captured)))
-        (when-let* ((buffer (get-buffer "*PiChat Pi Setup*")))
-          (kill-buffer buffer))))))
+      (cl-letf (((symbol-function 'make-term)
+                 (lambda (&rest _args)
+                   (setq captured (getenv "PICHAT_INTERACTIVE_ENV"))
+                   (error "Stop after environment capture"))))
+        (should-error (pichat-diagnostics-open-interactive-pi))
+        (should (equal "interactive" captured))))))
 
 (ert-deftest pichat-diagnostics-probe-applies-extra-pi-environment ()
   (let ((process-environment
@@ -388,11 +385,16 @@
             (save-window-excursion
               (pichat-test-with-display-category 'pichat-report
                 (setq first (pichat-diagnostics-open-interactive-pi session))))
+            (should (equal (buffer-name first)
+                           (format "*pi Pi Setup: %s*" (pichat-session-runtime-id session))))
             (should (process-live-p (get-buffer-process first)))
             (should (eq first (pichat-diagnostics-open-interactive-pi session)))
             (should (eq first (pichat-diagnostics-open-interactive-pi other)))
-            (let ((pichat-diagnostics-interactive-command '("sh" "-c" "cat > /dev/null")))
-              (should-not (eq first (pichat-diagnostics-open-interactive-pi session))))
+            (let* ((pichat-diagnostics-interactive-command '("sh" "-c" "cat > /dev/null"))
+                   (second (pichat-diagnostics-open-interactive-pi session)))
+              (should (equal (buffer-name second)
+                             (format "*pi Pi Setup: %s <2>*"
+                                     (pichat-session-runtime-id session)))))
             (let ((pichat-pi-extra-env '(("PICHAT_TEST_SETUP" . "changed"))))
               (should-not (eq first (pichat-diagnostics-open-interactive-pi session))))
             (let ((exec-path (cons directory exec-path)))

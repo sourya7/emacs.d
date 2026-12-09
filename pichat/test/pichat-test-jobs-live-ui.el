@@ -520,7 +520,7 @@
             (should-not (pichat-session-list))
             (garbage-collect)
             (should-not (seq-some (lambda (buffer)
-                                   (string-prefix-p "*PiChat Job Setup" (buffer-name buffer)))
+                                   (buffer-local-value 'pichat-job--instructions buffer))
                                  (buffer-list))))
         (when transient--prefix (transient-quit-all))))))
 

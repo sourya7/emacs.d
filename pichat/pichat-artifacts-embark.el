@@ -6,6 +6,7 @@
 (require 'pichat-artifact-runner)
 (require 'pichat-response-view)
 (require 'pichat-view)
+(require 'pichat-buffer-name)
 (require 'browse-url)
 
 (defvar pichat-artifacts-preview-mode-map
@@ -60,7 +61,7 @@ Use `markdown-mode's customizable language mapping when available."
   "Open code TARGET in a separate buffer with its fence language's mode."
   (let* ((artifact (pichat-artifacts-embark--descriptor target))
          (language (downcase (or (pichat-artifact-metadata artifact) "")))
-         (buffer (generate-new-buffer "*PiChat Code Edit*")))
+         (buffer (generate-new-buffer (pichat-buffer-name "Code Edit"))))
     (with-current-buffer buffer
       (insert (pichat-artifact-payload artifact))
       (funcall (pichat-artifacts-embark--code-mode language)))
@@ -135,7 +136,8 @@ Only the private preview buffer is changed; the captured source stays exact."
   "Open read-only TARGET preview, aligning tables with `markdown-mode'."
   (let* ((artifact (pichat-artifacts-embark--descriptor target))
          (table (eq (pichat-artifact-type artifact) 'table))
-         (buffer (generate-new-buffer (format "*PiChat %s Preview*" (pichat-artifact-type artifact)))))
+         (buffer (generate-new-buffer
+                  (pichat-buffer-name "Preview" (pichat-artifact-type artifact)))))
     (with-current-buffer buffer
       (insert (pichat-artifact-source artifact))
       (if (and table (require 'markdown-mode nil t))

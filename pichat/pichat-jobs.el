@@ -9,6 +9,7 @@
 (require 'pichat-job-executor)
 (require 'pichat-job-schedule-ui)
 (require 'pichat-view)
+(require 'pichat-buffer-name)
 (require 'pichat-display)
 (require 'pichat-disclosure)
 (require 'pichat-response-view)
@@ -621,6 +622,9 @@ Keeps files not named by a digest and files modified in the last hour."
     (define-key map (kbd "x") #'pichat-jobs-delete-marked)
     (define-key map (kbd "g") #'revert-buffer)
     map))
+(defconst pichat-jobs--buffer-name (pichat-buffer-name "Jobs")
+  "Name of the Jobs and Runs list buffer.")
+
 (define-derived-mode pichat-jobs-mode tabulated-list-mode "PiChat Jobs"
   "Inspect saved jobs and individual attempts; browsing never executes work.
 \\<pichat-jobs-mode-map>\\[pichat-jobs-details] opens the selected row.
@@ -649,7 +653,8 @@ Preserve the caller's directory for project-aware commands in the view."
   (interactive)
   (let ((directory default-directory)
         (owner (pichat-jobs--engine)))
-    (pichat-view-pop-to-buffer (get-buffer-create "*PiChat Jobs*") 'pichat-jobs)
+    (pichat-view-pop-to-buffer (get-buffer-create pichat-jobs--buffer-name)
+                               'pichat-jobs)
     (unless (derived-mode-p 'pichat-jobs-mode) (pichat-jobs-mode))
     (setq-local default-directory directory)
     (setq pichat-jobs--owner owner)
@@ -803,10 +808,15 @@ stop running tools or verify shutdown.  An empty note cancels."
         (insert (format "%s: %s" (cdr field) display)))))
   (insert "\n"))
 
+(defun pichat-jobs--detail-buffer-name (kind id &optional section)
+  "Return the report name for KIND and ID, optionally narrowed to SECTION."
+  (pichat-buffer-name "Report"
+                      (format "%s %s%s" (if (eq kind 'jobs) "Job" "Run") id
+                              (if section (format " — %s" section) ""))))
+
 (defun pichat-jobs--show-detail (owner kind id &optional section)
   "Display exact OWNER/KIND/ID's cached SECTION, never executing work."
-  (let ((buffer (get-buffer-create (format "*PiChat %s %s%s*" kind id
-                                            (if section (format " %s" section) "")))))
+  (let ((buffer (get-buffer-create (pichat-jobs--detail-buffer-name kind id section))))
     (with-current-buffer buffer
       (unless (derived-mode-p 'pichat-jobs-detail-mode) (pichat-jobs-detail-mode))
       (setq pichat-jobs--owner owner pichat-jobs--detail (cons kind id)
@@ -817,7 +827,7 @@ stop running tools or verify shutdown.  An empty note cancels."
 
 (defun pichat-jobs--show-history (owner job-id)
   "Display cached history for exact JOB-ID in OWNER."
-  (pichat-view-pop-to-buffer (get-buffer-create "*PiChat Jobs*") 'pichat-jobs)
+  (pichat-view-pop-to-buffer (get-buffer-create pichat-jobs--buffer-name) 'pichat-jobs)
   (unless (derived-mode-p 'pichat-jobs-mode) (pichat-jobs-mode))
   (setq pichat-jobs--owner owner pichat-jobs--selection job-id
         pichat-jobs--filter job-id pichat-jobs--attention-only nil pichat-jobs--chain nil
@@ -827,7 +837,7 @@ stop running tools or verify shutdown.  An empty note cancels."
 (defun pichat-jobs--show-chain (owner id)
   "Display Runs in OWNER filtered to the run chain of exact run ID.
 Point stays on ID's row.  The filter is shown in the mode line."
-  (pichat-view-pop-to-buffer (get-buffer-create "*PiChat Jobs*") 'pichat-jobs)
+  (pichat-view-pop-to-buffer (get-buffer-create pichat-jobs--buffer-name) 'pichat-jobs)
   (unless (derived-mode-p 'pichat-jobs-mode) (pichat-jobs-mode))
   (when (eq pichat-jobs--kind 'jobs)
     (setq pichat-jobs--selection (tabulated-list-get-id)))
@@ -999,7 +1009,8 @@ navigation live in Actions."
   "Inspect exact captured response Markdown without starting Pi."
   (interactive)
   (unless (stringp pichat-jobs--response-source) (user-error "No complete captured response"))
-  (pichat-jobs--source-view "*PiChat Job Response Source*" pichat-jobs--response-source))
+  (pichat-jobs--source-view (pichat-buffer-name "Job Response Source")
+                            pichat-jobs--response-source))
 
 (defun pichat-jobs--preview (owner id)
   "Preview ID's immutable run-end conversation, never its current saved file."
@@ -1008,7 +1019,7 @@ navigation live in Actions."
          (digest (plist-get run :evidence)))
     (unless digest (user-error "This older run has no captured conversation"))
     (let ((evidence (pichat-job-evidence-read store digest))
-          (buffer (generate-new-buffer (format "*PiChat Run Preview %s*" id))))
+          (buffer (generate-new-buffer (pichat-buffer-name "Run Preview" id))))
       (with-current-buffer buffer
         (pichat-view-mode)
         (setq-local pichat-jobs--owner owner)
@@ -1654,7 +1665,7 @@ group adds view commands; it is offered even when no row is at point."
   "Toggle a read-only details preview, preserving selection in Jobs/Runs."
   (interactive)
   (let* ((id (or (tabulated-list-get-id) (user-error "No row selected")))
-         (buffer (get-buffer (format "*PiChat %s %s*" pichat-jobs--kind id)))
+         (buffer (get-buffer (pichat-jobs--detail-buffer-name pichat-jobs--kind id)))
          (window (and buffer (get-buffer-window buffer t))))
     (if window (quit-window nil window)
       (save-selected-window (pichat-jobs-details)))))
@@ -1850,7 +1861,7 @@ SAVE creates a definition only.  Failures retain a recoverable detached draft."
   (interactive)
   (let* ((scope (transient-scope)) (draft (plist-get scope :draft)) buffer)
     (pichat-job--composer-check scope)
-    (setq buffer (generate-new-buffer "*PiChat Job Review*"))
+    (setq buffer (generate-new-buffer (pichat-buffer-name "Job Review")))
     (with-current-buffer buffer
       (pichat-job-composer-review-mode)
       (setq pichat-job--inspection-scope scope)
@@ -2141,7 +2152,7 @@ This stages the time only; Schedule remains a separate explicit action."
          (key (if (plist-get draft :continue-of) :guidance :instructions))
          (context (list :origin origin :owner owner :scope scope :draft draft
                         :snapshot (copy-tree draft t) :key key))
-         (buffer (generate-new-buffer "*PiChat Job Instructions*")))
+         (buffer (generate-new-buffer (pichat-buffer-name "Job Instructions"))))
     (with-current-buffer buffer (text-mode))
     (pichat-view-display buffer 'pichat-compose)
     (insert (or (plist-get draft key) ""))

@@ -17,6 +17,7 @@
 (require 'pichat-chat-tool-ui)
 (require 'pichat-chat-activity-ui)
 (require 'pichat-view)
+(require 'pichat-buffer-name)
 
 (defvar pichat-transcript-view-mode-map
   (let ((map (make-sparse-keymap)))
@@ -332,7 +333,7 @@ Mouse EVENT selects its own position.  No runtime state is consulted."
                       (plist-get raw :toolCallId) (plist-get raw :toolName)
                       (plist-get raw :args)))
          (text (pichat-chat-tool-ui-details-text block nil enrichment))
-         (buffer (get-buffer-create "*PiChat Transcript Tool Details*")))
+         (buffer (get-buffer-create (pichat-buffer-name "Transcript Tool Details"))))
     (with-current-buffer buffer
       (let ((inhibit-read-only t)) (erase-buffer) (insert text))
       (pichat-view-mode))

@@ -47,7 +47,7 @@
             (pichat-sessions--goto-id "alternate-leaf")
             (cl-letf (((symbol-function 'pop-to-buffer) #'ignore))
               (pichat-sessions-preview-branch-at-point))
-            (with-current-buffer "*PiChat Branch Preview*"
+            (with-current-buffer "*pi Branch Preview*"
               (should (derived-mode-p 'pichat-sessions-preview-mode))
               (should (eq origin pichat-sessions-preview--origin-buffer))
               (should (eq session pichat-sessions-preview--session))
@@ -105,7 +105,7 @@
           (pichat-sessions--goto-id id)
           (pichat-test-with-display-category 'pichat-preview
             (pichat-sessions-preview-branch-at-point))
-          (should (equal "*PiChat Branch Preview*" (buffer-name)))
+          (should (equal "*pi Branch Preview*" (buffer-name)))
           (if (equal id "result")
               (should (equal '("assistant" . "call-1")
                              (get-text-property (point) 'pichat-tool-key)))
@@ -143,7 +143,7 @@
     (cl-letf (((symbol-function 'pop-to-buffer) #'ignore))
       (pichat-sessions-preview-branch-at-point))
     (let (notice sent-id sent-session)
-      (with-current-buffer "*PiChat Branch Preview*"
+      (with-current-buffer "*pi Branch Preview*"
         (cl-letf (((symbol-function 'yes-or-no-p)
                    (lambda (&rest _) (ert-fail "Fork needs no confirmation")))
                   ((symbol-function 'message)
@@ -170,7 +170,7 @@
           (pichat-sessions--refresh-from-response response session (current-buffer))
           (cl-letf (((symbol-function 'pop-to-buffer) #'ignore))
             (pichat-sessions-preview-branch-at-point))
-          (with-current-buffer "*PiChat Branch Preview*"
+          (with-current-buffer "*pi Branch Preview*"
             (cl-letf (((symbol-function 'pichat-rpc-fork)
                        (lambda (&rest _args) (setq sent t))))
               (should-error (pichat-sessions-preview-fork)
@@ -183,7 +183,7 @@
     (pichat-sessions--goto-id "alternate-leaf")
     (cl-letf (((symbol-function 'pop-to-buffer) #'ignore))
       (pichat-sessions-preview-branch-at-point))
-    (let ((preview (get-buffer "*PiChat Branch Preview*")) sent)
+    (let ((preview (get-buffer "*pi Branch Preview*")) sent)
       (with-current-buffer preview
         ;; A stale notification must not reset folds, reindex blocks or repaint
         ;; Markdown.  Preserve both the rendered properties and owned markers.
@@ -224,7 +224,7 @@
       (pichat-sessions--goto-id "alternate-leaf")
       (cl-letf (((symbol-function 'pop-to-buffer) #'ignore))
         (pichat-sessions-preview-branch-at-point))
-      (with-current-buffer "*PiChat Branch Preview*"
+      (with-current-buffer "*pi Branch Preview*"
         (should (derived-mode-p 'pichat-view-mode))
         (should (eq (key-binding (kbd "f"))
                     #'pichat-sessions-preview-fork))
@@ -241,7 +241,7 @@
         (save-window-excursion
           (pichat-test-with-display-category 'pichat-details
             (pichat-sessions-preview-show-details)))
-        (with-current-buffer "*PiChat Session Entry*"
+        (with-current-buffer "*pi Session Entry*"
           (should (derived-mode-p 'pichat-view-mode))
           (should (string-match-p "ID: alternate-leaf" (buffer-string))))))
     (should (eq (lookup-key pichat-sessions-mode-map (kbd "v"))
@@ -263,14 +263,14 @@
           (pichat-sessions--goto-id "duplicate")
           (cl-letf (((symbol-function 'pop-to-buffer) #'ignore))
             (pichat-sessions-preview-branch-at-point)
-            (with-current-buffer "*PiChat Branch Preview*"
+            (with-current-buffer "*pi Branch Preview*"
               (should buffer-read-only)
               (should (string-match-p "Branch Preview" (buffer-string)))
               (should (string-match-p "Status: active leaf" (buffer-string)))
               (should (string-match-p "Transcript unavailable:" (buffer-string)))
               (should (= (point) (point-min)))
               (pichat-sessions-preview-show-details))
-            (with-current-buffer "*PiChat Session Entry*"
+            (with-current-buffer "*pi Session Entry*"
               (should (string-match-p "ID: duplicate" (buffer-string)))
               (should (string-match-p "two" (buffer-string))))))
       (pichat-test-sessions-preview--kill-buffers))))

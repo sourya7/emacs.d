@@ -24,7 +24,8 @@
              ("d" . pichat-sessions-show-details-at-point)
              ("C" . pichat-sessions-clone-current)
              ("b" . pichat-sessions-browse-files)
-             ("q" . pichat-sessions-return-to-chat)
+             ("q" . quit-window)
+             ("t" . pichat-sessions-return-to-chat)
              ("?" . describe-mode)))
     (should (eq (lookup-key pichat-sessions-mode-map (kbd (car binding)))
                 (cdr binding)))
@@ -128,7 +129,7 @@
           (should (eq chat (pichat-session-buffer session))))
       (when (buffer-live-p chat) (kill-buffer chat)))))
 
-(ert-deftest pichat-sessions-return-to-chat-quits-when-chat-is-not-live ()
+(ert-deftest pichat-sessions-return-to-chat-does-not-quit-unrelated-window ()
   (let ((session (pichat-session-make))
         popped
         quit)
@@ -139,7 +140,7 @@
       (with-temp-buffer
         (setq-local pichat-sessions-session session)
         (pichat-sessions-return-to-chat)))
-    (should quit)
+    (should-not quit)
     (should-not popped)
     (should-not (pichat-session-buffer session))))
 

@@ -562,6 +562,8 @@ responsibility for executable checks, resource limits, and cancellation."
                (lambda () (not (memq pichat-artifact-runner--status
                                      '(running publishing)))))
               (add-hook 'kill-buffer-hook #'pichat-artifact-runner--cleanup nil t)
+              (unless (boundp 'quit-window-kill-buffer)
+                (add-hook 'quit-window-hook #'pichat-artifact-runner--cleanup nil t))
               (setq-local pichat-artifact-runner--process
                           (pichat-transport-make-process
                            transport cwd :name "pichat-code" :buffer buffer
@@ -575,7 +577,7 @@ responsibility for executable checks, resource limits, and cancellation."
                                        (or (plist-get plan :timeout)
                                            #'pichat-artifact-runner--timeout)
                                        pichat-artifact-runner--process))))
-          (pichat-view-display buffer 'pichat-result nil 'kill)
+          (pichat-view-display buffer 'pichat-result t)
           buffer)
       ((error quit)
        (if (and (buffer-live-p buffer)

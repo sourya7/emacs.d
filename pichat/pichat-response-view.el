@@ -446,7 +446,7 @@ Leave the current snapshot untouched on a boundary or failure."
           pichat-response-view-response "return to its origin")))
     (unless (integer-or-marker-p position)
       (user-error "PiChat response source changed; snapshot preserved"))
-    (pichat-view-return origin 'kill)
+    (pichat-view-return origin t)
     (when (buffer-live-p origin)
       (goto-char position))))
 
@@ -473,7 +473,7 @@ Leave the current snapshot untouched on a boundary or failure."
 (defun pichat-response-view-open
     (response origin refresh-function return-function &optional source-name
               adjacent-function)
-  "Open rendered RESPONSE associated with ORIGIN.
+  "Open rendered RESPONSE associated with the ORIGIN buffer.
 REFRESH-FUNCTION and RETURN-FUNCTION are called in ORIGIN with the response
 identity.  SOURCE-NAME is used only to name the snapshot buffer.
 ADJACENT-FUNCTION is called in ORIGIN with the current response and direction."
@@ -486,12 +486,11 @@ ADJACENT-FUNCTION is called in ORIGIN with the current response and direction."
         (progn
           (with-current-buffer buffer
             (pichat-response-view-mode)
-            (setq-local pichat-response-view-origin-buffer
-                        (plist-get origin :buffer))
+            (setq-local pichat-response-view-origin-buffer origin)
             (setq-local pichat-response-view-refresh-function refresh-function)
             (setq-local pichat-response-view-return-function return-function)
             (setq-local pichat-response-view-adjacent-function adjacent-function))
-          (pichat-view-display buffer 'pichat-preview origin 'kill)
+          (pichat-view-display buffer 'pichat-preview t)
           (with-current-buffer buffer
             (pichat-response-view--replace-rendering
              response (window-body-width (selected-window))))

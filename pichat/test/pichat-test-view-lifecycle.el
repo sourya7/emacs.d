@@ -27,10 +27,11 @@
       (unwind-protect
           (progn
             (switch-to-buffer origin)
+            (with-current-buffer view (pichat-view-mode))
             (pichat-view-display view 'pichat-details)
             (should (= 1 (count-windows)))
             (should (eq view (window-buffer)))
-            (pichat-view-return)
+            (call-interactively (key-binding (kbd "q")))
             (should (= 1 (count-windows)))
             (should (eq origin (window-buffer (selected-window)))))
         (dolist (buffer (list origin view))
@@ -88,15 +89,12 @@
       (unwind-protect
           (progn
             (switch-to-buffer target)
+            (dolist (buffer (list history preview))
+              (with-current-buffer buffer (pichat-view-mode)))
             (pichat-view-display history 'pichat-details)
             (pichat-view-display preview 'pichat-preview)
-            ;; Emacs may replace History in its auxiliary window rather than
-            ;; create a third window; the recorded origin chain remains nested.
             (should (= 2 (count-windows)))
-            (should (eq history
-                        (pichat-view-presentation-origin-buffer
-                         (pichat-view-presentation preview))))
-            (pichat-view-complete target preview)
+            (pichat-view-complete target preview history)
             (should (= 1 (count-windows)))
             (should (eq target (window-buffer (selected-window)))))
         (dolist (buffer (list target history preview))
@@ -112,6 +110,7 @@
       (unwind-protect
           (progn
             (switch-to-buffer target)
+            (with-current-buffer view (pichat-view-mode))
             (pichat-view-display view 'pichat-details)
             (set-window-buffer (selected-window) unrelated)
             (pichat-view-complete target view)
@@ -147,17 +146,40 @@
       (unwind-protect
           (progn
             (switch-to-buffer origin)
-            (pichat-view-display view 'pichat-details nil 'kill)
+            (with-current-buffer view (pichat-view-mode))
+            (pichat-view-display view 'pichat-details)
             (kill-buffer origin)
-            (should (condition-case nil
-                        (progn (pichat-view-quit) t)
-                      (error nil)))
+            (let ((current-prefix-arg '(4)))
+              (call-interactively (key-binding (kbd "q"))))
             (should-not (buffer-live-p view))
             (should (= 1 (count-windows))))
         (dolist (buffer (list origin view))
           (when (buffer-live-p buffer) (kill-buffer buffer)))))))
 
-(ert-deftest pichat-sessions-history-quit-removes-owned-split ()
+(ert-deftest pichat-sessions-history-quit-does-not-redisplay-hidden-chat ()
+  (pichat-test-view--with-windows
+    (let* ((session (pichat-session-make))
+           (chat (generate-new-buffer " *pichat-hidden-chat*"))
+           (other (generate-new-buffer " *pichat-other-buffer*"))
+           (history (generate-new-buffer " *pichat-history*"))
+           (display-buffer-overriding-action '((display-buffer-same-window))))
+      (unwind-protect
+          (progn
+            (setf (pichat-session-buffer session) chat)
+            (with-current-buffer history
+              (pichat-sessions-mode)
+              (setq-local pichat-sessions-session session))
+            (switch-to-buffer other)
+            (pichat-view-display history 'pichat-details)
+            (call-interactively (key-binding (kbd "q")))
+            (should (eq other (window-buffer)))
+            (should-not (get-buffer-window chat t))
+            (pichat-view-display history 'pichat-details)
+            (call-interactively (key-binding (kbd "t")))
+            (should (eq chat (window-buffer))))
+        (mapc #'kill-buffer (list chat other history))))))
+
+(ert-deftest pichat-sessions-history-return-removes-owned-split ()
   (pichat-test-view--with-windows
     (let* ((session (pichat-session-make))
            (chat (generate-new-buffer " *pichat-view-chat*"))
@@ -192,7 +214,7 @@
             (setq compose
                   (pichat-chat-navigation-open-compose
                    chat #'ignore "unsent draft" 0))
-            (pichat-view-display compose 'pichat-compose nil 'kill)
+            (pichat-view-display compose 'pichat-compose)
             (set-window-buffer (split-window (get-buffer-window chat)) unrelated)
             (with-current-buffer compose
               (pichat-chat-compose-cancel))

@@ -993,7 +993,7 @@ navigation live in Actions."
       (setq-local truncate-lines nil)
       (visual-line-mode 1)
       (goto-char (point-min)))
-    (pichat-view-display buffer 'pichat-details nil 'kill)))
+    (pichat-view-display buffer 'pichat-details t)))
 
 (defun pichat-jobs-response-source ()
   "Inspect exact captured response Markdown without starting Pi."
@@ -1031,7 +1031,7 @@ navigation live in Actions."
         (setq-local truncate-lines nil)
         (visual-line-mode 1)
         (goto-char (point-min)))
-      (pichat-view-display buffer 'pichat-preview nil 'kill))))
+      (pichat-view-display buffer 'pichat-preview t))))
 
 (defun pichat-jobs--reading-position (position)
   "Capture semantic section POSITION for a refresh; otherwise absolute position."
@@ -1807,7 +1807,7 @@ SAVE creates a definition only.  Failures retain a recoverable detached draft."
                   (pichat-jobs--show-detail owner 'jobs id)
                   (message "Saved job; nothing started"))
               ;; There is no setup view to kill, and no worker chat to select.
-              (pichat-view--focus-buffer (plist-get scope :origin))
+              (pichat-view-focus (plist-get scope :origin))
               (message "PiChat queued %s; inspect it in Jobs → Runs" id))))
       ((error quit)
        (if (plist-get scope :closed)
@@ -1832,24 +1832,23 @@ SAVE creates a definition only.  Failures retain a recoverable detached draft."
   "Return from full-value inspection to its exact composer."
   (interactive)
   (let ((scope pichat-job--inspection-scope))
-    (pichat-view-return (plist-get scope :origin) 'kill)
+    (pichat-view-return (plist-get scope :origin) t)
     (pichat-job--settings-show scope)))
 
 (defvar pichat-job-composer-review-mode-map
   (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "q") #'pichat-job-composer-inspection-return)
+    (define-key map (kbd "t") #'pichat-job-composer-inspection-return)
     map))
 
 (define-derived-mode pichat-job-composer-review-mode pichat-view-mode "PiChat Job Review"
-  "Inspect staged work in full; q returns to its exact composer."
+  "Inspect staged work in full; t returns to the composer."
   (setq-local truncate-lines nil)
   (visual-line-mode 1))
 
 (transient-define-suffix pichat-job-composer-inspect ()
   "Inspect full staged instructions and execution captures without resolving."
   (interactive)
-  (let* ((scope (transient-scope)) (draft (plist-get scope :draft))
-         (origin (pichat-view-capture-origin)) buffer)
+  (let* ((scope (transient-scope)) (draft (plist-get scope :draft)) buffer)
     (pichat-job--composer-check scope)
     (setq buffer (generate-new-buffer "*PiChat Job Review*"))
     (with-current-buffer buffer
@@ -1888,7 +1887,7 @@ SAVE creates a definition only.  Failures retain a recoverable detached draft."
                 (pp-to-string (or (plist-get (plist-get draft :spec) :configuration)
                                   (plist-get draft :profile)))))
       (goto-char (point-min)))
-    (pichat-view-display buffer 'pichat-details origin 'kill)))
+    (pichat-view-display buffer 'pichat-details t)))
 
 (defun pichat-job--composer-heading ()
   "Describe this invocation and context-specific warnings, not usage help."
@@ -2114,7 +2113,7 @@ This stages the time only; Schedule remains a separate explicit action."
                     (plist-get updated :dirty) t)
               (setf (plist-get scope :draft) updated)))
           (setf (plist-get scope :pending) nil))))
-    (pichat-view-return origin 'kill)
+    (pichat-view-return origin t)
     (when valid (pichat-job--settings-show scope))))
 
 (defun pichat-job-instructions-apply ()
@@ -2138,14 +2137,13 @@ This stages the time only; Schedule remains a separate explicit action."
   (pichat-job--composer-check scope)
   (let* ((origin (plist-get scope :origin))
          (owner (buffer-local-value 'pichat-jobs--owner origin))
-         (presentation (pichat-view-capture-origin))
          (draft (plist-get scope :draft))
          (key (if (plist-get draft :continue-of) :guidance :instructions))
          (context (list :origin origin :owner owner :scope scope :draft draft
                         :snapshot (copy-tree draft t) :key key))
          (buffer (generate-new-buffer "*PiChat Job Instructions*")))
     (with-current-buffer buffer (text-mode))
-    (pichat-view-display buffer 'pichat-compose presentation)
+    (pichat-view-display buffer 'pichat-compose)
     (insert (or (plist-get draft key) ""))
     (setq pichat-job--instructions context)
     (setf (plist-get scope :pending) (current-buffer))

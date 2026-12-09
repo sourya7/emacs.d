@@ -1111,8 +1111,7 @@
             (should (eql 1 (window-parameter window 'window-slot)))
             (should (eq manager (window-buffer (selected-window))))
             (select-window window))
-          (with-current-buffer preview
-            (pichat-session-manager-preview-quit))
+          (call-interactively (key-binding (kbd "q")))
           (should-not (get-buffer-window preview))
           (should (eq manager (window-buffer (selected-window))))
           (with-current-buffer manager
@@ -1137,8 +1136,9 @@
             (with-current-buffer preview
               (should (string-prefix-p "Previewed\n" (buffer-string)))
               (pichat-session-manager-preview-toggle-expand)
-              (pichat-session-manager-preview-toggle-expand)
-              (pichat-session-manager-preview-quit))
+              (with-current-buffer manager
+                (should-not pichat-session-manager--preview-window-configuration))
+              (call-interactively (key-binding (kbd "q"))))
             (should (eq manager (window-buffer window)))
             (should-not (get-buffer-window preview))))))))
 
@@ -1177,18 +1177,35 @@
               (should (eq (window-buffer work-window) working))
               (should (eq (window-buffer manager-window) manager))
               (should (eq (window-parameter (selected-window) 'window-side) 'right))
-              ;; Expand again, then quit directly: restore and close the pane.
-              (with-current-buffer preview
-                (pichat-session-manager-preview-toggle-expand)
-                (pichat-session-manager-preview-quit))
-              (should (= 2 (length (window-list))))
-              (should (eq (window-buffer work-window) working))
-              (should (eq (window-buffer manager-window) manager))
+              ;; Quit after a second expansion does not restore a layout.
+              (pichat-session-manager-preview-toggle-expand)
+              (call-interactively (key-binding (kbd "q")))
+              (should (one-window-p t))
               (should-not (get-buffer-window preview))
               (with-current-buffer manager
                 (should-not pichat-session-manager--preview-window)
                 (should-not
                  pichat-session-manager--preview-window-configuration)))))))))
+
+(ert-deftest pichat-session-manager-preview-collapse-preserves-a-later-split ()
+  (pichat-test-with-clean-state
+    (save-window-excursion
+      (delete-other-windows)
+      (with-temp-buffer
+        (let ((other (current-buffer))
+              (manager (get-buffer-create pichat-session-manager-buffer-name)))
+          (with-current-buffer manager (pichat-session-manager-mode))
+          (switch-to-buffer manager)
+          (pichat-session-manager-toggle-preview
+           (pichat-session-make :name "Previewed" :state 'stopped))
+          (select-window (get-buffer-window pichat-session-manager-preview-buffer-name))
+          (pichat-session-manager-preview-toggle-expand)
+          (let ((later (split-window-below)))
+            (set-window-buffer later other)
+            (pichat-session-manager-preview-toggle-expand)
+            (should (eq other (window-buffer later)))
+            (should (= 2 (count-windows)))
+            (should (derived-mode-p 'pichat-session-manager-preview-mode))))))))
 
 (ert-deftest pichat-session-manager-preview-expansion-keeps-point-and-drops-stale-layout ()
   (pichat-test-with-clean-state

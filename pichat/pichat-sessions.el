@@ -221,7 +221,7 @@ of the same saved session file match.  Reading never starts Jobs execution."
     (define-key map (kbd "g") #'revert-buffer)
     (define-key map (kbd "d") #'pichat-sessions-show-details-at-point)
     (define-key map (kbd "b") #'pichat-sessions-browse-files)
-    (define-key map (kbd "q") #'pichat-sessions-return-to-chat)
+    (define-key map (kbd "t") #'pichat-sessions-return-to-chat)
     (define-key map (kbd "?") #'describe-mode)
     map))
 
@@ -230,7 +230,6 @@ of the same saved session file match.  Reading never starts Jobs execution."
     (set-keymap-parent map pichat-view-mode-map)
     (define-key map (kbd "f") #'pichat-sessions-preview-fork)
     (define-key map (kbd "t") #'pichat-sessions-preview-return-to-history)
-    (define-key map (kbd "q") #'pichat-view-quit)
     (define-key map (kbd "d") #'pichat-sessions-preview-show-details)
     map)
   "Keymap for immutable PiChat branch previews.")
@@ -257,7 +256,8 @@ of the same saved session file match.  Reading never starts Jobs execution."
 
 RET jumps to the matching entry in the active chat transcript.  f forks
 in the current chat, C-u f forks in a new chat, v previews, d shows details,
-C clones the active branch, b browses saved sessions, q returns to chat,
+C clones the active branch, b browses saved sessions, t returns to chat,
+q quits the window,
 and ? describes the complete mode bindings.
 TAB folds branches, F cycles filters, / searches, and g refreshes history."
   (setq-local revert-buffer-function
@@ -1166,9 +1166,9 @@ Interactively, an empty query clears the current search."
                      (pichat-sessions--session-source-token session))))))
 
 (defun pichat-sessions--request-tree
-    (session buffer &optional origin target-id completion accept-p)
+    (session buffer &optional show target-id completion accept-p)
   "Request SESSION's tree for BUFFER with stale-callback protection.
-ORIGIN displays an accepted result and TARGET-ID selects an exact visible row.
+SHOW displays an accepted result and TARGET-ID selects an exact visible row.
 Optionally call COMPLETION with (BUFFER ERROR), either of which may be nil.
 If ACCEPT-P is supplied, install nothing once it returns nil."
   (pichat-backend-require-capability
@@ -1210,8 +1210,8 @@ If ACCEPT-P is supplied, install nothing once it returns nil."
                          (when target-id
                            (with-current-buffer buffer
                              (pichat-sessions--goto-id target-id)))
-                         (when origin
-                           (pichat-view-display buffer 'pichat-details origin))
+                         (when show
+                           (pichat-view-display buffer 'pichat-details))
                          (report buffer nil))
                      (error (report nil (error-message-string error-data)))))))
                 (completion (report nil "Session History request became stale")))))
@@ -1253,7 +1253,7 @@ Optional ACCEPT-P controls whether the requested result may still be installed."
         (unless (derived-mode-p 'pichat-sessions-mode)
           (pichat-sessions-mode)))
       (pichat-sessions--request-tree
-       session buffer (unless completion (pichat-view-capture-origin))
+       session buffer (not completion)
        entry-id completion accept-p))))
 
 (defun pichat-sessions--root-dir (&optional session)
@@ -1604,7 +1604,7 @@ runtime instead of resolving one from the current buffer."
           (and cwd-resolution
                (eq 'unavailable (plist-get cwd-resolution :status))))
          (source (or source
-                     (plist-get (pichat-view-capture-origin) :buffer)
+                     (pichat-view-origin-buffer)
                      (current-buffer))))
     (pichat-rpc-switch-session
      session runtime-file
@@ -2558,7 +2558,10 @@ Return the chat buffer, or nil if no live buffer was obtained."
       (with-current-buffer buffer
         (when prepare (funcall prepare))
         (goto-char (point-max)))
-      (pichat-view-complete buffer origin)
+      (pichat-view-complete
+       buffer origin
+       (and (buffer-live-p origin)
+            (buffer-local-value 'pichat-sessions-preview--origin-buffer origin)))
       buffer)))
 
 (defun pichat-sessions--finish-fork (context text)

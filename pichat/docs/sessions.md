@@ -26,7 +26,8 @@ lists every branch and marks Pi's active path.
 | `d`         | show the entry's raw details                                 |
 | `g`         | refresh                                                      |
 | `b`         | browse saved sessions                                        |
-| `q`         | return to the chat                                           |
+| `t`         | return to the chat                                           |
+| `q`         | quit the window                                              |
 
 Filters, starting with `no-tools`:
 

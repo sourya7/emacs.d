@@ -26,6 +26,9 @@ Then:
 - `s` **Save job** saves it (it needs a name) and opens its report;
 - `q` **Cancel** discards the draft.
 
+In the settings review and authored import inspector, `t` returns to the
+menu; `q` quits the window without reopening the menu.
+
 Instructions open in an editor where `C-c C-c` applies and `C-c C-k`
 cancels. Choose a model if none is configured. Changing the preset asks
 before resetting the chosen tools.

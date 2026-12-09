@@ -4145,7 +4145,7 @@ This never invokes Pi RPC or reproduces a Pi container/SSH transport."
         (insert (pichat-chat-tool-ui-details-text
                  block auxiliary enrichment)))
       (pichat-view-mode))
-    (pichat-view-display buffer 'pichat-details nil 'bury)))
+    (pichat-view-display buffer 'pichat-details)))
 
 (defun pichat-chat--diagnostic-sections (session)
   "Return current cached transcript diagnostic sections for SESSION."
@@ -4993,7 +4993,7 @@ transaction for an injected insertion failure (W04 is won't-do)."
         (lambda (text offset) (pichat-chat-draft-replace target text offset))
         (car text-and-point) (cdr text-and-point)
         target #'pichat-chat--compose-source-valid-p)
-       'pichat-compose nil 'kill))))
+       'pichat-compose))))
 
 (defun pichat-chat-imenu-create-index ()
   "Index settled user turns in this chat's active canonical transcript.
@@ -5097,7 +5097,7 @@ visible block start without changing the user's disclosure choices."
   (interactive)
   (unless (pichat-transcript-p pichat-chat--canonical-transcript)
     (user-error "No synchronized PiChat transcript to view"))
-  (let* ((origin (pichat-view-capture-origin))
+  (let* ((origin (current-buffer))
          (response
           (pichat-chat-navigation-select-response
            pichat-chat--canonical-transcript

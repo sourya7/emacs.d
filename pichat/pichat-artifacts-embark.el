@@ -10,7 +10,7 @@
 
 (defvar pichat-artifacts-preview-mode-map
   (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "q") #'pichat-view-quit)
+    (define-key map (kbd "q") #'quit-window)
     map)
   "Keymap for read-only PiChat artifact previews.")
 
@@ -160,7 +160,7 @@ Only the private preview buffer is changed; the captured source stays exact."
       (pichat-artifacts-preview-mode 1)
       (goto-char (point-min))
       (set-buffer-modified-p nil))
-    (pichat-view-display buffer 'pichat-preview nil 'kill)))
+    (pichat-view-display buffer 'pichat-preview t)))
 
 (defvar-keymap pichat-code-block-map
   :doc "PiChat code block actions."

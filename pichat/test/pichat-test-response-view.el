@@ -83,7 +83,7 @@
     (should (eq (lookup-key pichat-response-view-mode-map (kbd "w"))
                 #'pichat-response-view-copy-markdown))
     (should (eq (lookup-key pichat-response-view-mode-map (kbd "q"))
-                #'pichat-view-quit))
+                #'quit-window))
     (should (assq 'shr-h1 face-remapping-alist))
     (should (assq 'shr-code face-remapping-alist))
     (should (assq 'shr-link face-remapping-alist))
@@ -272,7 +272,7 @@
             (setq view
                   (pichat-response-view-open
                    (pichat-test-response-view--response "stable" "initial")
-                   (pichat-view-capture-origin)
+                   origin
                    (lambda (_response)
                      (if current
                          (pichat-test-response-view--response
@@ -311,7 +311,7 @@
                   (pichat-response-view-open
                    (pichat-test-response-view--response
                     "position" (make-string 500 ?x))
-                   (pichat-view-capture-origin)
+                   origin
                    (lambda (_response)
                      (pichat-test-response-view--response
                       "position" (make-string 1000 ?x)))
@@ -349,7 +349,7 @@
                 (setq view
                       (pichat-response-view-open
                        (pichat-test-response-view--response "width" "text")
-                       (pichat-view-capture-origin) #'ignore #'ignore "width")))
+                       origin #'ignore #'ignore "width")))
               (should (= seen-width (window-body-width (selected-window))))
               (should (< seen-width origin-width))
               (should (eq view (window-buffer (selected-window))))))
@@ -370,7 +370,7 @@
             (setq view
                   (pichat-response-view-open
                    (pichat-test-response-view--response "dead" "exact")
-                   (pichat-view-capture-origin) #'ignore #'ignore "dead"))
+                   origin #'ignore #'ignore "dead"))
             (kill-buffer origin)
             (with-current-buffer view
               (should (string-match-p "snapshot text" (buffer-string)))
@@ -398,7 +398,7 @@
             (setq view
                   (pichat-response-view-open
                    (pichat-test-response-view--response "return" "response")
-                   (pichat-view-capture-origin) #'ignore
+                   origin #'ignore
                    (lambda (_response) target) "return"))
             (with-current-buffer view
               (pichat-response-view-return-to-origin))
@@ -423,7 +423,7 @@
             (setq view
                   (pichat-response-view-open
                    (pichat-test-response-view--response "first" "First")
-                   (pichat-view-capture-origin)
+                   origin
                    (lambda (response)
                      (setq refreshed (pichat-chat-navigation-response-node-key
                                       response))
@@ -485,7 +485,7 @@
             (switch-to-buffer origin)
             (setq view (pichat-response-view-open
                         (pichat-test-response-view--response "first" "First")
-                        (pichat-view-capture-origin) #'ignore #'ignore
+                        origin #'ignore #'ignore
                         "dead" (lambda (&rest _) (error "must not run"))))
             (kill-buffer origin)
             (with-current-buffer view

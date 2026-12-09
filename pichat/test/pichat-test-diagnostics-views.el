@@ -335,7 +335,7 @@
       (pichat-diagnostics-mode)
       (describe-mode)
       (with-current-buffer "*Help*"
-        (dolist (text '("TAB" "RET" "gr refreshes" "q returns" "credentials"
+        (dolist (text '("TAB" "RET" "gr refreshes" "q quits" "credentials"
                         "pichat-diagnostics-open-settings" "pichat-diagnostics-customize"
                         "pichat-diagnostics-open-interactive-pi" "pichat-diagnostics-probe-pi"))
           (should (string-match-p (regexp-quote text) (buffer-string))))))))

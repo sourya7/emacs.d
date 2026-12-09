@@ -40,7 +40,7 @@
     (define-key map (kbd "RET") #'pichat-job-definition-preview)
     (define-key map (kbd "D") #'pichat-job-definition-diagnostics)
     (define-key map (kbd "g") #'revert-buffer)
-    (define-key map (kbd "q") #'pichat-view-quit)
+    (define-key map (kbd "q") #'quit-window)
     map))
 
 (define-derived-mode pichat-job-definitions-mode tabulated-list-mode "PiChat Job Files"
@@ -160,8 +160,7 @@ Only Save writes the saved job.  Run and timing are separate actions."
   (interactive)
   (unless (derived-mode-p 'pichat-job-definitions-mode)
     (user-error "Open M-x pichat-job-definitions first"))
-  (let ((origin (pichat-view-capture-origin))
-        (roots (copy-sequence pichat-job-definition-ui--roots))
+  (let ((roots (copy-sequence pichat-job-definition-ui--roots))
         (diagnostics (pichat-job--copy pichat-job-definition-ui--diagnostics))
         (buffer (pichat-job-definition-ui--buffer
                  "*PiChat Job File Diagnostics*" #'pichat-job-definition-diagnostics-mode)))
@@ -169,7 +168,7 @@ Only Save writes the saved job.  Run and timing are separate actions."
       (setq pichat-job-definition-ui--roots roots
             pichat-job-definition-ui--diagnostics diagnostics)
       (pichat-job-definition-ui--render-diagnostics))
-    (pichat-view-display buffer 'pichat-report origin 'kill)))
+    (pichat-view-display buffer 'pichat-report t)))
 
 ;;;###autoload
 (defun pichat-job-definitions (&optional project-root)
@@ -179,13 +178,12 @@ opens the job store, resolves execution settings or initializes the executor."
   (interactive (list (if current-prefix-arg
                          (read-directory-name "Selected project root: ")
                        (pichat--project-root))))
-  (let ((origin (pichat-view-capture-origin))
-        (buffer (pichat-job-definition-ui--buffer "*PiChat Job Files*" #'pichat-job-definitions-mode)))
+  (let ((buffer (pichat-job-definition-ui--buffer "*PiChat Job Files*" #'pichat-job-definitions-mode)))
     (with-current-buffer buffer
       (setq pichat-job-definition-ui--roots
             (list (pichat-job-definition-agent-directory) project-root))
       (pichat-job-definition-ui-refresh))
-    (pichat-view-display buffer 'pichat-jobs origin 'kill)
+    (pichat-view-display buffer 'pichat-jobs t)
     (with-current-buffer buffer (pichat-job-definition-ui--render-discovery))
     buffer))
 
@@ -219,9 +217,7 @@ opens the job store, resolves execution settings or initializes the executor."
     (setf (plist-get session :closed) t (plist-get session :review) nil)
     (when-let* ((buffer (plist-get session :inspector))
                 ((buffer-live-p buffer)))
-      (with-current-buffer buffer
-        (if (pichat-view-presentation) (pichat-view-return nil 'kill)
-          (kill-buffer buffer))))))
+      (pichat-view-close buffer t))))
 
 (defun pichat-job-definition-ui--abandoned ()
   "Discard staged imports on explicit Transient quit, not inspection exit."
@@ -472,14 +468,14 @@ STORE names after-run jobs; without it the field shows the saved job ID."
 (defvar pichat-job-definition-inspector-mode-map
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map pichat-job-definition-ui-mode-map)
-    (define-key map (kbd "q") #'pichat-job-definition-inspector-quit)
+    (define-key map (kbd "t") #'pichat-job-definition-inspector-return)
     (define-key map (kbd "TAB") #'pichat-jobs-detail-tab)
     (define-key map (kbd "<tab>") #'pichat-jobs-detail-tab)
     map))
 
 (define-derived-mode pichat-job-definition-inspector-mode
   pichat-job-definition-ui-mode "PiChat Job Import"
-  "Inspect a cached authored import; q returns to the unchanged staged menu.
+  "Inspect an authored import; t returns to the staged menu.
 Technical details disclose the exact cached capture.
 This view never recaptures."
   (setq-local revert-buffer-function
@@ -590,9 +586,7 @@ This view never recaptures."
   "Inspect cached instructions, provenance and capture without preparation."
   (interactive)
   (let* ((session (pichat-job-definition-ui--current))
-         (buffer (plist-get session :inspector))
-         (origin (list :buffer (plist-get session :origin)
-                       :window (selected-window))))
+         (buffer (plist-get session :inspector)))
     (unless (buffer-live-p buffer)
       (setq buffer (pichat-job-definition-ui--buffer
                     "*PiChat Job Import*" #'pichat-job-definition-inspector-mode))
@@ -600,9 +594,9 @@ This view never recaptures."
     (with-current-buffer buffer
       (setq pichat-job-definition-ui--session session)
       (pichat-job-definition-ui--render-inspector))
-    (pichat-view-display buffer 'pichat-details origin)))
+    (pichat-view-display buffer 'pichat-details)))
 
-(defun pichat-job-definition-inspector-quit ()
+(defun pichat-job-definition-inspector-return ()
   "Return from optional inspection to the same menu without re-preparing."
   (interactive)
   (let ((session pichat-job-definition-ui--session))

@@ -96,7 +96,7 @@ The archive query protocol limits this value to the inclusive range 1..200."
 (defvar pichat-consult-preview-mode-map
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map pichat-view-mode-map)
-    (define-key map (kbd "q") #'pichat-view-quit)
+    (define-key map (kbd "q") #'quit-window)
     map))
 
 (define-derived-mode pichat-consult-preview-mode pichat-view-mode

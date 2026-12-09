@@ -668,10 +668,9 @@ The whole buffer becomes the canonical transcript; point moves to its start."
             (switch-to-buffer origin)
             (pichat-test-with-display-category 'pichat-preview
               (setq preview (pichat-artifacts-embark-preview target)))
-            (should (pichat-view-presentation preview))
-            (with-current-buffer preview
-              (should (eq (key-binding (kbd "q")) #'pichat-view-quit))
-              (pichat-view-quit))
+            (should (eq preview (window-buffer)))
+            (should (eq (key-binding (kbd "q")) #'quit-window))
+            (quit-window t)
             (should-not (buffer-live-p preview))
             (should (eq origin (window-buffer (selected-window)))))
         (dolist (buffer (list origin preview))
@@ -1106,7 +1105,7 @@ The whole buffer becomes the canonical transcript; point moves to its start."
             (should-not (string-match-p "Synchronous: no timeout" (buffer-string)))
             (should-not (string-match-p "Emacs Lisp in this Emacs" (buffer-string)))
             (should (eq (key-binding (kbd "s")) #'pichat-artifact-result-share))
-            (should (eq (key-binding (kbd "q")) #'pichat-view-quit))))
+            (should (eq (key-binding (kbd "q")) #'quit-window))))
       (when (buffer-live-p view) (kill-buffer view)))))
 
 (ert-deftest pichat-artifacts-elisp-errors-appear-in-view-and-agent-report ()
@@ -1228,8 +1227,8 @@ The whole buffer becomes the canonical transcript; point moves to its start."
               (should (eq (window-buffer (selected-window)) view))
               (pichat-artifact-result-copy-report)
               (should (string-match-p "Last value: 42" (current-kill 0)))
-              (pichat-view-quit))
-            ;; Quit kills only the result and returns to the chat.
+              (quit-window t))
+            ;; Quit kills only the result and lets Emacs restore the chat.
             (should-not (buffer-live-p view))
             (should (buffer-live-p chat))
             (should (eq (window-buffer (selected-window)) chat))
@@ -1253,13 +1252,14 @@ The whole buffer becomes the canonical transcript; point moves to its start."
             (should (= 2 (count-windows)))
             (with-current-buffer view
               (should (eq major-mode 'pichat-artifact-runner-result-mode))
-              (should (eq (key-binding (kbd "q")) #'pichat-view-quit))
+              (should (eq (key-binding (kbd "q")) #'quit-window))
               (setq process pichat-artifact-runner--process
                     file pichat-artifact-runner--file)
               (should (process-live-p process))
               (should (file-exists-p file))
-              (pichat-view-quit))
-            (should-not (buffer-live-p view))
+              (quit-window))
+            (when (boundp 'quit-window-kill-buffer)
+              (should-not (buffer-live-p view)))
             (should-not (process-live-p process))
             (should-not (file-exists-p file))
             (should (= 1 (count-windows)))

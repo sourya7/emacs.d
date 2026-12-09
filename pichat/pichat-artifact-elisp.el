@@ -140,7 +140,7 @@ Unlike subprocess runners, this is synchronous and has no timeout."
       (setq-local pichat-artifact-elisp--result result)
       (pichat-artifact-result-setup
        origin token (lambda () (pichat-artifact-elisp--report result))))
-    (pichat-view-display buffer 'pichat-result nil 'kill)))
+    (pichat-view-display buffer 'pichat-result t)))
 
 (provide 'pichat-artifact-elisp)
 ;;; pichat-artifact-elisp.el ends here

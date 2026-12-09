@@ -231,7 +231,7 @@
         (should (eq (key-binding (kbd "t"))
                     #'pichat-sessions-preview-return-to-history))
         (should (eq (key-binding (kbd "q"))
-                    #'pichat-view-quit))
+                    #'quit-window))
         (should (eq (key-binding (kbd "d"))
                     #'pichat-sessions-preview-show-details))
         (cl-letf (((symbol-function 'pop-to-buffer)

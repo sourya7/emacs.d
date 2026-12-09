@@ -341,7 +341,7 @@ Never redirect input to another terminal client's frame."
     :keymaps 'pichat-diagnostics-mode-map
     "r" '(pichat-diagnostics-refresh :which-key "Refresh report")
     "TAB" '(pichat-diagnostics-toggle-section :which-key "Toggle evidence")
-    "q" '(pichat-view-quit :which-key "Return"))
+    "q" '(quit-window :which-key "Quit window"))
   (sharmaso/mode-keys
     :keymaps 'pichat-response-view-mode-map
     "r" '(pichat-response-view-refresh :which-key "Refresh response")

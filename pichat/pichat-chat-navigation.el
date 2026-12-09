@@ -192,10 +192,8 @@ remain separate so they cannot be silently reassigned."
   "Close compose BUFFER without reverting unrelated windows; focus TARGET at POINT."
   (with-current-buffer buffer
     (set-buffer-modified-p nil))
-  (pichat-view-complete target buffer)
-  ;; Direct callers may have created an editor without presenting it.
-  (when (buffer-live-p buffer)
-    (kill-buffer buffer))
+  (pichat-view-close buffer t)
+  (pichat-view-focus target)
   (with-current-buffer target
     (goto-char point)
     (when-let* ((window (get-buffer-window target t)))

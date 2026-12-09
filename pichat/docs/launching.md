@@ -124,13 +124,14 @@ for your input.
 | `m`   | make the runtime preferred for its scope         |
 | `D`   | show diagnostics                                 |
 | `g`   | redraw (does not contact Pi)                     |
-| `q`   | bury the manager                                 |
+| `q`   | quit the manager window                          |
 
 - `k` asks first for an ephemeral runtime or a running turn.
 - Unnamed runtimes get a two-word alias, such as `calm fox`, for this Emacs
   session. It is never saved as a Pi session name.
 - In the preview, `e` toggles between a side window and a full window, `g`
-  refreshes and `q` closes. `pichat-session-manager-preview-max-entries`
+  refreshes and `q` closes. To restore the layout from before expansion,
+  press `e` again before quitting. `pichat-session-manager-preview-max-entries`
   (24) bounds it.
 - Stopped and failed runtimes stay listed until you forget them. Job runs
   that complete are forgotten automatically; see [Jobs](./jobs.md).

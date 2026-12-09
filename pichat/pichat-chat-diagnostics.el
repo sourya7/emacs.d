@@ -118,9 +118,9 @@ command is not safe."
   "Read-only cached diagnostics owned by one PiChat runtime.
 Evidence may contain credentials, paths and prompts; review before sharing.
 TAB, graphical <tab>, RET or a click on an evidence heading toggles it.
-Native g refreshes from retained state only; q returns to the origin.
+Native g refreshes from retained state only; q quits the window.
 With `pichat-evil-setup', Normal-state TAB, RET and za toggle evidence,
-gr refreshes and q returns; j/k, w, / and n/N keep Vim motions/search.
+gr refreshes and q quits; j/k, w, / and n/N keep Vim motions/search.
 There is no setup key or chooser.  No health probes run.
 
 Related standalone commands (explicit side effects, never run by this report):
@@ -624,7 +624,7 @@ not healthy.  Collector lifetimes and retention remain unchanged."
         (setq-local pichat-diagnostics--owner session)
         (pichat-diagnostics-report-install session sections))
       (unless (eq buffer (current-buffer))
-        (pichat-view-display buffer 'pichat-report nil 'bury))
+        (pichat-view-display buffer 'pichat-report))
       buffer)))
 
 (provide 'pichat-chat-diagnostics)

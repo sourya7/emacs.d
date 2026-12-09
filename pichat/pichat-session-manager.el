@@ -2,6 +2,11 @@
 
 ;;; Commentary:
 
+;; The runtime preview's expand toggle saves a window configuration because
+;; `quit-restore' can undo a display in one window, not a change to the whole
+;; layout.  Only the expand toggle restores that layout; `quit-window' leaves
+;; the preview using the selected window's ordinary history.
+
 ;; One global tabulated view of every retained PiChat RPC runtime.  Runtime
 ;; ownership and lifecycle remain in pichat.el; killing this buffer is harmless.
 
@@ -658,16 +663,31 @@ Construction rejection is presented by the shared view, never a runtime notice."
         (setq pichat-session-manager--preview-runtime-id runtime-id)
         (pichat-session-manager--schedule-preview)))))
 
-(defun pichat-session-manager--close-preview ()
-  "Close the preview pane and release its asynchronous work."
+(defun pichat-session-manager--release-preview ()
+  "Release preview state and cancel its asynchronous work."
   (cl-incf pichat-session-manager--preview-generation)
   (pichat-session-manager--cancel-preview-timer)
   (pichat-session-manager--cancel-preview-request)
-  (pichat-session-manager--restore-preview-layout)
-  (when (pichat-session-manager--preview-window-live-p)
-    (quit-window nil pichat-session-manager--preview-window))
   (setq pichat-session-manager--preview-window nil
+        pichat-session-manager--preview-window-configuration nil
         pichat-session-manager--preview-runtime-id nil))
+
+(defun pichat-session-manager--close-preview ()
+  "Close the preview pane and release its asynchronous work."
+  (let ((window (and (pichat-session-manager--preview-window-live-p)
+                     pichat-session-manager--preview-window)))
+    (pichat-session-manager--release-preview)
+    (when window (quit-window nil window))))
+
+(defun pichat-session-manager-preview--on-quit ()
+  "Release preview work when quitting the manager's selected preview pane."
+  (let ((manager pichat-session-manager-preview--manager-buffer)
+        (window (selected-window)))
+    (when (and (eq (window-buffer window) (current-buffer))
+               (buffer-live-p manager))
+      (with-current-buffer manager
+        (when (eq window pichat-session-manager--preview-window)
+          (pichat-session-manager--release-preview))))))
 
 (defun pichat-session-manager-toggle-preview (&optional session)
   "Toggle a preview of SESSION's active branch.
@@ -682,8 +702,7 @@ SESSION defaults to the runtime at point."
         (unless (derived-mode-p 'pichat-session-manager-preview-mode)
           (pichat-session-manager-preview-mode))
         (setq pichat-session-manager-preview--manager-buffer manager))
-      ;; A previous expanded layout is stale once its preview window is gone.
-      (setq pichat-session-manager--preview-window-configuration nil)
+      (pichat-session-manager--release-preview)
       (setq pichat-session-manager--preview-window
             (display-buffer
              buffer '(display-buffer-in-side-window
@@ -707,14 +726,12 @@ restoring it when the expanded window no longer shows the preview."
   (when-let* ((configuration
                pichat-session-manager--preview-window-configuration))
     (setq pichat-session-manager--preview-window-configuration nil)
-    (when (pichat-session-manager--preview-window-live-p)
+    ;; Do not replace splits the user made after expansion.
+    (when (one-window-p t)
       (let ((point (window-point pichat-session-manager--preview-window)))
-        (set-window-configuration configuration)
-        (setq pichat-session-manager--preview-window
-              (get-buffer-window pichat-session-manager-preview-buffer-name
-                                 (window-configuration-frame configuration)))
-        (when (window-live-p pichat-session-manager--preview-window)
-          (set-window-point pichat-session-manager--preview-window point))))))
+        (save-current-buffer (set-window-configuration configuration))
+        (setq pichat-session-manager--preview-window (selected-window))
+        (set-window-point pichat-session-manager--preview-window point)))))
 
 (defun pichat-session-manager-preview-toggle-expand ()
   "Toggle between the preview's original layout and an expanded window."
@@ -726,23 +743,37 @@ restoring it when the expanded window no longer shows the preview."
       (unless (pichat-session-manager--preview-window-live-p)
         (setq pichat-session-manager--preview-window-configuration nil)
         (user-error "The preview window is gone"))
-      (if pichat-session-manager--preview-window-configuration
-          (pichat-session-manager--restore-preview-layout)
-        (let* ((window pichat-session-manager--preview-window)
-               (buffer (window-buffer window))
-               (point (window-point window))
-               (configuration (current-window-configuration)))
-          (if (window-parameter window 'window-side)
-              (progn
-                (delete-window window)
-                (set-window-buffer (selected-window) buffer))
-            (select-window window))
-          (delete-other-windows)
-          (set-window-point (selected-window) point)
-          (setq pichat-session-manager--preview-window (selected-window)
-                pichat-session-manager--preview-window-configuration
-                configuration)))
-      (select-window pichat-session-manager--preview-window))))
+      (let ((window pichat-session-manager--preview-window))
+        (save-current-buffer (select-window window))
+        (cond
+         (pichat-session-manager--preview-window-configuration
+          (pichat-session-manager--restore-preview-layout))
+         ((not (one-window-p t))
+          (let* ((buffer (window-buffer window))
+                 (point (window-point window))
+                 (window-persistent-parameters
+                  (append '((quit-restore . t) (quit-restore-prev . t))
+                          window-persistent-parameters))
+                 (configuration (current-window-configuration)))
+            (save-current-buffer
+              (when (window-parameter window 'window-side)
+                (let ((main
+                       (cl-find-if
+                        (lambda (candidate)
+                          (not (or (window-parameter candidate 'window-side)
+                                   (window-dedicated-p candidate))))
+                        (window-list nil 'nomini))))
+                  (unless main
+                    (user-error "No undedicated main window for the preview"))
+                  ;; The expanded display needs its own native quit history.
+                  (select-window main)
+                  (display-buffer-same-window buffer nil)
+                  (delete-window window)))
+              (delete-other-windows))
+            (set-window-point (selected-window) point)
+            (setq pichat-session-manager--preview-window (selected-window)
+                  pichat-session-manager--preview-window-configuration
+                  configuration))))))))
 
 (defun pichat-session-manager-preview-refresh ()
   "Refresh the runtime represented by the current preview."
@@ -753,21 +784,11 @@ restoring it when the expanded window no longer shows the preview."
     (with-current-buffer manager
       (pichat-session-manager--preview-selected t))))
 
-(defun pichat-session-manager-preview-quit ()
-  "Close this runtime preview and return to its manager."
-  (interactive)
-  (let ((manager pichat-session-manager-preview--manager-buffer))
-    (if (buffer-live-p manager)
-        (with-current-buffer manager
-          (pichat-session-manager--close-preview))
-      (quit-window))))
-
 (defvar pichat-session-manager-preview-mode-map
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map pichat-view-mode-map)
     (define-key map (kbd "g") #'revert-buffer)
     (define-key map (kbd "e") #'pichat-session-manager-preview-toggle-expand)
-    (define-key map (kbd "q") #'pichat-session-manager-preview-quit)
     map)
   "Keymap for PiChat runtime previews.")
 
@@ -775,7 +796,8 @@ restoring it when the expanded window no longer shows the preview."
   "PiChat-Runtime-Preview"
   "Display a bounded active-branch preview for one retained runtime.
 
-Press e to toggle expansion, g to refresh, or q to return to the manager."
+Press e to toggle expansion, g to refresh, or q to quit the window."
+  (add-hook 'quit-window-hook #'pichat-session-manager-preview--on-quit nil t)
   (setq-local revert-buffer-function
               (lambda (&rest _) (pichat-session-manager-preview-refresh)))
   (setq-local truncate-lines nil))
@@ -1023,12 +1045,6 @@ SESSION defaults to the runtime at point."
      session 'diagnostics "Cached diagnostics")
     (pichat-show-diagnostics session)))
 
-(defun pichat-session-manager-quit ()
-  "Bury the global manager without affecting any runtime session."
-  (interactive)
-  (pichat-session-manager--close-preview)
-  (quit-window))
-
 (autoload 'pichat-session-manager-actions "pichat-session-manager-actions" nil t)
 
 (defvar pichat-session-manager-mode-map
@@ -1047,7 +1063,7 @@ SESSION defaults to the runtime at point."
     (define-key map (kbd "m") #'pichat-session-manager-make-default)
     (define-key map (kbd "g") #'revert-buffer)
     (define-key map (kbd "D") #'pichat-session-manager-diagnostics)
-    (define-key map (kbd "q") #'pichat-session-manager-quit)
+    (define-key map (kbd "q") #'quit-window)
     (define-key map (kbd "?") #'describe-mode)
     map)
   "Keymap for `pichat-session-manager-mode'.")

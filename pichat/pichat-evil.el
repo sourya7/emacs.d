@@ -18,7 +18,7 @@
 (defvar pichat-job-definitions-mode-map)
 (defvar pichat-job-definition-ui-mode-map)
 (defvar pichat-job-definition-inspector-mode-map)
-(declare-function pichat-job-definition-inspector-quit "pichat-job-definition-ui" ())
+(declare-function pichat-job-definition-inspector-return "pichat-job-definition-ui" ())
 (declare-function pichat-job-definition-diagnostics "pichat-job-definition-ui" ())
 (declare-function pichat-job-definition-preview "pichat-job-definition-ui" (&optional record))
 (defvar pichat-jobs-mode-map)
@@ -124,10 +124,8 @@ remain in their original mode maps."
   (evil-set-initial-state 'pichat-artifact-runner-result-mode 'normal)
   (evil-set-initial-state 'pichat-session-manager-mode 'normal)
   (evil-set-initial-state 'pichat-job-definitions-mode 'normal)
-  ;; The shared view close must beat Evil Collection's generic quit-window:
-  ;; PiChat also owns the origin, nested displays, and snapshot kill policy.
   (evil-define-key* 'normal pichat-view-mode-map
-    (kbd "q") #'pichat-view-quit)
+    (kbd "q") #'quit-window)
   (define-key pichat-chat-user-ui-map (kbd "w") #'pichat-evil-chat-copy-or-motion)
   ;; Same motion type and repeat behaviour, so `dj', `yj' and Visual `j' work.
   (apply #'evil-set-command-properties 'pichat-evil-chat-next-line
@@ -145,7 +143,8 @@ remain in their original mode maps."
   (evil-define-key* 'normal pichat-sessions-mode-map
     (kbd "C-u") #'universal-argument
     (kbd "f") #'pichat-sessions-fork-at-point
-    (kbd "q") #'pichat-sessions-return-to-chat
+    (kbd "q") #'quit-window
+    (kbd "t") #'pichat-sessions-return-to-chat
     (kbd "RET") #'pichat-sessions-activate-at-point
     (kbd "j") #'pichat-sessions-next-entry
     (kbd "k") #'pichat-sessions-previous-entry
@@ -154,7 +153,7 @@ remain in their original mode maps."
     (kbd "g r") #'revert-buffer)
   (evil-define-key* 'normal pichat-session-manager-mode-map
     (kbd "g a") #'pichat-session-manager-actions
-    (kbd "q") #'pichat-session-manager-quit
+    (kbd "q") #'quit-window
     (kbd "RET") #'pichat-session-manager-open-chat
     (kbd "z v") #'pichat-session-manager-toggle-preview
     (kbd "g r") #'revert-buffer
@@ -169,7 +168,7 @@ remain in their original mode maps."
     (kbd "r") #'pichat-session-manager-name)
   (evil-define-key* 'normal pichat-session-manager-preview-mode-map
     (kbd "z e") #'pichat-session-manager-preview-toggle-expand
-    (kbd "q") #'pichat-session-manager-preview-quit
+    (kbd "q") #'quit-window
     (kbd "g r") #'revert-buffer)
   (evil-define-key* 'normal pichat-transcript-view-mode-map
     (kbd "z a") #'pichat-transcript-view-toggle)
@@ -217,7 +216,8 @@ remain in their original mode maps."
       (kbd "x") #'pichat-jobs-delete-marked
       (kbd "q") #'quit-window)
     (evil-define-key* 'normal pichat-job-composer-review-mode-map
-      (kbd "q") #'pichat-job-composer-inspection-return)
+      (kbd "q") #'quit-window
+      (kbd "t") #'pichat-job-composer-inspection-return)
     (evil-define-key* 'normal pichat-jobs-detail-mode-map
       (kbd "RET") #'push-button
       (kbd "TAB") #'pichat-jobs-detail-tab
@@ -231,13 +231,14 @@ remain in their original mode maps."
   (with-eval-after-load 'pichat-job-definition-ui
     (evil-define-key* 'normal pichat-job-definitions-mode-map
       (kbd "RET") #'pichat-job-definition-preview
-      (kbd "q") #'pichat-view-quit
+      (kbd "q") #'quit-window
       (kbd "g D") #'pichat-job-definition-diagnostics
       (kbd "g r") #'revert-buffer)
     (evil-define-key* 'normal pichat-job-definition-inspector-mode-map
       (kbd "TAB") #'pichat-jobs-detail-tab
       (kbd "<tab>") #'pichat-jobs-detail-tab
-      (kbd "q") #'pichat-job-definition-inspector-quit)
+      (kbd "q") #'quit-window
+      (kbd "t") #'pichat-job-definition-inspector-return)
     (evil-define-key* 'normal pichat-job-definition-ui-mode-map
       (kbd "RET") #'push-button
       (kbd "TAB") #'forward-button
@@ -248,10 +249,10 @@ remain in their original mode maps."
     (evil-define-key* 'normal pichat-artifact-result-mode-map
       (kbd "s") #'pichat-artifact-result-share
       (kbd "g y") #'pichat-artifact-result-copy-report
-      (kbd "q") #'pichat-view-quit))
+      (kbd "q") #'quit-window))
   (with-eval-after-load 'pichat-artifacts-embark
     (evil-define-key* 'normal pichat-artifacts-preview-mode-map
-      (kbd "q") #'pichat-view-quit)
+      (kbd "q") #'quit-window)
     ;; Evil caches active minor-mode maps; refresh when a preview is enabled
     ;; after `markdown-mode' or `special-mode' has already selected Normal.
     (add-hook 'pichat-artifacts-preview-mode-hook #'evil-normalize-keymaps)))

@@ -169,7 +169,7 @@ When EXPLICIT-P is nil, a nil MAPPINGS value uses the compatibility global."
                                 (pichat-path-from-runtime runtime-sample context)))))
           (insert "No mappings configured; local paths are used unchanged.\n"))
         (pichat-view-mode))
-      (pichat-view-display (current-buffer) 'pichat-report nil 'bury))))
+      (pichat-view-display (current-buffer) 'pichat-report))))
 
 (provide 'pichat-path)
 ;;; pichat-path.el ends here

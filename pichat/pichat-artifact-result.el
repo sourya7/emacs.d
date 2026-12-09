@@ -85,7 +85,7 @@ Copy remains available while a run is active or its origin has changed."
     (unless (pichat-chat-draft-current-p target)
       (user-error "Originating PiChat source changed; copy with w (g y in Evil)"))
     (pichat-chat-draft-append target report)
-    (pichat-view-return origin 'kill)
+    (pichat-view-return origin t)
     (message "Inserted code-run result in draft; review and send explicitly")))
 
 (defvar-keymap pichat-artifact-result-mode-map

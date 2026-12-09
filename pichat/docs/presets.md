@@ -183,14 +183,14 @@ loads by itself. The list groups rows as Added, Recent and Discovered. It
 opens without running discovery. `r` starts discovery and leaves you in the
 list; the header shows its progress or error.
 
-| Key             | Does                                                 |
-|-----------------|------------------------------------------------------|
-| `+`             | Add a path, `npm:NAME[@VERSION]` or git source       |
-| `a` / `-`       | Add the recent spec / remove the added spec at point |
-| `m` / `u`       | Mark / unmark the added spec at point                |
-| `t`             | Toggle the mark at point                             |
-| `RET`           | Apply changes to the launcher                        |
-| `q` / `C-c C-k` | Discard changes and return to the launcher           |
+| Key             | Does                                           |
+|-----------------|------------------------------------------------|
+| `+`             | Add a path, `npm:NAME[@VERSION]` or git source |
+| `a` / `-`       | Add a recent spec / remove an added spec       |
+| `m` / `u`       | Mark / unmark the added spec at point          |
+| `t`             | Toggle the mark at point                       |
+| `RET`           | Apply and return to launch or reconfiguration  |
+| `q` / `C-c C-k` | Discard and return without applying            |
 
 Killing the list buffer also cancels.
 

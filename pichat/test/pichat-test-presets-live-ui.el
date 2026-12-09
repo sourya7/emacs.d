@@ -269,6 +269,17 @@
                 (pichat-test-presets-live--wait-menu
                  'pichat-launch "Extensions (1 added)" "extension applied")
                 (should (equal (list (cons fixture t)) (plist-get (pichat--launch-menu-context) :extensions)))
+                (dolist (cancel '("q" "C-c C-k"))
+                  (execute-kbd-macro (kbd "l"))
+                  (goto-char (point-min))
+                  (search-forward "tool-control-extension.ts")
+                  (execute-kbd-macro (kbd "u"))
+                  (should (string-match-p "^  Added .*tool-control-extension\\.ts" (buffer-string)))
+                  (execute-kbd-macro (kbd cancel))
+                  (pichat-test-presets-live--wait-menu
+                   'pichat-launch "Extensions (1 added)" "extension edit discarded")
+                  (should (equal (list (cons fixture t))
+                                 (plist-get (pichat--launch-menu-context) :extensions))))
                 ;; x Tools: the fixture's group page, Include future tools on.
                 (execute-kbd-macro (kbd "x"))
                 (pichat-test-presets-live--wait-menu

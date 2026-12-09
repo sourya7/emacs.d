@@ -59,7 +59,7 @@ is text, not permission: it grants nothing the instructions and tools do not.
 | `a`   | open Actions for the row                 |
 | `f`   | show only rows that need input or review |
 | `g`   | redraw                                   |
-| `q`   | bury                                     |
+| `q`   | quit the list window                     |
 
 Under Evil Normal state the same commands are on `g` keys: `g x` runs, `g e`
 edits, `g h`, `g a`, `g f`, `g c` new, `g r` redraws and `z v` previews.
@@ -93,8 +93,9 @@ A run report shows the outcome and the rendered answer first. **Details**
 expands the instructions, settings, timeline and related runs. A job report
 shows the instructions, the latest run, the schedule and the workspace.
 
-Reports have no buttons besides folds and links. Everything else is in
-**Actions**: `a`, or `g a` in Evil Normal state.
+Reports have no buttons besides folds and links. Open **Actions** with `a`,
+or `g a` in Evil Normal state. Press `C-g` to leave the menu without closing
+the report.
 
 | Action                    | Does                                 |
 |---------------------------|--------------------------------------|

@@ -78,15 +78,16 @@ that restarts the worker therefore needs:
 
 ## Schedules
 
-In a saved job's report, **Actions → Set schedule…** opens the timing menu:
+In a saved job's report, open **Actions** and choose **Set schedule…**
+(**Change…** if the job already has timing):
 
 | Key   | Does                                     |
 |-------|------------------------------------------|
 | `k`   | Once or Every                            |
 | `s`   | when, or the first start                 |
 | `i`   | interval in whole minutes, hours or days |
-| `d`   | remove the timing                        |
-| `RET` | save, disabled                           |
+| `d`   | stage timing removal                     |
+| `RET` | save the timing disabled, or remove it   |
 | `C-g` | discard timing changes                   |
 
 Dates use Org's reader: pick a day in the calendar, type `15:30`, or
@@ -119,11 +120,11 @@ An agent can manage the same schedules with the Jobs tools (see
 To send a prompt to an existing chat later, for example after a quota resets,
 run `M-x pichat-job-schedule-continuation` in an idle chat.
 
-| Key | Does                                   |
-|-----|----------------------------------------|
-| `i` | edit the prompt (default `continue`)   |
-| `w` | choose when                            |
-| `v` | view the prompt and inherited settings |
+| Key   | Does                                   |
+|-------|----------------------------------------|
+| `i`   | edit the prompt (default `continue`)   |
+| `w`   | choose when                            |
+| `v`   | view the prompt and inherited settings |
 | `S`   | schedule it                            |
 | `C-g` | discard the draft                      |
 

@@ -90,6 +90,7 @@
          (execute-kbd-macro (kbd "r"))
          (funcall wait-for-restart-draft "initial SSH restart draft ready")
          (should (window-live-p transient--window))
+         (should-not (member "--new" (transient-get-value)))
          (should (equal "No changes · keep runtime" (pichat--reconfigure-action-description)))
          (minibuffer-with-setup-hook
              (lambda () (insert "coding") (setq unread-command-events (list ?\r)))
@@ -101,6 +102,8 @@
          (should (member "--new" (transient-get-value)))
          (execute-kbd-macro (kbd "r"))
          (funcall wait-for-restart-draft "restored SSH restart draft ready")
+         (should-not (member "--new" (transient-get-value)))
+         (should (eq old (pichat-session-process session)))
          (should (equal "Restart · manual → coding" (pichat--reconfigure-action-description)))
          (execute-kbd-macro (kbd "x"))
          (pichat-test-ssh-ui--wait-for-tools "reconfiguration SSH Tools Open")

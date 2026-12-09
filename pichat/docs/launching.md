@@ -32,7 +32,7 @@ The launcher starts with nothing set; it does not remember earlier choices.
 | `s`   | Conversation    | saved session to load            |
 | `r`   | Reconfigure     | edit this chat's runtime instead |
 | `c`   | Save preset as… | save the choices as a preset     |
-| `RET` | Open / launch   | do it                            |
+| `RET` | Open / launch   | open a chat or start a runtime   |
 
 - Pressing `m` or `s` again clears the choice.
 - With nothing set, `RET` reuses the preferred runtime, or returns to the
@@ -85,8 +85,9 @@ to the launcher. Switching keeps both drafts separate.
   the same saved Pi session again. The runtime keeps its number, chat and
   unsent draft.
 - If the restart fails after Pi stopped, the chat shows the last transcript
-  read-only. Press `r` again for **Retry requested**, **Restore previous** or
-  `l` **Leave stopped**.
+  read-only. From the chat, open the launcher and press `r` for recovery.
+  In recovery, press `r` to retry the requested settings, `o` to restore the
+  previous settings or `l` to leave the runtime stopped.
 - A runtime that has not saved any conversation yet gets a fresh Pi session.
 
 Restart is refused, with the reason under Action, when the runtime is busy,
@@ -126,6 +127,9 @@ for your input.
 | `D`   | show diagnostics                                 |
 | `g`   | redraw (does not contact Pi)                     |
 | `q`   | quit the manager window                          |
+
+Actions uses the list's keys for shared commands, including preview.
+Press `C-g` to leave Actions without quitting the list.
 
 - `k` asks first for an ephemeral runtime or a running turn.
 - Unnamed runtimes get a two-word alias, such as `calm fox`, for this Emacs

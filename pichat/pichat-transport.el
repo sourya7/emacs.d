@@ -47,7 +47,7 @@ The longest matching normalized project prefix wins."
   "Implicit local PiChat transport.")
 
 (defun pichat-transport--nonblank-string-p (value)
-  "Return non-nil when VALUE is a nonblank string."
+  "Return non-nil if VALUE is a nonblank string."
   (and (stringp value) (not (string-blank-p value))))
 
 (defun pichat-transport--directory-prefix (path)
@@ -55,7 +55,7 @@ The longest matching normalized project prefix wins."
   (file-name-as-directory (expand-file-name path)))
 
 (defun pichat-transport--path-prefix-p (prefix path)
-  "Return non-nil when normalized directory PREFIX covers PATH."
+  "Return non-nil if normalized directory PREFIX covers PATH."
   (let ((prefix (directory-file-name
                  (pichat-transport--directory-prefix prefix)))
         (path (directory-file-name (expand-file-name path))))
@@ -213,7 +213,7 @@ FALLBACK-MAPPINGS are used only for the implicit local transport."
     (tramp-dissect-file-name prefix)))
 
 (defun pichat-transport--busy-p (connection)
-  "Whether CONNECTION is currently in PiChat or TRAMP synchronous work."
+  "Return non-nil if CONNECTION is busy with synchronous work."
   (or (cl-some (apply-partially #'tramp-file-name-equal-p connection)
                pichat-transport--active-connections)
       (tramp-file-name-equal-p connection (car tramp-current-connection))
@@ -260,7 +260,8 @@ only retires the endpoint; it is not evidence of remote child shutdown."
          (delete-process process))))))
 
 (defun pichat-transport--sentinel (transport connection sentinel process event)
-  "Run the complete SSH SENTINEL (including TRAMP's tail) when safe."
+  "Deliver PROCESS EVENT to SENTINEL for SSH CONNECTION.
+If CONNECTION is busy, defer delivery on TRANSPORT."
   (let ((run (lambda ()
                (let ((pichat-transport--active-connections
                       (cons connection pichat-transport--active-connections)))

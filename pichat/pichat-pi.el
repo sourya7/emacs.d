@@ -71,7 +71,7 @@ The active LEAF-ID must be the last appended entry, or nil for no entries."
        (equal leaf-id (plist-get (car (last (append entries nil))) :id))))
 
 (defun pichat-pi-entry-cache-startup-metadata-only-p (cache)
-  "Return non-nil if validated CACHE contains only Pi startup metadata."
+  "Return non-nil if CACHE contains only Pi startup metadata."
   (and (pichat-entry-cache-p cache)
        (equal (pichat-entry-cache-leaf-id cache)
               (pichat-entry-cache-last-seen-id cache))
@@ -271,7 +271,7 @@ DIAGNOSE is called with category, entry id, and bounded source type."
     (nreverse normalized)))
 
 (defun pichat-pi--tool-result-equivalent-p (tool output is-error)
-  "Return non-nil when TOOL already contains OUTPUT and IS-ERROR."
+  "Return non-nil if TOOL has a result with OUTPUT and IS-ERROR."
   (and (pichat-transcript-content-result-entry-id tool)
        (equal output (pichat-transcript-content-output tool))
        (eq is-error (pichat-transcript-content-is-error tool))))
@@ -490,7 +490,7 @@ or tool activity groups.  Context-edit replacement data is never included."
         :metadata metadata)))))
 
 (defun pichat-pi--live-diagnose (draft category entry-id type)
-  "Append a bounded live compatibility diagnostic to DRAFT."
+  "Record a compatibility issue of CATEGORY in DRAFT for ENTRY-ID and TYPE."
   (let ((diagnostic (pichat-diagnostic-create
                      :domain 'compatibility :category category
                      :entry-id entry-id
@@ -514,7 +514,7 @@ or tool activity groups.  Context-edit replacement data is never included."
   node)
 
 (defun pichat-pi--live-tool-attached-p (draft tool)
-  "Return non-nil when TOOL is owned by a message node in DRAFT."
+  "Return non-nil if TOOL belongs to a message node in DRAFT."
   (cl-some
    (lambda (node)
      (and (eq 'message (pichat-transcript-node-kind node))
@@ -531,7 +531,7 @@ or tool activity groups.  Context-edit replacement data is never included."
          (pichat-live-draft-nodes draft))))
 
 (defun pichat-pi--live-ensure-unattached-tool (draft tool)
-  "Ensure DRAFT has a standalone node displaying TOOL."
+  "Add a standalone node for TOOL unless one exists in DRAFT."
   (unless (cl-some
            (lambda (node)
              (and (eq 'tool (pichat-transcript-node-kind node))
@@ -584,7 +584,7 @@ When provided, STATUS becomes the new tool status."
     tool))
 
 (defun pichat-pi--live-reconcile-content (draft node raw-content)
-  "Replace NODE content from RAW-CONTENT while preserving correlated tools."
+  "Replace NODE's content in DRAFT from RAW-CONTENT, keeping known tools."
   (let ((normalized
          (pichat-pi--live-normalize
           draft raw-content (pichat-transcript-node-key node)))
@@ -621,7 +621,7 @@ When provided, STATUS becomes the new tool status."
   (clrhash (pichat-live-draft-tool-argument-buffers draft)))
 
 (defun pichat-pi--live-stream-index-p (index)
-  "Return non-nil when INDEX is a valid assistant content index."
+  "Return non-nil if INDEX is a valid assistant content index."
   (and (integerp index) (>= index 0)))
 
 (defun pichat-pi--live-stream-node (draft event-type)
@@ -647,7 +647,9 @@ When provided, STATUS becomes the new tool status."
   content)
 
 (defun pichat-pi--live-ensure-stream-content (draft node index kind event-type)
-  "Return NODE's INDEX block of KIND, creating it for EVENT-TYPE."
+  "Return or create NODE's block of KIND at INDEX in DRAFT.
+If an existing block has the wrong kind, diagnose EVENT-TYPE and return
+nil."
   (let ((content (pichat-pi--live-content-at node index)))
     (cond
      ((and content (eq kind (pichat-transcript-content-kind content))) content)

@@ -13,10 +13,10 @@
 (declare-function pichat-session-backend "pichat-session" (session))
 
 (defconst pichat-backend-pi 'pi
-  "Backend identity used by existing Pi RPC sessions.")
+  "Backend identity for Pi RPC.")
 
 (cl-defgeneric pichat-backend-id (backend)
-  "Return stable identity symbol for BACKEND.")
+  "Return the stable identity symbol for BACKEND.")
 
 (cl-defgeneric pichat-backend-label (backend)
   "Return a human-readable label for BACKEND.")
@@ -26,8 +26,8 @@
 
 (cl-defgeneric pichat-backend-session-capabilities (backend session)
   "Return capabilities currently available from BACKEND for SESSION.
-The default is `pichat-backend-capabilities'.  Backends with provider-specific
-features may refine the result without exposing provider objects to the UI.")
+A backend can refine its advertised `pichat-backend-capabilities'
+for a particular runtime.")
 
 (cl-defgeneric pichat-backend-start (backend session)
   "Start BACKEND for SESSION and return SESSION.")
@@ -36,13 +36,13 @@ features may refine the result without exposing provider objects to the UI.")
   "Stop BACKEND for SESSION and return SESSION.")
 
 (cl-defgeneric pichat-backend-alive-p (backend session)
-  "Return non-nil when BACKEND considers SESSION alive.")
+  "Return non-nil if SESSION is live according to BACKEND.")
 
 (cl-defgeneric pichat-backend-submit-preflight
     (backend session message images streaming-behavior)
-  "Check whether BACKEND can submit the prompt to SESSION.
+  "Check if BACKEND can send the prompt to SESSION without sending it.
 MESSAGE is the prompt and IMAGES are its attachments.  STREAMING-BEHAVIOR
-selects delivery during an active run.  Do not submit or change state.")
+selects delivery during an active run.  This check does not change state.")
 
 (cl-defgeneric pichat-backend-submit
     (backend session message images streaming-behavior callback error-callback)
@@ -51,7 +51,7 @@ STREAMING-BEHAVIOR controls delivery during an active run.  Use CALLBACK
 for success and ERROR-CALLBACK for rejection.")
 
 (cl-defgeneric pichat-backend-abort (backend session retrying-p callback)
-  "Abort SESSION through BACKEND.
+  "Abort current work in SESSION through BACKEND.
 RETRYING-P selects an active retry delay instead of an active model run.
 CALLBACK receives the reply, if supplied.")
 
@@ -88,22 +88,28 @@ CALLBACK, if supplied, receives the result.")
   "Cancel BACKEND's REQUEST for SESSION without aborting its active run.")
 
 (cl-defmethod pichat-backend-id ((backend t))
+  "Use BACKEND itself if it is a symbol, or its type name otherwise."
   (if (symbolp backend) backend (intern (format "%s" (type-of backend)))))
 
 (cl-defmethod pichat-backend-label ((backend t))
+  "Use BACKEND's identity symbol as text."
   (format "%s" (pichat-backend-id backend)))
 
-(cl-defmethod pichat-backend-capabilities ((_backend t)) nil)
+(cl-defmethod pichat-backend-capabilities ((_backend t))
+  "Advertise no capabilities by default."
+  nil)
 
 (cl-defmethod pichat-backend-session-capabilities ((backend t) _session)
+  "Use BACKEND's advertised capabilities unchanged."
   (pichat-backend-capabilities backend))
 
 (cl-defmethod pichat-backend-submit-preflight
   ((_backend t) _session _message _images _streaming-behavior)
+  "Allow submission by default."
   t)
 
 (defun pichat-session-backend-object (session)
-  "Return SESSION's backend object, defaulting legacy sessions to Pi."
+  "Return SESSION's backend object, or Pi if unset."
   (or (pichat-session-backend session) pichat-backend-pi))
 
 (defun pichat-session-backend-id (session)
@@ -111,7 +117,7 @@ CALLBACK, if supplied, receives the result.")
   (pichat-backend-id (pichat-session-backend-object session)))
 
 (defun pichat-backend-capable-p (session capability)
-  "Return non-nil when SESSION advertises CAPABILITY."
+  "Return non-nil if SESSION advertises CAPABILITY."
   (and session
        (memq capability
              (pichat-backend-session-capabilities
@@ -130,7 +136,7 @@ Signal a `user-error' before any backend side effect when unavailable."
 
 (defun pichat-backend-scope-key (session scope-key)
   "Return backend-qualified registry key for SESSION and SCOPE-KEY.
-Pi retains its historical key representation for compatibility."
+For the Pi backend, return SCOPE-KEY unchanged."
   (let ((backend-id (pichat-session-backend-id session)))
     (if (eq backend-id 'pi)
         scope-key
@@ -145,7 +151,7 @@ Pi retains its historical key representation for compatibility."
   (pichat-backend-stop (pichat-session-backend-object session) session))
 
 (defun pichat-backend-session-alive-p (session)
-  "Return non-nil when SESSION is alive according to its backend."
+  "Return non-nil if SESSION is live according to its backend."
   (and session
        (pichat-backend-alive-p
         (pichat-session-backend-object session) session)))

@@ -76,7 +76,7 @@ such as a job run's Continue in chat, since `--model' would replace that model."
   "Bundled PiChat bridge, loaded automatically when Emacs tools are selected.")
 
 (defun pichat-rpc--bridge-configured-p ()
-  "Return non-nil when configured Pi arguments already load a PiChat bridge."
+  "Return non-nil if configured Pi arguments load a PiChat bridge."
   (cl-some (lambda (arg) (and (stringp arg) (string-match-p "pichat-bridge" arg)))
            (append pichat-rpc-command pichat-pi-default-args
                    (bound-and-true-p pichat-pi-extra-args))))
@@ -94,7 +94,7 @@ argument already loads one.  The bridge is local-only."
              pichat-rpc-bundled-bridge))))
 
 (defun pichat-rpc-bridge-p (transport)
-  "Return non-nil when a runtime on TRANSPORT can load the PiChat bridge."
+  "Return non-nil if a runtime on TRANSPORT can load the PiChat bridge."
   (and (not (and transport (eq (pichat-transport-kind transport) 'ssh)))
        (or (pichat-rpc-bridge-file transport '(:emacs t))
            (pichat-rpc--bridge-configured-p))
@@ -413,7 +413,7 @@ Do not dispatch callbacks into a replacement process."
         (pichat-session-rpc-send-queue session) nil))
 
 (defun pichat-rpc--current-process-p (session process)
-  "Return non-nil only if PROCESS owns SESSION's current process lifetime."
+  "Return non-nil if PROCESS belongs to SESSION's current process lifetime."
   (and (eq process (pichat-session-process session))
        (let ((generation (process-get process 'pichat-process-generation)))
          (or (null generation) ; Older unit fixtures have no generation token.
@@ -761,7 +761,8 @@ JSON strings are preserved.  Strip a trailing CR for CRLF compatibility."
                   (pichat-session-rpc-receive-buffer session))))))))
 
 (defun pichat-rpc--report-record-error (session origin condition raw)
-  "Report ORIGIN and CONDITION with RAW available only to explicit inspection."
+  "Report a record error in SESSION from ORIGIN and CONDITION.
+Keep RAW in the diagnostics report, not in the error notice."
   (let ((diagnostic
          (pichat-chat-diagnostics-record
           session :origin origin :message "PiChat RPC record processing failed"
@@ -802,7 +803,7 @@ JSON strings are preserved.  Strip a trailing CR for CRLF compatibility."
       (pichat-rpc--dispatch-event session object)))))
 
 (defun pichat-rpc--pending-plist-p (pending)
-  "Return non-nil when PENDING is the current plist request entry shape."
+  "Return non-nil if PENDING is a request plist."
   (and (consp pending) (keywordp (car pending))))
 
 (defun pichat-rpc--pending-callback (pending)
@@ -1107,7 +1108,7 @@ must not update public state or become conversation/prompt acceptance events."
         (pichat-emit session normalized :raw event)))))
 
 (defun pichat-rpc--write-line (session line)
-  "Write LINE respecting transport readiness and initial tool verification."
+  "Send LINE to SESSION's RPC process, or queue it until ready."
   (let ((control (pichat-session-rpc-startup-control session)))
     (cond
      ((and control (not (plist-get control :verified)) (not pichat-rpc--internal-request))
@@ -1119,7 +1120,8 @@ must not update public state or become conversation/prompt acceptance events."
 ;;;###autoload
 (defun pichat-rpc-send (session type payload callback &optional error-callback)
   "Send RPC command TYPE with PAYLOAD for SESSION.
-CALLBACK and ERROR-CALLBACK receive (RESPONSE SESSION).  Return request id."
+Return the request ID.  Call CALLBACK on success or ERROR-CALLBACK on
+failure, each with the reply plist and SESSION."
   (pichat-rpc--require-operation-ownership session type)
   (unless (pichat-session-alive-p session)
     (error "PiChat RPC process is not alive"))
@@ -1156,22 +1158,22 @@ CALLBACK and ERROR-CALLBACK receive (RESPONSE SESSION).  Return request id."
     (pichat-rpc--write-line session line)))
 
 (defun pichat-rpc-extension-ui-value (session request-id value)
-  "Respond to extension UI REQUEST-ID with string VALUE.
-Serialized JSON may arrive as UTF-8 bytes; decode before embedding VALUE
-in the outer RPC object, whose serializer requires character strings."
+  "Answer extension UI REQUEST-ID in SESSION with string VALUE.
+VALUE can be a character string or UTF-8 bytes."
   (pichat-rpc-send-notification
    session (list :type "extension_ui_response" :id request-id
                  :value (if (multibyte-string-p value) value
                           (decode-coding-string value 'utf-8)))))
 
 (defun pichat-rpc-extension-ui-confirm (session request-id confirmed)
-  "Respond to extension UI REQUEST-ID with CONFIRMED boolean."
+  "Answer extension UI REQUEST-ID in SESSION with a confirmation.
+Non-nil CONFIRMED means yes; nil means no."
   (pichat-rpc-send-notification session (list :type "extension_ui_response"
                                               :id request-id
                                               :confirmed (if confirmed t :json-false))))
 
 (defun pichat-rpc-extension-ui-cancel (session request-id)
-  "Cancel extension UI REQUEST-ID."
+  "Cancel extension UI REQUEST-ID in SESSION."
   (pichat-rpc-send-notification session (list :type "extension_ui_response"
                                               :id request-id
                                               :cancelled t)))
@@ -1179,8 +1181,9 @@ in the outer RPC object, whose serializer requires character strings."
 ;; Convenience command wrappers.
 
 (defun pichat-rpc-prompt (session message &optional images streaming-behavior cb error-callback)
-  "Send MESSAGE prompt to SESSION.
-CB and ERROR-CALLBACK receive (RESPONSE SESSION)."
+  "Send prompt MESSAGE to SESSION with optional IMAGES.
+STREAMING-BEHAVIOR selects steering or follow-up delivery during an
+active run.  See `pichat-rpc-send' for CB and ERROR-CALLBACK."
   (pichat-rpc-send session "prompt"
                    (append (list :message message)
                            (when images (list :images images))
@@ -1188,23 +1191,28 @@ CB and ERROR-CALLBACK receive (RESPONSE SESSION)."
                    cb error-callback))
 
 (defun pichat-rpc-steer (session message &optional images cb)
-  "Queue steering MESSAGE for SESSION."
+  "Queue steering MESSAGE with optional IMAGES for SESSION.
+Pass the reply and SESSION to CB if supplied."
   (pichat-rpc-send session "steer" (append (list :message message) (when images (list :images images))) cb))
 
 (defun pichat-rpc-follow-up (session message &optional images cb)
-  "Queue follow-up MESSAGE for SESSION."
+  "Queue follow-up MESSAGE with optional IMAGES for SESSION.
+Pass the reply and SESSION to CB if supplied."
   (pichat-rpc-send session "follow_up" (append (list :message message) (when images (list :images images))) cb))
 
 (defun pichat-rpc-set-steering-mode (session mode cb)
-  "Set SESSION steering queue MODE to `all' or `one-at-a-time'."
+  "Set SESSION's steering queue MODE to all or one-at-a-time.
+Pass the reply and SESSION to CB if supplied."
   (pichat-rpc-send session "set_steering_mode" (list :mode mode) cb))
 
 (defun pichat-rpc-set-follow-up-mode (session mode cb)
-  "Set SESSION follow-up queue MODE to `all' or `one-at-a-time'."
+  "Set SESSION's follow-up queue MODE to all or one-at-a-time.
+Pass the reply and SESSION to CB if supplied."
   (pichat-rpc-send session "set_follow_up_mode" (list :mode mode) cb))
 
 (defun pichat-rpc-abort (session &optional cb)
-  "Abort current SESSION run."
+  "Abort the active agent run in SESSION.
+Pass the reply and SESSION to CB if supplied."
   (pichat-rpc-send session "abort" nil cb))
 
 (defun pichat-rpc-clear-queue (session callback &optional error-callback)
@@ -1213,15 +1221,19 @@ Dispatch failure to optional ERROR-CALLBACK."
   (pichat-rpc-send session "clear_queue" nil callback error-callback))
 
 (defun pichat-rpc-abort-retry (session &optional cb)
-  "Abort SESSION's active automatic retry delay."
+  "Abort SESSION's automatic retry delay.
+Pass the reply and SESSION to CB if supplied."
   (pichat-rpc-send session "abort_retry" nil cb))
 
 (defun pichat-rpc-new-session (session &optional cb parent-session)
-  "Start a new Pi session."
+  "Start a new Pi session in the runtime represented by SESSION.
+PARENT-SESSION is the optional parent saved session file path as seen by Pi.
+Pass the reply and SESSION to CB if supplied."
   (pichat-rpc-send session "new_session" (when parent-session (list :parentSession parent-session)) cb))
 
 (defun pichat-rpc-cycle-model (session cb)
-  "Cycle SESSION model."
+  "Select the next model in SESSION.
+Pass the reply and SESSION to CB if supplied."
   (pichat-rpc-send session "cycle_model" nil cb))
 
 (defun pichat-rpc-get-state (session callback &optional error-callback)
@@ -1230,13 +1242,15 @@ Dispatch success to CALLBACK and failure to optional ERROR-CALLBACK."
   (pichat-rpc-send session "get_state" nil callback error-callback))
 
 (defun pichat-rpc-get-messages (session cb)
-  "Get messages for SESSION."
+  "Request the current messages in SESSION.
+Pass the reply and SESSION to CB if supplied."
   (pichat-rpc-send session "get_messages" nil cb))
 
 (defun pichat-rpc-get-entries (session &optional since cb error-callback)
-  "Get session entries for SESSION since SINCE.
-CB and ERROR-CALLBACK receive (RESPONSE SESSION).  When called as
-(pichat-rpc-get-entries SESSION CALLBACK), SINCE is omitted."
+  "Request entries from the active branch in SESSION.
+SINCE is the last entry ID already held by the caller; nil requests all
+entries.  A function in place of SINCE is the success callback instead.
+See `pichat-rpc-send' for CB and ERROR-CALLBACK."
   (when (functionp since)
     (setq error-callback cb
           cb since
@@ -1245,35 +1259,36 @@ CB and ERROR-CALLBACK receive (RESPONSE SESSION).  When called as
                    cb error-callback))
 
 (defun pichat-rpc-get-tree (session callback &optional error-callback)
-  "Get session tree for SESSION.
+  "Request the Pi session tree from SESSION.
 Dispatch success to CALLBACK and failure to optional ERROR-CALLBACK."
   (pichat-rpc-send session "get_tree" nil callback error-callback))
 
 (defun pichat-rpc-switch-session (session path callback &optional error-callback)
-  "Switch SESSION to session file PATH.
+  "Switch SESSION to the saved session file at PATH as seen by Pi.
 Dispatch success to CALLBACK and failure to optional ERROR-CALLBACK."
   (pichat-rpc-send session "switch_session" (list :sessionPath path)
                    callback error-callback))
 
 (defun pichat-rpc-fork (session entry-id callback &optional error-callback)
-  "Fork SESSION at ENTRY-ID.
+  "Fork the Pi session loaded in SESSION at ENTRY-ID.
 Dispatch success to CALLBACK and failure to optional ERROR-CALLBACK."
   (pichat-rpc-send session "fork" (list :entryId entry-id)
                    callback error-callback))
 
 (defun pichat-rpc-clone (session callback &optional error-callback)
-  "Clone current SESSION.
+  "Clone the active branch and load the new Pi session in SESSION.
 Dispatch success to CALLBACK and failure to optional ERROR-CALLBACK."
   (pichat-rpc-send session "clone" nil callback error-callback))
 
 (defun pichat-rpc-get-session-stats (session callback &optional error-callback)
-  "Get session stats for SESSION.
+  "Request statistics for the Pi session loaded in SESSION.
 Dispatch success to CALLBACK and failure to optional ERROR-CALLBACK."
   (pichat-rpc-send session "get_session_stats" nil callback error-callback))
 
 (defun pichat-rpc-compact (session &optional instructions cb)
-  "Compact SESSION with optional INSTRUCTIONS.
-When called as (pichat-rpc-compact SESSION CALLBACK), INSTRUCTIONS is omitted."
+  "Compact the active branch in SESSION with optional INSTRUCTIONS.
+With a function in place of INSTRUCTIONS and no CB, use that function
+as the callback.  Pass the reply and SESSION to the callback if supplied."
   (when (and (functionp instructions) (null cb))
     (setq cb instructions
           instructions nil))
@@ -1309,7 +1324,8 @@ Dispatch success to CALLBACK and failure to optional ERROR-CALLBACK."
                    callback error-callback))
 
 (defun pichat-rpc-set-session-name (session name cb)
-  "Set SESSION display NAME."
+  "Set the NAME of the Pi session loaded in SESSION.
+Pass the reply and SESSION to CB if supplied."
   (pichat-rpc-send session "set_session_name" (list :name name) cb))
 
 (defun pichat-rpc-get-commands (session callback &optional error-callback)

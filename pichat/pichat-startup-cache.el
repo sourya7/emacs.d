@@ -135,7 +135,8 @@ esac")
     root))
 
 (defun pichat-startup-cache--command (transport op root kind digest &optional stage)
-  "Run cache OP at ROOT for KIND and DIGEST, optionally using STAGE."
+  "Run cache OP through TRANSPORT at ROOT for asset KIND and DIGEST.
+STAGE, if supplied, is the asset's staging path."
   (let ((default-directory (pichat-transport-runtime-file-name transport "/")))
     (with-temp-buffer
       (let* ((status (process-file "sh" nil '(t t) nil "-c"
@@ -187,10 +188,10 @@ esac")
                             (error-message-string err)))))))))
 
 (defun pichat-startup-cache-acquire (transport helper &optional skill)
-  "Return verified native :path and optional :skill for SSH TRANSPORT.
-HELPER and SKILL are local asset files.  No cleanup is transferred to
-consumers: only this acquisition's private staging is removed, before returning.
-TRANSPORT must be idle.  Fail closed on unsupported or unsafe storage."
+  "Return cached startup asset paths for idle SSH TRANSPORT.
+HELPER and optional SKILL are local files.  The result is a plist with
+:path for the helper and :skill for the skill, using paths as seen by Pi.
+The cache retains the assets; callers do not clean them up."
   (let ((connection (pichat-transport--connection transport)))
     (unless connection (error "Startup cache requires a captured SSH transport"))
     (when (pichat-transport-busy-p transport)
@@ -213,10 +214,11 @@ TRANSPORT must be idle.  Fail closed on unsupported or unsafe storage."
                       (error-message-string err)))))))
 
 (defun pichat-startup-cache-acquire-when-idle (transport helper skill owned-p callback)
-  "Defer acquisition on TRANSPORT; return a canceller.
-HELPER and SKILL are as in `pichat-startup-cache-acquire'.  Call CALLBACK with
-(ASSETS ERROR) only if OWNED-P still holds, including after reentrant I/O.
-This callback must not be awaited by synchronous work on the same connection."
+  "Acquire startup assets when TRANSPORT is idle.
+HELPER and SKILL are as in `pichat-startup-cache-acquire'.  Return a
+function that cancels delivery.  Call CALLBACK with the assets and error
+as separate arguments only while OWNED-P returns non-nil.  Do not wait
+synchronously for the callback on the same connection."
   (let (cancelled)
     (let ((cancel-timer
            (pichat-transport-defer

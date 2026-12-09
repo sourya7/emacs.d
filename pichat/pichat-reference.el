@@ -40,11 +40,10 @@
   :group 'pichat)
 
 (defcustom pichat-reference-temp-directory nil
-  "Directory for non-file references, or nil for the runtime's temp directory.
-With nil, local runtimes use `temporary-file-directory' and SSH runtimes use
-remote /tmp through TRAMP.  An explicit directory must be shared with or
-mapped to Pi.  PiChat does not remove the files; cleanup follows the chosen
-directory's OS policy."
+  "Directory for snapshots when a reference needs a temporary file.
+Set it to nil for the variable `temporary-file-directory' locally or
+the SSH target's /tmp remotely.  If you specify a directory, Pi must
+be able to read files written there.  PiChat does not remove the files."
   :type '(choice (const :tag "Emacs temporary directory" nil)
                  (directory :tag "Runtime-accessible directory"))
   :group 'pichat)
@@ -310,13 +309,11 @@ CAPTURED-TARGET retains an earlier destination across collection."
 
 ;;;###autoload
 (defun pichat-add-reference (&optional prompt-for-chat-buffer)
-  "Insert a DWIM reference to the current buffer/region into a PiChat prompt.
-
-With universal prefix PROMPT-FOR-CHAT-BUFFER, ask which PiChat buffer should
-receive the reference.  Otherwise choose a chat in the current Bufferlo tab,
-or in the source project's scope when Bufferlo is unavailable; ask if
-ambiguous.  From a chat without a region, prompt for a file to reference.
-Cancel if the destination chat or its source changes during collection."
+  "Add a reference from point or the active region to a chat draft.
+With a prefix argument PROMPT-FOR-CHAT-BUFFER, ask which chat to use.
+Otherwise choose a chat in the current Bufferlo tab, or in the source
+project's scope without Bufferlo; ask if ambiguous.  From a chat without
+a region, ask for a file to reference.  Do not send the draft."
   (interactive "P")
   (let* ((target (pichat-reference--target-buffer prompt-for-chat-buffer))
          (session (with-current-buffer target pichat-chat-session))

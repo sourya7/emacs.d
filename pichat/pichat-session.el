@@ -95,8 +95,8 @@
 (require 'pichat-backend-pi)
 
 (defun pichat-session-set-configuration (session preset-spec tool-selection)
-  "Install captured PRESET-SPEC and TOOL-SELECTION on SESSION.
-The captured specification is authoritative for the cached preset name.
+  "Record PRESET-SPEC and TOOL-SELECTION for runtime SESSION.
+Use PRESET-SPEC as the source of the runtime's preset name.
 Callers supply owned snapshots; this function does not resolve registry values."
   (setf (pichat-session-preset-spec session) preset-spec
         (pichat-session-preset-name session) (plist-get preset-spec :name)
@@ -166,7 +166,9 @@ Callers supply owned snapshots; this function does not resolve registry values."
       path)))
 
 (defun pichat-session-set-working-directories (session emacs-cwd runtime-cwd)
-  "Set SESSION's mutable source working directories atomically."
+  "Set both working directories for SESSION and return SESSION.
+EMACS-CWD is the host working directory; RUNTIME-CWD is Pi's working
+directory on its execution host."
   (setf (pichat-session-cwd session) emacs-cwd
         (pichat-session-emacs-cwd session) emacs-cwd
         (pichat-session-runtime-cwd session) runtime-cwd)
@@ -187,7 +189,7 @@ Callers supply owned snapshots; this function does not resolve registry values."
       (format "%s" (or model "—")))))
 
 (defun pichat-session-alive-p (session)
-  "Return non-nil when SESSION is alive according to its backend."
+  "Return non-nil if SESSION is live according to its backend."
   (pichat-backend-session-alive-p session))
 
 (defun pichat-session-current (&optional session)

@@ -9,12 +9,14 @@
 
 (cl-defun pichat-diagnostic-create
     (&key domain category (severity 'warning) summary entry-id type)
-  "Construct a diagnostic without runtime or UI dependencies."
+  "Return a diagnostic record for DOMAIN and CATEGORY.
+SEVERITY is the reporting level, and SUMMARY is the display text.
+ENTRY-ID and TYPE identify the associated entry and its kind, if known."
   (list :domain domain :category category :severity severity
         :summary summary :entry-id entry-id :type type))
 
 (defun pichat-diagnostic-summary (record)
-  "Return the presentation text for RECORD (or a legacy string)."
+  "Return the display text for RECORD, or RECORD itself if it is a string."
   (if (stringp record) record
     (or (plist-get record :summary)
         (format "%s at %s (%s)"
@@ -38,9 +40,9 @@
 (defconst pichat-diagnostic-raw-depth-limit 16
   "Maximum nesting depth of a raw snapshot.")
 (defconst pichat-diagnostic-record-slots 20
-  "Aggregate transport evidence ceiling: 1.25 MiB and 20480 visited values.")
+  "Maximum retained transport diagnostic records.")
 (defconst pichat-diagnostic-event-slots 512
-  "Aggregate event evidence ceiling: 32 MiB and 524288 visited values.")
+  "Maximum retained raw event snapshots per runtime.")
 (defconst pichat-diagnostic--omitted 'pichat-omitted
   "Marker for exhausted traversal budgets or unsupported raw objects.")
 
@@ -49,14 +51,12 @@
   (vector pichat-diagnostic-raw-byte-limit pichat-diagnostic-raw-node-limit))
 
 (defun pichat-diagnostic-copy-raw (value &optional budget)
-  "Copy VALUE without serializing or traversing it in full.
-BUDGET, when supplied, is shared by all fields of one snapshot.  Strings lose
-text properties and retain at most 16384 bytes each; all strings together
-retain at most 65536 bytes.  At most 1024 values and 16 nesting levels are
-visited.  Cycles/shared containers and opaque objects become `pichat-omitted'.
-Truncated strings end with an explicit marker (outside the string-byte budget).
-List tails may become dotted omission markers; this is inspection data only,
-never a protocol value to dispatch or a recovery/submission record."
+  "Return a bounded inspection copy of VALUE.
+Supply a BUDGET from `pichat-diagnostic-raw-budget' to share the string
+byte and value limits across fields of one snapshot.  Strings lose text
+properties and carry a marker if truncated.  Cycles, repeated containers,
+opaque objects and values beyond the limits become `pichat-omitted'.
+List tails can be omission markers; do not use the copy as protocol data."
   (let ((budget (or budget (pichat-diagnostic-raw-budget)))
         (seen (make-hash-table :test #'eq)))
     (cl-labels

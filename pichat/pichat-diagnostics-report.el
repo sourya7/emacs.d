@@ -240,7 +240,7 @@ Only abnormal values are highlighted; descriptive words are dimmed."
         (buffer-string)))))
 
 (defun pichat-diagnostics-report--records (records &optional limit)
-  "Return bounded display text for retained RECORDS, up to LIMIT (default 100)."
+  "Return display text for up to LIMIT retained RECORDS."
   (if (null records) "none (no retained records)\n"
     (concat
      (mapconcat #'pichat-chat-diagnostics--print-value (seq-take records (or limit 100)) "\n")
@@ -248,7 +248,7 @@ Only abnormal values are highlighted; descriptive words are dimmed."
      "\n")))
 
 (defun pichat-diagnostics-report--tools (session)
-  "Return captured startup selections, without resolving configuration."
+  "Return SESSION's recorded startup tool selection as display text."
   (let ((selection (pichat-session-tool-selection session))
         (spec (pichat-session-preset-spec session)))
     (if (or selection spec)
@@ -327,7 +327,9 @@ Only abnormal values are highlighted; descriptive words are dimmed."
         (pichat-pi-invalid-session nil)))))
 
 (defun pichat-diagnostics-report--prompt-section (id title text)
-  "Return a bounded prompt evidence section with ID and TITLE, or nil."
+  "Return a prompt evidence section for TEXT with ID and TITLE.
+Return nil if TEXT is absent or blank; limit its displayed length with
+option `pichat-diagnostics-view-value-limit'."
   (when (and (stringp text) (not (string-blank-p text)))
     (list (list id title
                 (substring-no-properties

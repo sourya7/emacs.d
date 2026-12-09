@@ -170,7 +170,7 @@ runtime for a forgotten owner; leave the existing snapshot readable."
   (and (consp condition) (symbolp (car condition)) (car condition)))
 
 (defun pichat-chat-diagnostics-classify (origin text &optional condition program)
-  "Conservatively classify diagnostic TEXT from ORIGIN.
+  "Classify diagnostic TEXT from ORIGIN, or return nil if unclear.
 CONDITION and PROGRAM refine local process-start failures.  Return nil rather
 than guessing when a message merely mentions credentials, permissions, status
 codes, or missing files in unrelated output."
@@ -271,7 +271,9 @@ codes, or missing files in unrelated output."
 
 (cl-defun pichat-chat-diagnostics-summary
     (&key origin category message exit-status setup-kind)
-  "Return a bounded normal-chat summary for a diagnostic record."
+  "Return a short chat notice for a failure from ORIGIN.
+CATEGORY classifies the failure.  MESSAGE is the error text and EXIT-STATUS
+is the process status, if available.  SETUP-KIND selects setup guidance."
   (let* ((message (pichat-chat-diagnostics--text message))
          (setup-kind (or setup-kind (pichat-chat-diagnostics-setup-kind)))
          (text
@@ -339,7 +341,12 @@ codes, or missing files in unrelated output."
 (cl-defun pichat-chat-diagnostics-record
     (session &key origin message condition program stderr exit-status response
              category command (context (pichat-chat-diagnostics-context session)))
-  "Create and retain one bounded diagnostic record for SESSION."
+  "Return a diagnostic record and retain it for SESSION if non-nil.
+ORIGIN identifies the failure source.  MESSAGE and CONDITION describe the
+error; PROGRAM, STDERR, and EXIT-STATUS describe the process failure when
+available.  RESPONSE is the RPC reply or raw record, and COMMAND names
+its request.  CATEGORY overrides classification.  CONTEXT identifies the
+process and source for the chat notice."
   (let* ((setup-kind (pichat-chat-diagnostics-setup-kind session))
          ;; Classification and safe presentation use their own bounded prefix,
          ;; independent of raw capture exhaustion and user stderr settings.
@@ -422,7 +429,9 @@ codes, or missing files in unrelated output."
 
 ;;;###autoload
 (defun pichat-diagnostics-open-settings (&optional session)
-  "Visit the owning runtime's settings.json without displaying auth.json."
+  "Visit the Pi settings file for SESSION.
+Use the diagnostics report's runtime or current runtime if SESSION is
+nil, and local Pi settings if no runtime applies."
   (interactive)
   (let ((session (pichat-chat-diagnostics--session session)))
     (when session
@@ -452,13 +461,11 @@ codes, or missing files in unrelated output."
 
 ;;;###autoload
 (defun pichat-diagnostics-open-interactive-pi (&optional session)
-  "Launch interactive Pi in a terminal for /login, /model, and /settings.
-Use SESSION's target and working directory when available.  Reuse a live
-setup terminal only when its transport, directory, argv, environment and
-executable search context match; otherwise open a separate terminal without
-stopping an existing process.  Arbitrary RPC wrappers are never rewritten;
-configure `pichat-diagnostics-interactive-command' for them.
-SSH setup is unsupported; run setup directly on the target."
+  "Open Pi in a terminal for /login, /model, or /settings.
+Use the working directory for SESSION, or the current context if nil.
+Reuse a terminal for the same setup configuration without stopping
+other terminals.  For custom wrappers, set the option
+`pichat-diagnostics-interactive-command'.  For SSH, run Pi on the host."
   (interactive)
   ;; Do not resolve a project through TRAMP just to reject this command.
   (when (and (not session) (file-remote-p default-directory))
@@ -523,10 +530,9 @@ SSH setup is unsupported; run setup directly on the target."
 
 ;;;###autoload
 (defun pichat-diagnostics-probe-pi (&optional session)
-  "Check Pi executable/version through SESSION's transport with --version.
-Starts a process, not an RPC health check: this does not validate credentials,
-model configuration, RPC startup, or `pichat-rpc-command' wrappers.  Results
-are reported in the echo area and *Messages*, not the cached inspector."
+  "Show the Pi executable's version for SESSION in the echo area.
+Use the current context if SESSION is nil.  This does not check RPC,
+credentials or models, and does not run option `pichat-rpc-command'."
   (interactive)
   (let* ((session (pichat-chat-diagnostics--session session))
          (_capability
@@ -608,10 +614,10 @@ Use retained state only: no RPC, process launch or filesystem checks."
 
 ;;;###autoload
 (defun pichat-show-diagnostics (&optional session)
-  "Show the cached runtime troubleshooting report for SESSION.
-Overview and sensitive expandable evidence use retained state only, without
-RPC, process launch or filesystem checks.  Missing caches are unavailable,
-not healthy.  Collector lifetimes and retention remain unchanged."
+  "Show the runtime troubleshooting report for SESSION.
+If SESSION is nil, use the report's runtime or the current runtime.
+The report shows retained information and expandable evidence; it does
+not check whether the runtime is healthy.  Review it before sharing."
   (interactive)
   (let* ((session (pichat-chat-diagnostics--session session))
          (_owner (unless session (user-error "No PiChat session")))

@@ -41,61 +41,85 @@
     session-history saved-sessions archive branching)
   "Capabilities supplied by the Pi RPC backend.")
 
-(cl-defmethod pichat-backend-id ((_backend (eql pi))) 'pi)
+(cl-defmethod pichat-backend-id ((_backend (eql pi)))
+  "Return the identity symbol `pi'."
+  'pi)
 
-(cl-defmethod pichat-backend-label ((_backend (eql pi))) "Pi")
+(cl-defmethod pichat-backend-label ((_backend (eql pi)))
+  "Return the display label for Pi."
+  "Pi")
 
 (cl-defmethod pichat-backend-capabilities ((_backend (eql pi)))
+  "Return `pichat-backend-pi-capabilities'."
   pichat-backend-pi-capabilities)
 
 (cl-defmethod pichat-backend-start ((_backend (eql pi)) session)
+  "Start SESSION's Pi RPC process."
   (pichat-rpc-start session))
 
 (cl-defmethod pichat-backend-stop ((_backend (eql pi)) session)
+  "Stop SESSION's Pi RPC process."
   (pichat-rpc-stop session))
 
 (cl-defmethod pichat-backend-alive-p ((_backend (eql pi)) session)
+  "Return non-nil if SESSION's Pi RPC process is live."
   (let ((process (pichat-session-process session)))
     (and process (process-live-p process))))
 
 (cl-defmethod pichat-backend-submit
   ((_backend (eql pi)) session message images streaming-behavior callback
    error-callback)
+  "Send MESSAGE and IMAGES to SESSION over Pi RPC.
+See `pichat-rpc-prompt' for STREAMING-BEHAVIOR, CALLBACK and ERROR-CALLBACK."
   (pichat-rpc-prompt session message images streaming-behavior callback
                      error-callback))
 
 (cl-defmethod pichat-backend-abort
   ((_backend (eql pi)) session retrying-p callback)
+  "Abort SESSION's Pi agent run or retry delay.
+RETRYING-P selects the retry delay.  Pass the reply to CALLBACK if supplied."
   (if retrying-p
       (pichat-rpc-abort-retry session callback)
     (pichat-rpc-abort session callback)))
 
 (cl-defmethod pichat-backend-clear-queue
   ((_backend (eql pi)) session callback error-callback)
+  "Clear SESSION's Pi queues.
+Pass the reply to CALLBACK or a failure to ERROR-CALLBACK."
   (pichat-rpc-clear-queue session callback error-callback))
 
 (cl-defmethod pichat-backend-new-conversation
   ((_backend (eql pi)) session callback)
+  "Start a new Pi session in SESSION and pass the reply to CALLBACK."
   (pichat-rpc-new-session session callback))
 
 (cl-defmethod pichat-backend-request-state
   ((_backend (eql pi)) session callback error-callback)
+  "Request SESSION's Pi state.
+Pass the reply to CALLBACK or a failure to ERROR-CALLBACK."
   (pichat-rpc-get-state session callback error-callback))
 
 (cl-defmethod pichat-backend-request-transcript
   ((_backend (eql pi)) session cursor callback error-callback)
+  "Request Pi entries from SESSION after CURSOR, or all if CURSOR is nil.
+Pass the reply to CALLBACK or a failure to ERROR-CALLBACK."
   (pichat-rpc-get-entries session cursor callback error-callback))
 
 (cl-defmethod pichat-backend-request-stats
   ((_backend (eql pi)) session callback error-callback)
+  "Request statistics for the Pi session loaded in SESSION.
+Pass the reply to CALLBACK or a failure to ERROR-CALLBACK."
   (pichat-rpc-get-session-stats session callback error-callback))
 
 (cl-defmethod pichat-backend-set-name
   ((_backend (eql pi)) session name callback)
+  "Set the NAME of the Pi session loaded in SESSION.
+Pass the reply to CALLBACK if supplied."
   (pichat-rpc-set-session-name session name callback))
 
 (cl-defmethod pichat-backend-cancel-request
   ((_backend (eql pi)) session request)
+  "Discard pending RPC REQUEST for SESSION without notifying Pi."
   (pichat-rpc-cancel-request session request))
 
 (provide 'pichat-backend-pi)

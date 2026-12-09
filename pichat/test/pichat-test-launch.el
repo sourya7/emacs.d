@@ -648,7 +648,7 @@ checks a saved session's target against its resolved owner scope."
         (transient--insert-groups))
       (should (string-match-p "s Default conversation" (buffer-string)))
       (should (string-match-p "RET Launch preferred" (buffer-string)))
-      (should-not (string-match-p "<return>" (buffer-string))))))
+      (should (string-match-p "<return> Same as RET" (buffer-string))))))
 
 (ert-deftest pichat-launch-suffix-refuses-another-prefixs-context ()
   (let ((transient-current-prefix

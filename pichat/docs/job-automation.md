@@ -87,7 +87,7 @@ In a saved job's report, **Actions → Set schedule…** opens the timing menu:
 | `i`   | interval in whole minutes, hours or days |
 | `d`   | remove the timing                        |
 | `RET` | save, disabled                           |
-| `q`   | cancel                                   |
+| `C-g` | discard timing changes                   |
 
 Dates use Org's reader: pick a day in the calendar, type `15:30`, or
 `+1d 09:00`. The time zone and offset are shown; ambiguous times at a
@@ -124,8 +124,8 @@ run `M-x pichat-job-schedule-continuation` in an idle chat.
 | `i` | edit the prompt (default `continue`)   |
 | `w` | choose when                            |
 | `v` | view the prompt and inherited settings |
-| `s` | schedule it                            |
-| `q` | cancel                                 |
+| `S`   | schedule it                            |
+| `C-g` | discard the draft                      |
 
 The pending attempt appears in Runs, with **Run now**, **Reschedule…** and
 **Cancel run…** under Actions. At the chosen time it sends one ordinary

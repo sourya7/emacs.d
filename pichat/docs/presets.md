@@ -200,7 +200,7 @@ Discovered (with tools or commands)
 | `-`       | remove one                                               |
 | `A`…`C`   | add a recent spec                                        |
 | `r`       | discover again                                           |
-| `RET`/`q` | done / cancel                                            |
+| `RET`/`C-g` | apply / discard changes                                  |
 
 - Only checked extensions load, and they make the launch independent.
 - **Recent** keeps the last three specs in `pichat-recent-extensions`.

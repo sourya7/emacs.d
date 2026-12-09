@@ -75,7 +75,7 @@
                  (pichat-test-ssh-ui--wait-for-tools "Jobs SSH Tools Open")
                  (execute-kbd-macro (kbd "RET"))
                  (should (eq 'pichat-job-edit-menu (oref transient--prefix command)))
-                 (execute-kbd-macro (kbd "q"))
+                 (execute-kbd-macro (kbd "C-g"))
                  (should (equal [] (pichat-job-records pichat-jobs--owned-store 'runs)))
                  (should (equal [] (pichat-job-records pichat-jobs--owned-store 'jobs))))
              (when transient--prefix (transient-quit-all))

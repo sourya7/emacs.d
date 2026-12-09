@@ -91,14 +91,14 @@
          (items
           (pcase group
             ('runtime
-             `((open "o" "Open chat" pichat-session-manager-open-chat)
+             `((open "RET" "Open chat" pichat-session-manager-open-chat)
                (name "e" "Name…" pichat-session-manager-name)
                (prefer "m" "Make preferred" pichat-session-manager-make-default)
                (stop "k" ,(if (and session (pichat-session-manager--stop-prompt session))
                               "Stop…" "Stop") pichat-session-manager-stop)
                (forget "d" "Forget" pichat-session-manager-forget)))
             ('inspect
-             '((preview "p" "Preview (toggle)" pichat-session-manager-toggle-preview)
+             '((preview "C-o" "Preview (toggle)" pichat-session-manager-toggle-preview)
                (diagnostics "D" "Diagnostics (cached)" pichat-session-manager-diagnostics)))
             ('start
              '((new "n" "New runtime in project…" pichat-session-manager-new)
@@ -111,10 +111,23 @@
               when (or (memq action '(new launch browse))
                        (pichat-session-manager-actions--available-p action session))
               collect (let ((operation action) (fn command))
-                        (list key label
+                        (list (pichat-session-manager-actions--key scope action key)
+                              label
                               (lambda () (interactive)
                                 (pichat-session-manager-actions--invoke
                                  scope operation fn))))))))
+
+(defun pichat-session-manager-actions--key (scope action key)
+  "Return ACTION's normal-state key or ordinary KEY for SCOPE's origin."
+  (with-current-buffer (plist-get scope :origin)
+    (if (pichat-view-evil-normal-p)
+        (or (alist-get action '((name . "r") (prefer . "g m") (stop . "g k")
+                                (forget . "g d") (preview . "z v")
+                                (diagnostics . "g D") (new . "g c")
+                                (new-in-scope . "g C") (launch . "g L")
+                                (browse . "g b")))
+            key)
+      key)))
 
 ;;;###autoload (autoload 'pichat-session-manager-actions "pichat-session-manager-actions" nil t)
 (transient-define-prefix pichat-session-manager-actions ()
@@ -127,7 +140,6 @@ Opening or closing the menu does not contact the runtime."
     :setup-children (lambda (_) (pichat-session-manager-actions--suffixes 'inspect))]
    ["Start" :class transient-column
     :setup-children (lambda (_) (pichat-session-manager-actions--suffixes 'start))]]
-  [("q" "Close" transient-quit-one)]
   (interactive)
   (transient-setup 'pichat-session-manager-actions nil nil
                    :scope (pichat-session-manager-actions--capture)))

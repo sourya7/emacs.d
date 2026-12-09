@@ -2392,7 +2392,7 @@ or a changed runtime ignores the result."
   [:description pichat--reconfigure-recovery-description
    ("r" "Retry requested" pichat-reconfigure-retry)
    ("o" "Restore previous" pichat-reconfigure-restore)
-   ("q" "Leave stopped" pichat-reconfigure-leave-stopped-action)])
+   ("l" "Leave stopped" pichat-reconfigure-leave-stopped-action)])
 
 (transient-define-group pichat--launch-switch-group
   ["Switch"
@@ -2411,9 +2411,9 @@ or a changed runtime ignores the result."
    pichat--launch-switch-group]
   ["Action" :description pichat--reconfigure-action-heading
    ("RET" pichat-reconfigure-execute :description pichat--reconfigure-action-description
+    :inapt-if pichat--reconfigure-action-inapt-p)
+   ("<return>" "Same as RET" pichat-reconfigure-execute
     :inapt-if pichat--reconfigure-action-inapt-p)]
-  [:hide (lambda () t)
-   ("<return>" pichat-reconfigure-execute :inapt-if pichat--reconfigure-action-inapt-p)]
   (interactive)
   (if draft
       (transient-setup 'pichat-reconfigure-menu nil nil
@@ -2443,9 +2443,8 @@ or a changed runtime ignores the result."
    pichat--launch-switch-group]
   ["Action" :description pichat--launch-action-heading
    ("c" "Save preset as…" pichat-launch-save-preset)
-   ("RET" pichat-launch-execute :description pichat--launch-action-description)]
-  [:hide (lambda () t)
-   ("<return>" pichat-launch-execute)]
+   ("RET" pichat-launch-execute :description pichat--launch-action-description)
+   ("<return>" "Same as RET" pichat-launch-execute)]
   (interactive)
   (setq pichat--launch-model-request nil)
   (pichat--launch-show (or context (pichat--make-launch-context))))

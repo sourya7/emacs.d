@@ -1187,7 +1187,7 @@ must not clash with any other job or run entry of Actions."
                         (or (plist-get trigger :continue-of) (plist-get trigger :repeat-of)))
                   (list "t" "Triggered by" 'triggered-by
                         (plist-get (plist-get record :event) :run-id))
-                  (list "u" "Requested by" 'requested-by (plist-get trigger :requested-by))
+                  (list "B" "Requested by" 'requested-by (plist-get trigger :requested-by))
                   (list "A" "After-run run" 'after-run
                         (plist-get (plist-get record :dispatch) :run-id))
                   (list "b" "Blocking run" 'blocking
@@ -1229,7 +1229,7 @@ Each entry is (GROUP KEY LABEL ACTION).  This is presentation, not admission."
          (list (list 'schedule "s" (cond ((pichat-job-schedule-ui-missed-p schedule) "Reschedule…")
                                               (schedule "Change…") (t "Set schedule…")) 'schedule))
          (cond ((eq (plist-get schedule :enabled) t)
-                '((schedule "d" "Disable" disable)))
+                '((schedule "S" "Disable" disable)))
                ((and schedule (or (equal (plist-get rule :kind) "interval")
                                   (> (plist-get rule :start) (float-time))))
                 '((schedule "t" "Enable…" enable))))
@@ -1238,7 +1238,7 @@ Each entry is (GROUP KEY LABEL ACTION).  This is presentation, not admission."
                     (not (pichat-job-executor-schedule-error owner)))
            '((schedule "n" "Run now" run-now)))
          (when (pichat-job-schedule-ui-missed-p schedule)
-           '((schedule "x" "Dismiss" dismiss)))
+           '((schedule "X" "Dismiss" dismiss)))
          '((inspect "I" "Inspect raw settings…" raw)))
       (append
        (when (and (pichat-job-conversation-p record)
@@ -1257,7 +1257,7 @@ Each entry is (GROUP KEY LABEL ACTION).  This is presentation, not admission."
        (when (> (length (plist-get (pichat-job-chain store (plist-get record :id)) :members)) 1)
          '((work "C" "Delete chain…" delete-chain)))
        (when (and finished (not (pichat-job-conversation-p record)) (plist-get record :session-file))
-         '((work "i" "Continue in chat" open-saved)))
+         '((work "O" "Continue in chat" open-saved)))
        (when (pichat-jobs--cancellable-p owner record) '((work "k" "Cancel run…" cancel)))
        (when (equal (plist-get record :state) "uncertain")
          '((work "R" "Release reservation…" release)))
@@ -1265,12 +1265,12 @@ Each entry is (GROUP KEY LABEL ACTION).  This is presentation, not admission."
        (when (plist-get record :evidence)
          '((inspect "p" "Preview conversation" preview)))
        (when (pichat-jobs--chat-p owner record) '((inspect "o" "View chat" chat)))
-       '((inspect "d" "Diagnostics" diagnostics) (inspect "I" "Inspect raw settings…" raw))
+       '((inspect "G" "Diagnostics" diagnostics) (inspect "I" "Inspect raw settings…" raw))
        (when (plist-get record :session-file)
-         '((inspect "f" "Copy saved-session path" copy-path)))
+         '((inspect "Y" "Copy saved-session path" copy-path)))
        (when pichat-jobs--response-source
          '((inspect "w" "Copy response Markdown" copy) (inspect "v" "View response source" source)))
-       (when (pichat-jobs--recheck-p owner record) '((inspect "x" "Recheck remote Pi exit" recheck)))
+       (when (pichat-jobs--recheck-p owner record) '((inspect "X" "Recheck remote Pi exit" recheck)))
        (mapcar (lambda (target) (cons 'navigate (seq-take target 3)))
                (pichat-jobs--navigate-targets owner kind record))
        (when job-id
@@ -1286,7 +1286,7 @@ clash with any job or run entry."
   (when (eq (plist-get scope :origin-kind) 'list)
     (with-current-buffer (plist-get scope :origin)
       (append
-       (list (list 'list "a" (if pichat-jobs--attention-only "Show all runs"
+       (list (list 'list "f" (if pichat-jobs--attention-only "Show all runs"
                               "Needs attention only")
                    'attention))
        (when (and (eq pichat-jobs--kind 'runs)
@@ -1296,7 +1296,7 @@ clash with any job or run entry."
          (append '((list "m" "Mark old runs…" mark-old))
                  (when pichat-jobs--marks
                    (list '(list "U" "Unmark all" unmark-all)
-                         (list 'list "X" (format "Delete %s…"
+                         (list 'list "x" (format "Delete %s…"
                                                  (pichat-jobs--runs-count
                                                   (length pichat-jobs--marks)))
                                'delete-marked)))))))))
@@ -1410,6 +1410,21 @@ A list scope opened without a row returns nil; it offers only list entries."
                    (message "%s" (if success "Pi exit confirmed; reservation remains held"
                                    (or reason "Exit not confirmed")))))))))
 
+(defun pichat-jobs--action-key (scope action key)
+  "Return ACTION's key in the list or report captured by SCOPE.
+KEY is the default when the origin does not require a different binding."
+  (let ((evil (pichat-view-evil-normal-p)))
+    (cond
+     ((not (eq (plist-get scope :origin-kind) 'list))
+      (if (and evil (eq action 'copy)) "g y" key))
+     ((eq action 'repeat) "E")
+     ((and (eq action 'history) (eq (car (plist-get scope :detail)) 'runs)) "H")
+     (evil (or (alist-get action '((edit . "g e") (release . "g R")
+                                  (history . "g h") (attention . "g f")
+                                  (run . "g x")))
+               key))
+     (t key))))
+
 (defun pichat-jobs--action-suffixes (group)
   "Build this report's or list row's command suffixes for GROUP."
   (let* ((scope (transient-scope))
@@ -1420,8 +1435,9 @@ A list scope opened without a row returns nil; it offers only list entries."
        (cl-loop for (section key label action) in (pichat-jobs--menu-items scope record)
                 when (eq section group)
                 collect (let ((operation action))
-                          (list key label (lambda () (interactive)
-                                            (pichat-jobs--action scope operation)))))))))
+                          (list (pichat-jobs--action-key scope action key) label
+                                (lambda () (interactive)
+                                  (pichat-jobs--action scope operation)))))))))
 
 (transient-define-prefix pichat-jobs-actions-menu ()
   "Commands for the exact inspected job or run; closing does nothing."
@@ -1430,8 +1446,7 @@ A list scope opened without a row returns nil; it offers only list entries."
    ["Inspect" :class transient-column :setup-children (lambda (_) (pichat-jobs--action-suffixes 'inspect))]
    ["Navigate" :class transient-column :setup-children (lambda (_) (pichat-jobs--action-suffixes 'navigate))]
    ["Schedule" :class transient-column :setup-children (lambda (_) (pichat-jobs--action-suffixes 'schedule))]
-   ["List" :class transient-column :setup-children (lambda (_) (pichat-jobs--action-suffixes 'list))]]
-  ["" ("q" "Close" transient-quit-one)])
+   ["List" :class transient-column :setup-children (lambda (_) (pichat-jobs--action-suffixes 'list))]])
 
 (defun pichat-jobs-actions ()
   "Open commands for the exact report, or the Jobs/Runs row at point.
@@ -2565,7 +2580,7 @@ Empty input removes it.  Jobs that take run input cannot be scheduled."
 (transient-define-prefix pichat-job-edit-menu ()
   "Compose a job, repeat, continuation, or scheduled prompt.
 Only explicit final actions save, run or schedule work.  Inspection shows
-full instructions and captured execution settings.  Cancel discards the
+full instructions and captured execution settings.  Quitting discards the
 composer draft, not the originating chat draft or attachments.
 
 Repeat uses captured settings and may repeat changes or external actions;
@@ -2579,7 +2594,8 @@ intervening work invalidates the scheduled continuation.  Sleep may delay
 delivery, and
 quota availability is not checked.  See `pichat-job-schedule-continuation'."
   :class pichat-job--composer-prefix
-  [:description pichat-job--composer-heading
+  [:description (lambda () (concat (pichat-job--composer-heading)
+                                   "\nQuitting discards the composer draft"))
    ["Job"
     ("n" pichat-job-edit-name :description (lambda () (pichat-job--edit-description 'name))
      :if-not pichat-job--composer-fixed-source-p)
@@ -2609,10 +2625,7 @@ quota availability is not checked.  See `pichat-job-schedule-continuation'."
     ("RET" "Save" pichat-job-edit-save :if pichat-job--composer-edit-p)
     ("r" "Run once" pichat-job-composer-run :if pichat-job--composer-runnable-p)
     ("s" "Save job" pichat-job-composer-save :if pichat-job--composer-savable-p)
-    ("s" "Schedule" pichat-job-composer-schedule :if pichat-job--composer-conversation-p)
-    ("q" "Cancel" pichat-job-settings-cancel)]]
-  [:hide (lambda () t)
-   ("<return>" pichat-job-edit-save :if pichat-job--composer-edit-p)]
+    ("S" "Schedule" pichat-job-composer-schedule :if pichat-job--composer-conversation-p)]]
   (interactive)
   (pichat-job-execution-settings))
 

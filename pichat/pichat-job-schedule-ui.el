@@ -197,15 +197,13 @@ The current selection is the default.  This stages timing only."
 (transient-define-prefix pichat-job-schedule-menu ()
   "Edit when a saved job is scheduled to run."
   :class pichat-transient-prefix
-  [["Schedule"
+  [["Schedule (quitting discards changes)"
     ("k" pichat-job-schedule-kind :description (lambda () (pichat-job-schedule-ui--description 'kind)))
     ("s" pichat-job-schedule-start :description (lambda () (pichat-job-schedule-ui--description 'start)))
     ("i" pichat-job-schedule-interval :description (lambda () (pichat-job-schedule-ui--description 'interval)))]]
   [["Action"
-    ("RET" "Save disabled" pichat-job-schedule-apply)
-    ("q" "Cancel" pichat-job-schedule-cancel)]
-   ["More" ("d" "Remove schedule (staged)" pichat-job-schedule-remove)]]
-  [:hide (lambda () t) ("<return>" pichat-job-schedule-apply)])
+    ("RET" "Save disabled" pichat-job-schedule-apply)]
+   ["More" ("d" "Remove schedule (staged)" pichat-job-schedule-remove)]])
 
 (defun pichat-job-schedule-ui--enable (owner id expected)
   "Ask to enable the schedule for saved job ID in OWNER.

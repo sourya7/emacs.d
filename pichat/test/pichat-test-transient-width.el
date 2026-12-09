@@ -180,8 +180,8 @@
         (pichat-jobs--select run)
         (pichat-test-transient-width--capturing scope (pichat-jobs-actions)
           (let ((text (pichat-test-transient-width--check
-                       'pichat-jobs-actions-menu scope "r Repeat…" "^List$"
-                       "a Needs attention only")))
+                       'pichat-jobs-actions-menu scope "E Repeat…" "^List$"
+                       "f Needs attention only")))
             (should-not (string-match-p "Copy response Markdown" text)))))
       (pichat-test-transient-width--capturing scope (pichat-job--compose executor 'new spec)
         (pichat-test-transient-width--check
@@ -208,7 +208,7 @@
              'pichat-job-definition-menu session "Preset: " "i Review")
             (pichat-job-definition-import)
             (pichat-test-transient-width--check
-             'pichat-job-definition-menu session "— Create" "RET Save")))))))
+             'pichat-job-definition-menu session "— Create" "s Save")))))))
 
 (ert-deftest pichat-transient-width-tool-pickers-fit-narrow-frame ()
   (pichat-test-with-clean-state

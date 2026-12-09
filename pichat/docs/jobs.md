@@ -24,7 +24,7 @@ Then:
 
 - `r` **Run once** runs it without saving a job;
 - `s` **Save job** saves it (it needs a name) and opens its report;
-- `q` **Cancel** discards the draft.
+- `C-g` discards the draft.
 
 In the settings review and authored import inspector, `t` returns to the
 menu; `q` quits the window without reopening the menu.
@@ -99,7 +99,7 @@ Reports have no buttons besides folds and links. Everything else is in
 | Action                    | Does                                 |
 |---------------------------|--------------------------------------|
 | **Run job**               | start another run of the job         |
-| **Edit…**                 | edit; `RET` saves, `q` discards      |
+| **Edit…**                 | edit; `RET` saves, `C-g` discards    |
 | **Set schedule…**         | see Job automation                   |
 | **Repeat…**               | run again with the original settings |
 | **Continue work…**        | continue a failed or stopped run     |
@@ -200,7 +200,7 @@ A job can be written as a JSON file and imported:
 
 `M-x pichat-job-definitions` (Jobs `i`) lists the files. On a file, `RET`
 opens a menu: `i` **Review** shows what importing would create or change,
-and `RET` **Save** imports it. `r` **Use current settings** takes fresh
+and `s` **Save** imports it. `r` **Use current settings** takes fresh
 settings from the current preset and target. `d` inspects, `o` opens the
 file, `g` rediscovers, and `D` shows file problems.
 

@@ -86,7 +86,7 @@ to the launcher. Switching keeps both drafts separate.
   unsent draft.
 - If the restart fails after Pi stopped, the chat shows the last transcript
   read-only. Press `r` again for **Retry requested**, **Restore previous** or
-  **Leave stopped**.
+  `l` **Leave stopped**.
 - A runtime that has not saved any conversation yet gets a fresh Pi session.
 
 Restart is refused, with the reason under Action, when the runtime is busy,

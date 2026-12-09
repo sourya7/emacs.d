@@ -71,15 +71,15 @@
                    (pichat-session-state session) (if (eq state 'failed) 'error 'stopped)))
             ('no-row (goto-char (point-max))))
           (let ((capabilities (symbol-function 'pichat-backend-session-capabilities))
-                (row-keys '("o" "e" "p" "N"))
+                (row-keys '("RET" "e" "C-o" "N"))
                 (expected (append conditional-keys
-                                  (unless (eq state 'no-row) '("o" "e" "p" "N")))))
+                                  (unless (eq state 'no-row) '("RET" "e" "C-o" "N")))))
             (cl-letf (((symbol-function 'pichat-backend-session-capabilities)
                        (lambda (backend target)
                          (let ((actual (funcall capabilities backend target)))
                            (if (eq state 'no-diag) (remq 'diagnostics actual) actual)))))
               (pichat-session-manager-actions))
-            (dolist (key '("n" "+" "b" "q"))
+            (dolist (key '("n" "+" "b"))
               (should (commandp (pichat-test-manager-actions--key key))))
             (dolist (key (append row-keys '("m" "k" "d" "D")))
               (if (member key expected)
@@ -105,7 +105,7 @@
       (dolist (position (list (point) (point-max)))
         (goto-char position)
         (call-interactively open)
-        (should (eq (pichat-test-manager-actions--key "q") 'transient-quit-one))
+        (should-not (pichat-test-manager-actions--key "q"))
         (should (equal seq (pichat-session-rpc-seq session)))
         (pichat-test-manager-actions--close)
         (should (equal seq (pichat-session-rpc-seq session)))))))
@@ -114,7 +114,7 @@
   (pichat-test-manager-actions--with-manager
     (let* ((other (pichat-register-session
                    (pichat-session-make :state 'stopped) '("other" "/tmp/" "Other")))
-           (open (pichat-test-manager-actions--suffix "o"))
+           (open (pichat-test-manager-actions--suffix "RET"))
            (stop (pichat-test-manager-actions--suffix "k"))
            opened stopped
            (pichat-session-manager-display-chat-function
@@ -135,7 +135,7 @@
 
 (ert-deftest pichat-manager-actions-refuses-runtime-forgotten-after-opening ()
   (pichat-test-manager-actions--with-manager
-    (let ((command (pichat-test-manager-actions--suffix "o"))
+    (let ((command (pichat-test-manager-actions--suffix "RET"))
           (pichat-session-manager-display-chat-function
            (lambda (&rest _) (ert-fail "Opened a forgotten runtime"))))
       (setf (pichat-session-process session) nil
@@ -201,7 +201,7 @@
                 (if stacked
                     (progn
                       (should (string-match-p
-                               "^Runtime\n\\(?:.*\n\\)*?Inspect\n\\(?:.*\n\\)*?Start\n\\(?:.*\n\\)*? q +Close"
+                               "^Runtime\n\\(?:.*\n\\)*?Inspect\n\\(?:.*\n\\)*?Start\n"
                                text))
                       (goto-char (point-max))
                       (backward-button 1)

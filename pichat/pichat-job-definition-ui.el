@@ -450,7 +450,7 @@ STORE names after-run jobs; without it the field shows the saved job ID."
   "Review an authored job; imported fields are read-only until edited in JSON."
   :class pichat-transient-prefix
   [(:info (lambda () (pichat-job-definition-ui--summary)))]
-  [["Job"
+  [["Job (quitting discards changes)"
     (:info (lambda () (pichat-job-definition-ui--field :directory)))]
    ["Execution"
     (:info (lambda () (pichat-job-definition-ui--field :model)))
@@ -464,11 +464,7 @@ STORE names after-run jobs; without it the field shows the saved job ID."
     ("r" "Use current settings" pichat-job-definition-refresh-capture)]]
   [[""
     ("i" "Review" pichat-job-definition-import :if-not pichat-job-definition-ui--reviewed-p)
-    ("RET" "Save" pichat-job-definition-ui-save :if pichat-job-definition-ui--reviewed-p)
-    ("q" pichat-job-definition-ui-cancel
-     :description (lambda () (if (pichat-job-definition-ui--reviewed-p) "Cancel" "Close")))]]
-  [:hide (lambda () t)
-   ("<return>" pichat-job-definition-ui-save :if pichat-job-definition-ui--reviewed-p)])
+    ("s" "Save" pichat-job-definition-ui-save :if pichat-job-definition-ui--reviewed-p)]])
 
 (defvar pichat-job-definition-inspector-mode-map
   (let ((map (make-sparse-keymap)))

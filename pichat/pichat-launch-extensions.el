@@ -366,11 +366,8 @@ to the ready discovery."
     ("+" "Add…" pichat-launch-extensions-add)
     ("-" "Remove…" pichat-launch-extensions-remove)
     ("r" "Refresh" pichat-launch-extensions-refresh)]
-   ["Action"
-    ("RET" "Done" pichat-launch-extensions-done)
-    ("q" "Cancel" pichat-launch-extensions-cancel)]]
-  [:hide (lambda () t)
-   ("<return>" pichat-launch-extensions-done)]
+   ["Quit discards edits"
+    ("RET" "Done" pichat-launch-extensions-done)]]
   (interactive)
   (unless pichat-launch-extensions--state
     (user-error "Open Extensions from the PiChat launcher (l)"))
@@ -390,10 +387,12 @@ cached results are reused.  CALLBACK receives the new list on Done or
   (pichat-launch-extensions--show))
 
 (defun pichat-launch-extensions--abandoned ()
-  "Release discovery when the user quits the entire Transient stack."
+  "Discard staged extensions, returning to the owner on a one-level quit."
   (when pichat-launch-extensions--state
-    (pichat-launch-extensions--stop-discovery)
-    (setq pichat-launch-extensions--state nil)))
+    (if (eq this-command 'transient-quit-one)
+        (pichat-launch-extensions--return :cancel)
+      (pichat-launch-extensions--stop-discovery)
+      (setq pichat-launch-extensions--state nil))))
 (add-hook 'transient-post-exit-hook #'pichat-launch-extensions--abandoned)
 
 (provide 'pichat-launch-extensions)

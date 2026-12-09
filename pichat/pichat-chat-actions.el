@@ -84,7 +84,6 @@ point-sensitive direct/Embark actions, not delayed menu actions."
                        '(("r" "Repaint (fetches entries)" pichat-chat-repaint)
                          ("e" "Export canonical Markdown" pichat-chat-export-transcript-to-markdown)
                          ("D" "Diagnostics (cached)" pichat-show-diagnostics))))]]
-  [("q" "Close" transient-quit-one)]
   (interactive)
   (transient-setup 'pichat-chat-actions nil nil
                    :scope (pichat-chat-actions--capture)))

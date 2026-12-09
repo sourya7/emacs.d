@@ -282,11 +282,11 @@
                      (if current (point-min) (user-error "stale fixture")))
                    "fixture"))
             (with-current-buffer view
-              (pichat-response-view-refresh)
+              (revert-buffer nil t)
               (should (equal "refreshed" pichat-response-view-source-markdown))
               (let ((rendered (buffer-string)))
                 (setq current nil)
-                (should-error (pichat-response-view-refresh) :type 'user-error)
+                (should-error (revert-buffer nil t) :type 'user-error)
                 (should (equal "refreshed"
                                pichat-response-view-source-markdown))
                 (should (equal rendered (buffer-string))))
@@ -318,7 +318,7 @@
                    (lambda (_response) (point-min)) "position"))
             (with-current-buffer view
               (goto-char (+ (point-min) (/ (- (point-max) (point-min)) 2)))
-              (pichat-response-view-refresh)
+              (revert-buffer nil t)
               (should (> (point) (+ (point-min) 200)))
               (should (< (point) (- (point-max) 200)))))
         (dolist (buffer (list view origin))
@@ -374,7 +374,7 @@
             (kill-buffer origin)
             (with-current-buffer view
               (should (string-match-p "snapshot text" (buffer-string)))
-              (should-error (pichat-response-view-refresh) :type 'user-error)
+              (should-error (revert-buffer nil t) :type 'user-error)
               (should-error (pichat-response-view-return-to-origin)
                             :type 'user-error)
               (should (equal "exact" pichat-response-view-source-markdown))))
@@ -450,7 +450,7 @@
               (should (equal "Last" pichat-response-view-source-markdown))
               (pichat-response-view-copy-markdown)
               (should (equal "Last" (current-kill 0 t)))
-              (pichat-response-view-refresh)
+              (revert-buffer nil t)
               (should (equal "last" refreshed))
               (let ((text (buffer-string))
                     (identity pichat-response-view-response))

@@ -275,7 +275,7 @@
             (should (equal runtime-id (caar tabulated-list-entries)))
             (pichat-session-apply-rpc-state
              session '(:sessionId "source-two" :sessionFile "/tmp/two.jsonl"))
-            (pichat-session-manager-refresh)
+            (revert-buffer nil t)
             (should (equal runtime-id (caar tabulated-list-entries)))
             (should (equal "source-two" (pichat-session-id session))))
         (when (buffer-live-p buffer) (kill-buffer buffer))))))
@@ -388,7 +388,7 @@
         (cl-letf (((symbol-function 'pichat-session-manager--display-width)
                    (lambda () 12)))
           (setq pichat-session-manager--logical-sort '("ID"))
-          (pichat-session-manager-refresh)
+          (revert-buffer nil t)
           (should (equal '("" "ID" "Name")
                          (mapcar #'car (append tabulated-list-format nil))))
           (should (= 3 (cadr (assoc "ID" (append tabulated-list-format nil)))))
@@ -482,7 +482,7 @@
         (cl-loop for width from 1 to 240 do
                  (cl-letf (((symbol-function 'pichat-session-manager--display-width)
                             (lambda () width)))
-                   (pichat-session-manager-refresh)
+                   (revert-buffer nil t)
                    (should (= 1 (count-lines (point-min) (point-max))))
                    (should (<= (string-width (string-trim-right (buffer-string))) width))
                    (should (equal "ID"
@@ -542,25 +542,25 @@
       (with-temp-buffer
         (pichat-session-manager-mode)
         (cl-letf (((symbol-function 'pichat-session-manager--display-width) (lambda () width)))
-          (pichat-session-manager-refresh)
+          (revert-buffer nil t)
           (should (equal (pichat-session-runtime-id b) (car (car tabulated-list-entries))))
           (goto-char (point-min))
           (forward-line 1)
           (let ((selected (tabulated-list-get-id)))
             (setq width 8)
-            (pichat-session-manager-refresh)
+            (revert-buffer nil t)
             (should-not tabulated-list-sort-key)
             (should (equal selected (tabulated-list-get-id)))
             (should (equal "Project" (car pichat-session-manager--logical-sort)))
             (setq width 80)
-            (pichat-session-manager-refresh)
+            (revert-buffer nil t)
             (should (equal '("Project") tabulated-list-sort-key)))
           ;; Native header/keyboard sorting remains usable, including direction.
           (tabulated-list-sort 2)
           (should (equal (pichat-session-runtime-id b) (tabulated-list-get-id (point-min))))
           (tabulated-list-sort 2)
           (setq width 8)
-          (pichat-session-manager-refresh)
+          (revert-buffer nil t)
           (should (equal '("Name" . t) pichat-session-manager--logical-sort))
           (should (equal (pichat-session-runtime-id a) (car (car tabulated-list-entries)))))))))
 
@@ -574,7 +574,7 @@
             (with-current-buffer buffer
               (pichat-session-manager-mode)
               (setq handler pichat-session-manager--window-handler)
-              (pichat-session-manager-refresh))
+              (revert-buffer nil t))
             (let* ((wide (selected-window))
                    (narrow (split-window wide 26 'right)))
               (set-window-buffer narrow buffer)
@@ -615,7 +615,7 @@
                        (setq readback callback))))
             (with-current-buffer buffer
               (pichat-session-manager-mode)
-              (pichat-session-manager-refresh)
+              (revert-buffer nil t)
               (goto-char (point-min))
               (pichat-session-manager-name)
               (should-not readback)
@@ -635,7 +635,7 @@
     (let ((session (pichat-register-session (pichat-session-make :id "before"))))
       (with-temp-buffer
         (pichat-session-manager-mode)
-        (pichat-session-manager-refresh)
+        (revert-buffer nil t)
         (goto-char (point-min))
         (cl-letf (((symbol-function 'read-string)
                    (lambda (&rest _)
@@ -649,7 +649,7 @@
     (let ((session (pichat-register-session (pichat-session-make :id "before"))) setter)
       (with-temp-buffer
         (pichat-session-manager-mode)
-        (pichat-session-manager-refresh)
+        (revert-buffer nil t)
         (goto-char (point-min))
         (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Requested"))
                   ((symbol-function 'pichat-backend-name-session)
@@ -983,7 +983,13 @@
               (dolist (detail '("pichat-runtime-" "pi-source" "test-tool" "Parser work preset"))
                 (should-not (string-match-p detail text)))
               (should (string-match-p "Fix the parser" text))
-              (should (string-match-p "Working on the parser now" text)))))))))
+              (should (string-match-p "Working on the parser now" text)))
+            (setq requested nil
+                  response (pichat-test-session-manager--tree-response
+                            "Fix the parser" "The parser is fixed."))
+            (revert-buffer nil t)
+            (should (eq session requested))
+            (should (string-match-p "The parser is fixed" (buffer-string)))))))))
 
 (ert-deftest pichat-session-manager-preview-shows-ssh-runtime-directory ()
   (pichat-test-with-clean-state

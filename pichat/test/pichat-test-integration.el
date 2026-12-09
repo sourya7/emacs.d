@@ -2312,7 +2312,7 @@ clears MCP stays empty; an ineligible baseline or missing model starts nothing."
       (let ((alias (pichat-session-manager-runtime-label session)))
         (with-temp-buffer
           (pichat-session-manager-mode)
-          (pichat-session-manager-refresh)
+          (revert-buffer nil t)
           (goto-char (point-min))
           (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Manager name")))
             (pichat-session-manager-name))

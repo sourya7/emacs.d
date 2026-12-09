@@ -67,7 +67,7 @@
             (dolist (buffer buffers)
               (with-current-buffer buffer
                 (let ((snapshot (buffer-string)))
-                  (dolist (action '(pichat-diagnostics-refresh
+                  (dolist (action '(revert-buffer
                                     pichat-show-diagnostics
                                     pichat-diagnostics-open-settings
                                     pichat-diagnostics-probe-pi
@@ -140,7 +140,7 @@
               (should (eq safe (window-buffer (selected-window))))
               ;; Reopening in place must not replace the origin with itself.
               (pichat-show-diagnostics)
-              (pichat-diagnostics-refresh)
+              (revert-buffer nil t)
               (call-interactively (key-binding (kbd "q")))
               (should (eq origin (window-buffer (selected-window))))
               (should (buffer-live-p safe)))
@@ -225,7 +225,7 @@
                   (should (string-match-p "private-system-text" (buffer-string)))
                   ;; Source rebinding drops source-bound sections, not failures.
                   (setf (pichat-session-id session) "source-b")
-                  (pichat-diagnostics-refresh)
+                  (revert-buffer nil t)
                   (let ((text (buffer-string)))
                     (should (string-match-p
                              (concat "^Unavailable .*Canonical transcript snapshot, "
@@ -380,14 +380,14 @@
               (pichat-test-diagnostics-toggle "Captured launch command")
               (should (string-match-p "explicit-secret" (buffer-string)))
               (pichat-chat-diagnostics-record session :origin 'rpc-response :message "late-failure-secret")
-              (pichat-diagnostics-refresh)
+              (revert-buffer nil t)
               ;; First-appearing failure on refresh must not auto-expand.
               (should-not (string-match-p ":message[[:space:]]+\"late-failure-secret\"" (buffer-string)))
               (should (string-match-p "explicit-secret" (buffer-string)))
               (pichat-test-diagnostics-toggle "Captured launch command")
               (setf (pichat-session-id session) "replacement-source"
                     (pichat-session-state session) 'stopped)
-              (pichat-diagnostics-refresh)
+              (revert-buffer nil t)
               (should (eq report (current-buffer)))
               (should (string-match-p "^Pi session +replacement-source" (buffer-string)))
               (should-not (string-match-p "explicit-secret" (buffer-string)))
@@ -421,7 +421,7 @@
                   (should-not (string-match-p "private " (buffer-string))))))
             (setf (pichat-session-rpc-command session) argv)
             (with-current-buffer report
-              (pichat-diagnostics-refresh)
+              (revert-buffer nil t)
               (pichat-test-diagnostics-toggle "Captured launch command")
               (should (string-match-p (regexp-quote "--system-prompt\" \"[omitted]") (buffer-string)))
               (should (string-match-p (regexp-quote "--append-system-prompt=[omitted]") (buffer-string)))
@@ -447,11 +447,11 @@
                               (:tools :default :append-system-prompt " \t\n")
                               (:tools :default :append-system-prompt (:file "unused"))))
                 (pichat-session-set-configuration session spec nil)
-                (pichat-diagnostics-refresh)
+                (revert-buffer nil t)
                 (should-not (string-match-p title (buffer-string))))
               (pichat-session-set-configuration
                session (list :tools :default :append-system-prompt text) nil)
-              (pichat-diagnostics-refresh)
+              (revert-buffer nil t)
               (should (string-match-p (concat "^▶ " title "$") (buffer-string)))
               (should-not (string-match-p "First line" (buffer-string)))
               (pichat-test-diagnostics-toggle title)
@@ -460,19 +460,19 @@
                 (should (string-match-p (concat body "\n[▶▼] ") (buffer-string)))
                 (pichat-session-set-configuration
                  session (list :tools :default :append-system-prompt (concat text "hidden")) nil)
-                (pichat-diagnostics-refresh)
+                (revert-buffer nil t)
                 (should (string-match-p (concat body "\n" (regexp-quote "[truncated by PiChat]")
                                                 "\n[▶▼] ")
                                         (buffer-string))))
               (pichat-session-set-configuration session nil nil)
-              (pichat-diagnostics-refresh)
+              (revert-buffer nil t)
               (should-not (string-match-p title (buffer-string)))
               (pichat-session-set-configuration
                session (list :tools :default :append-system-prompt text) nil)
-              (pichat-diagnostics-refresh)
+              (revert-buffer nil t)
               (should (string-match-p (concat "^▼ " title "$") (buffer-string)))
               (pichat-test-diagnostics-toggle title)
-              (pichat-diagnostics-refresh)
+              (revert-buffer nil t)
               (should (string-match-p (concat "^▶ " title "$") (buffer-string)))
               (should-not (string-match-p "First line" (buffer-string)))))
         (when (buffer-live-p report) (kill-buffer report))))))
@@ -516,7 +516,7 @@
                               (setq-local pichat-chat--entry-cache
                                           (pichat-pi-entry-cache-full
                                            (or id "source") nil entries leaf)))
-                            (pichat-diagnostics-refresh))
+                            (revert-buffer nil t))
                           (check-body (text)
                             (should (string-match-p
                                      (concat "^▼ System prompt\n" (regexp-quote text)
@@ -542,7 +542,7 @@
                     (refresh-at "leaf")
                     (check-body (concat (substring text 0 -1) "\n[truncated by PiChat]"))))
                 (setf (pichat-session-backend session) 'no-pi)
-                (pichat-diagnostics-refresh)
+                (revert-buffer nil t)
                 (should-not (string-match-p "System prompt" (buffer-string))))))
         (setf (pichat-session-buffer session) nil)
         (dolist (buffer (list report chat))
@@ -566,17 +566,17 @@
               (pichat-test-diagnostics-toggle "Extra domain evidence")
               (should (string-match-p "extra-evidence" (buffer-string)))
               (setq present nil)
-              (pichat-diagnostics-refresh)
+              (revert-buffer nil t)
               (should-not (string-match-p "Extra domain" (buffer-string)))
               (setq present t)
               (pichat-chat-diagnostics-record session :origin 'rpc-response :message "second-secret")
-              (pichat-diagnostics-refresh)
+              (revert-buffer nil t)
               (should (string-match-p "extra-evidence" (buffer-string)))
               (should-not (string-match-p ":message[[:space:]]+\"second-secret\"" (buffer-string)))
               (pichat-forget-session session)
               ;; Readable snapshots still fold; owner-dependent refresh rejects.
               (pichat-test-diagnostics-toggle "Extra domain evidence")
-              (should-error (pichat-diagnostics-refresh) :type 'user-error)))
+              (should-error (revert-buffer nil t) :type 'user-error)))
         (when (buffer-live-p report) (kill-buffer report))))))
 
 (ert-deftest pichat-diagnostics-report-bounds-retained-events-and-keeps-collectors ()
@@ -607,7 +607,7 @@
               (should (string-match-p "Retained incoming events (1 of 2)" (buffer-string)))
               (pichat-test-diagnostics-toggle "Retained incoming events")
               (pichat-test-diagnostics-toggle "Additional system prompt")
-              (pichat-diagnostics-refresh)
+              (revert-buffer nil t)
               (should (string-match-p "^cached prompt$" (buffer-string)))
               (should (string-match-p "Retained incoming events (1 of 2)" (buffer-string)))
               (should (string-match-p "newest" (buffer-string)))
@@ -634,15 +634,15 @@
               (pichat-test-diagnostics-toggle "Current stderr")
               (should (string-match-p "empty (owning live stderr buffer)" (buffer-string)))
               (with-current-buffer stderr (insert "stderr-secret-long-value"))
-              (pichat-diagnostics-refresh)
+              (revert-buffer nil t)
               (should (string-match-p "stderr-secre" (buffer-string)))
               (should (string-match-p "stderr truncated" (buffer-string)))
               (process-put process 'pichat-stderr-buffer nil)
-              (pichat-diagnostics-refresh)
+              (revert-buffer nil t)
               (should-not (string-match-p "stderr-secre" (buffer-string)))
               (process-put process 'pichat-stderr-buffer stderr)
               (setf (pichat-session-process-generation session) 8)
-              (pichat-diagnostics-refresh)
+              (revert-buffer nil t)
               (should (string-match-p pichat-test-diagnostics-unavailable-process (buffer-string)))
               (should-not (string-match-p "stderr-secre" (buffer-string)))))
         (when (buffer-live-p report) (kill-buffer report))
@@ -703,7 +703,7 @@
                     (pichat-session-rpc-send-queue session) '(queued))
               (puthash 1 'request (pichat-session-pending-responses session))
               (pichat-chat-diagnostics-record session :origin 'rpc-response :message "failed")
-              (pichat-diagnostics-refresh)
+              (revert-buffer nil t)
               (should (eq 'error (pichat-test-diagnostics-face "^Runtime +pi · \\(error\\)" 1)))
               (should (eq 'warning (pichat-test-diagnostics-face "send gate \\(closed\\)" 1)))
               (should (eq 'warning (pichat-test-diagnostics-face "\\(1\\) pending" 1)))

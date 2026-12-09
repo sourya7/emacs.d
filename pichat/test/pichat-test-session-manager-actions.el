@@ -25,7 +25,7 @@
                (pichat-session-persistence session) 'persistent)
          (pichat-register-session session '("actions" "/tmp/" "Actions fixture"))
          (pichat-session-manager-mode)
-         (pichat-session-manager-refresh)
+         (revert-buffer nil t)
          (pichat-test-manager-actions--select session)
          (unwind-protect (progn ,@body)
            (pichat-test-manager-actions--close))))))
@@ -119,7 +119,7 @@
            opened stopped
            (pichat-session-manager-display-chat-function
             (lambda (target) (setq opened target))))
-      (pichat-session-manager-refresh)
+      (revert-buffer nil t)
       (pichat-test-manager-actions--select other)
       (cl-letf (((symbol-function 'pichat-stop-session)
                  (lambda (target) (setq stopped target))))

@@ -169,7 +169,7 @@
       (with-temp-buffer
         (pichat-jobs-mode)
         (setq pichat-jobs--owner executor pichat-jobs--kind 'runs)
-        (pichat-jobs-refresh)
+        (revert-buffer nil t)
         (pichat-jobs--select run)
         (pichat-test-transient-width--capturing scope (pichat-jobs-actions)
           (let ((text (pichat-test-transient-width--check

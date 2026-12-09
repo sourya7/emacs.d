@@ -162,7 +162,8 @@
                    (lambda (_session id) (push id cancelled) t))
                   ((symbol-function 'pop-to-buffer) #'ignore))
           (pichat-sessions-list session)
-          (pichat-sessions-list session)
+          (with-current-buffer "*PiChat Session History*"
+            (revert-buffer nil t))
           (let ((newest (car requests))
                 (oldest (cadr requests)))
             (funcall (nth 1 newest)
@@ -240,7 +241,8 @@
           (pichat-sessions-list session)
           (funcall (caar requests)
                    (pichat-test-sessions-navigation--linear-response) session)
-          (pichat-sessions-list session)
+          (with-current-buffer "*PiChat Session History*"
+            (revert-buffer nil t))
           (let ((before (with-current-buffer "*PiChat Session History*"
                           (buffer-string)))
                 (pending (car requests)))
@@ -289,8 +291,9 @@
             (setq pichat-sessions--filter 'all
                   pichat-sessions--query "second")
             (puthash "third" t pichat-sessions--folded)
-            (pichat-sessions--rerender))
-          (pichat-sessions-list session)
+            (pichat-sessions--rerender)
+            (revert-buffer nil t))
+          (should (= 2 (length requests)))
           (let ((before (with-current-buffer "*PiChat Session History*"
                           (buffer-string)))
                 (nodes (with-current-buffer "*PiChat Session History*"

@@ -152,7 +152,7 @@
         (pichat-test-job-report executor 'runs id)
         (pichat-test-job-command "Run now")
         (should-not (member "Run now" (pichat-test-job-actions)))
-        (pichat-jobs-detail-refresh)
+        (revert-buffer nil t)
         (should (string-match-p "Run now requested:" (buffer-string)))
         (with-current-buffer buffer
           (should (equal "Keep draft" (pichat-chat-draft-text (pichat-chat-draft-capture))))
@@ -301,7 +301,7 @@
         (should (string-match-p "This conversation" (buffer-string)))
         (should (member "Cancel run…" (pichat-test-job-actions)))
         (pichat-job-executor-cancel executor id)
-        (pichat-jobs-detail-refresh)
+        (revert-buffer nil t)
         (let ((actions (pichat-test-job-actions)))
           (dolist (label '("Repeat…" "Continue work…" "Continue in chat" "Save as job…"))
             (should-not (member label actions))))
@@ -698,7 +698,7 @@ types.  `transient-setup' records SCOPE, which `transient-scope' returns."
           (pichat-jobs-mode)
           (setq pichat-jobs--owner executor pichat-jobs--kind 'runs
                 tabulated-list-sort-key '("Queued" . nil))
-          (pichat-jobs-refresh)
+          (revert-buffer nil t)
           (should (equal "—" (aref (cadr (assoc id tabulated-list-entries)) 1)))
           (should (string-match-p "Due " (buffer-string)))
           (should (= 2 (length tabulated-list-entries))))

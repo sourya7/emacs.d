@@ -8,6 +8,7 @@
 
 ;;; Code:
 
+(require 'evil)
 (require 'pichat-view)
 (require 'pichat-chat)
 (require 'pichat-sessions)
@@ -47,17 +48,6 @@
 (declare-function pichat-artifact-result-share "pichat-artifact-result" ())
 (declare-function pichat-artifact-result-copy-report "pichat-artifact-result" ())
 
-(declare-function evil-set-initial-state "evil-core" (mode state))
-(declare-function evil-define-key* "evil-core"
-                  (state keymap key def &rest bindings))
-(declare-function evil-normalize-keymaps "evil-core" ())
-
-(declare-function evil-forward-word-begin "evil-commands" (count &optional bigword))
-(declare-function evil-next-line "evil-commands" (&optional count))
-(declare-function evil-yank "evil-commands" (beg end type register yank-handler))
-(declare-function evil-get-command-properties "evil-common" (command))
-(declare-function evil-set-command-properties "evil-common" (command &rest properties))
-
 (defun pichat-evil-chat-next-line (&optional count)
   "Move COUNT logical lines down, treating a folded message as one line.
 If the current logical line ends inside a collapsed submitted-message
@@ -87,26 +77,104 @@ end of the hidden suffix instead, where the folded line visibly ends."
       (call-interactively #'evil-forward-word-begin)
     (pichat-chat-user-ui-copy)))
 
-(defun pichat-evil--delete-draft-line (delete beg end type &rest args)
-  "Keep linewise DELETE within the editable draft boundary.
-BEG, END, TYPE and ARGS are the arguments to `evil-delete'."
-  (let ((start (and (derived-mode-p 'pichat-chat-mode)
-                    (markerp pichat-chat--input-start)
-                    (marker-position pichat-chat--input-start))))
-    (if (and start (eq type 'line)
-             (>= beg (save-excursion (goto-char start)
-                                    (line-beginning-position)))
-             (>= end start))
+(defun pichat-evil--draft-line-start (beg end type)
+  "Return the draft boundary if the linewise range BEG to END is editable.
+TYPE is the Evil range type.  The range may include the prompt label."
+  (when-let* (((eq type 'line))
+              (start (and (markerp pichat-chat--input-start)
+                          (marker-position pichat-chat--input-start)))
+              ((>= end start))
+              ((>= beg (save-excursion (goto-char start)
+                                       (line-beginning-position)))))
+    start))
+
+(evil-define-operator pichat-evil-chat-delete (beg end type register yank-handler)
+  "Delete text from BEG to END with TYPE, leaving the draft prompt intact.
+Save the deleted text in REGISTER or the kill ring with YANK-HANDLER.
+Linewise deletion on the first draft line saves only editable text."
+  (interactive "<R><x><y>")
+  (let ((start (pichat-evil--draft-line-start beg end type)))
+    (if start
         (let ((beg (max beg start)))
           ;; Keep the linewise register type, but never yank the prompt label.
-          (apply #'evil-yank beg end type args)
+          (evil-yank beg end type register yank-handler)
           ;; Match Evil's final-line behavior only inside the editable draft.
           (when (and (= end (point-max)) (> beg start)
                      (eq (char-before beg) ?\n)
                      (not (eq (char-before end) ?\n)))
             (setq beg (1- beg)))
           (delete-region beg end))
-      (apply delete beg end type args))))
+      ;; Preserve Evil's native whole-line promotion for character motions.
+      (let ((evil-this-operator (if (eq evil-this-operator 'pichat-evil-chat-delete)
+                                    'evil-delete
+                                  evil-this-operator)))
+        (evil-delete beg end type register yank-handler)))))
+
+(evil-define-operator pichat-evil-chat-delete-line (beg end type register)
+  "Delete the selected lines between BEG and END without the draft prompt.
+TYPE is the Evil range type.  Save deleted text in REGISTER or the kill ring."
+  :motion evil-end-of-line-or-visual-line
+  (interactive "<R><x>")
+  (pcase-let ((`(,first ,last ,kind)
+               (evil-expand-line-for-line-based-operators beg end type)))
+    (if (pichat-evil--draft-line-start first last kind)
+        (pichat-evil-chat-delete first last kind register)
+      (evil-delete-line first last kind register))))
+
+(evil-define-operator pichat-evil-chat-change (beg end type register yank-handler)
+  "Change text from BEG to END with TYPE, leaving the draft prompt intact.
+Save the changed text in REGISTER or the kill ring with YANK-HANDLER."
+  (interactive
+   (let ((evil-change-commands (cons this-command evil-change-commands)))
+     (evil-operator-range t))
+   "<x><y>")
+  (let ((start (pichat-evil--draft-line-start beg end type)))
+    (if (and start (<= beg start))
+        ;; The prompt keeps the first physical line alive.  Insert on that
+        ;; line rather than asking `evil-change' to open a separate line.
+        (let ((keep-next-line (< end (point-max))))
+          (evil-exit-visual-state)
+          (evil-change start end 'exclusive register yank-handler
+                       (lambda (first last _type reg handler)
+                         (pichat-evil-chat-delete first last 'line reg handler)
+                         (goto-char first)
+                         (when keep-next-line (save-excursion (insert "\n"))))))
+      (evil-change beg end type register yank-handler))))
+
+(evil-define-operator pichat-evil-chat-change-whole-line (beg end register)
+  "Change lines from BEG to END without changing the draft prompt.
+Save the changed text in REGISTER or the kill ring."
+  :motion evil-line-or-visual-line
+  :type line
+  (interactive "<r><x>")
+  (pichat-evil-chat-change beg end 'line register))
+
+(evil-define-operator pichat-evil-chat-change-line (beg end type register yank-handler)
+  "Change the selected lines from BEG to END without changing the prompt.
+TYPE is the Evil range type.  Save the changed text in REGISTER or the
+kill ring with YANK-HANDLER."
+  :motion evil-end-of-line-or-visual-line
+  (interactive "<R><x><y>")
+  (pcase-let ((`(,first ,last ,kind)
+               (evil-expand-line-for-line-based-operators beg end type)))
+    (if (pichat-evil--draft-line-start first last kind)
+        (pichat-evil-chat-change first last kind register yank-handler)
+      (evil-change-line beg end type register yank-handler))))
+
+(evil-define-operator pichat-evil-chat-ex-delete (beg end type register count yank-handler)
+  "Delete the Ex range from BEG to END without deleting the draft prompt.
+TYPE is the Evil range type.  With COUNT, delete that many lines starting
+at the last addressed line.  Save the deleted text in REGISTER or the
+kill ring with YANK-HANDLER."
+  (interactive "<R><xc/><y>")
+  ;; Ex's shared delete/yank dispatcher applies COUNT before deleting.
+  (when count
+    (save-excursion
+      (goto-char end)
+      (setq beg (line-beginning-position 0)
+            end (line-beginning-position count)
+            type 'line)))
+  (pichat-evil-chat-delete beg end type register yank-handler))
 
 ;;;###autoload
 (defun pichat-evil-setup ()
@@ -114,10 +182,14 @@ BEG, END, TYPE and ARGS are the arguments to `evil-delete'."
 Start chats in Normal state for transcript navigation.  Switch to Insert
 state to edit the draft, and use \\<pichat-chat-mode-map>\\[pichat-chat-send-input] to send it."
   (interactive)
-  (unless (require 'evil nil t)
-    (user-error "PiChat Evil bindings require Evil"))
-  (unless (advice-member-p #'pichat-evil--delete-draft-line 'evil-delete)
-    (advice-add 'evil-delete :around #'pichat-evil--delete-draft-line))
+  (evil-define-key* '(normal visual) pichat-chat-mode-map
+    [remap evil-delete] #'pichat-evil-chat-delete
+    [remap evil-change] #'pichat-evil-chat-change
+    [remap evil-change-whole-line] #'pichat-evil-chat-change-whole-line
+    [remap evil-ex-delete] #'pichat-evil-chat-ex-delete)
+  (evil-define-key* 'visual pichat-chat-mode-map
+    [remap evil-delete-line] #'pichat-evil-chat-delete-line
+    [remap evil-change-line] #'pichat-evil-chat-change-line)
   (evil-set-initial-state 'pichat-chat-mode 'normal)
   (evil-set-initial-state 'pichat-chat-compose-mode 'normal)
   (evil-set-initial-state 'pichat-view-mode 'normal)
@@ -131,7 +203,7 @@ state to edit the draft, and use \\<pichat-chat-mode-map>\\[pichat-chat-send-inp
   (define-key pichat-chat-user-ui-map (kbd "w") #'pichat-evil-chat-copy-or-motion)
   ;; Same motion type and repeat behaviour, so `dj', `yj' and Visual `j' work.
   (apply #'evil-set-command-properties 'pichat-evil-chat-next-line
-         (evil-get-command-properties 'evil-next-line))
+         (evil-command-properties 'evil-next-line))
   (define-key pichat-chat-user-ui-map [remap evil-next-line]
               #'pichat-evil-chat-next-line)
   (evil-define-key* 'normal pichat-chat-mode-map

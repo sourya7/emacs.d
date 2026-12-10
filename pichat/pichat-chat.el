@@ -37,6 +37,7 @@
 (require 'pichat-response-view)
 (require 'pichat-view)
 (require 'pichat-buffer-name)
+(require 'pichat-completion)
 (require 'pichat-bridge-transport)
 
 (defvar bookmark-make-record-function)
@@ -2238,7 +2239,8 @@ match SESSION."
    (let* ((session (pichat-session-current))
           (current (and session (pichat-session-name session))))
      (unless session (user-error "No PiChat session"))
-     (list (read-string "Session name: " current))))
+     (list (read-string "Session name: " current
+                        'pichat-session-name-history))))
   (let ((session (pichat-session-current)))
     (unless session (user-error "No PiChat session"))
     (pichat-backend-name-session
@@ -4628,7 +4630,8 @@ not run.  Other extensions' dialogs are untouched."
          (pichat-chat--complete-ui-request
           session id method
           (read-string (concat (or (plist-get raw :title) "Pi input") ": ")
-                       nil nil (or (plist-get raw :placeholder) ""))))
+                       nil 'pichat-extension-input-history
+                       (or (plist-get raw :placeholder) ""))))
         ("select"
          (pichat-chat--complete-ui-request
           session id method

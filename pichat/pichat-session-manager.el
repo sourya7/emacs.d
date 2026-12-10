@@ -26,6 +26,7 @@
 (require 'pichat-sessions)
 (require 'pichat-view)
 (require 'pichat-buffer-name)
+(require 'pichat-completion)
 (require 'pichat-transcript-view)
 (require 'pichat-chat-diagnostics)
 
@@ -972,7 +973,8 @@ reading the name, before sending it."
   (interactive (pichat-session-manager--action-args 'name))
   (let* ((session (or session (pichat-session-manager--session-at-point)))
          (source (pichat-session-manager--preview-source-token session))
-         (name (read-string "Session name: " (pichat-session-name session))))
+         (name (read-string "Session name: " (pichat-session-name session)
+                            'pichat-session-name-history)))
     (when revalidate (funcall revalidate))
     (unless (equal source (pichat-session-manager--preview-source-token session))
       (user-error "Selected runtime changed source while naming"))

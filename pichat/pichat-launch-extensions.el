@@ -11,6 +11,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'pichat-buffer-name)
+(require 'pichat-completion)
 (require 'pichat-marked-list)
 (require 'pichat-presets)
 (require 'pichat-tool-discovery)
@@ -23,9 +24,6 @@
 
 (defvar-local pichat-launch-extensions--state nil
   "Draft owned by the current Extensions list.")
-
-(defvar pichat-launch-extensions--history nil
-  "Minibuffer history of extensions entered with Add.")
 
 (defun pichat-launch-extensions-checked (added)
   "Return the checked specs of ADDED, an ordered (SPEC . CHECKED) list."
@@ -165,7 +163,7 @@ discovered, and Pi's built-in tools are not files."
 (defun pichat-launch-extensions-add (spec)
   "Add and mark extension SPEC, a path or package specification."
   (interactive (list (string-trim (read-string "Add extension (path, npm:… or git:…): "
-                                              nil 'pichat-launch-extensions--history))))
+                                              nil 'pichat-extension-history))))
   (let* ((state (pichat-launch-extensions--current))
          (specs (pichat-launch-extensions--draft-specs state)))
     (unless (pichat-presets-extension-spec-p spec)

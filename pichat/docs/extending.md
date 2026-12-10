@@ -95,6 +95,47 @@ Consult's restoration of that window.
 - `pichat-session-manager-runtime-label`: the manager's label for a runtime,
   including its alias, for use in buffer pickers.
 
+## Completion
+
+Minibuffer readers of PiChat objects declare a completion category, so
+Marginalia, Embark and `completion-category-overrides` can recognize their
+candidates. Each category comes with an annotation where PiChat knows more
+than the candidate shows.
+
+- `pichat-model`: Pi models, as provider/model (display name and context
+  window when Pi reports them).
+- `pichat-preset`: preset names, and `default` in the launcher
+  (description).
+- `pichat-target`: runtime targets: `inferred`, `local` and the IDs in
+  `pichat-targets` (kind and TRAMP prefix).
+- `pichat-runtime`: chat buffers offered as a destination, such as for
+  `pichat-add-reference` (Pi session name, model, project, stopped).
+- `pichat-job`: saved jobs by name, with the job ID when names repeat, in a
+  job's After this run choice; `None` clears the link (workspace and model).
+- `pichat-session`: saved Pi sessions.
+- `pichat-slash-command`: Pi commands, prompt templates and skills.
+
+For example, to match a model by any part of provider/model:
+
+```elisp
+(add-to-list 'completion-category-overrides
+             '(pichat-model (styles substring)))
+```
+
+Prompts keep their input in history variables, so `M-p` recalls earlier
+input and `savehist-mode` saves it across sessions: `pichat-model-history`,
+`pichat-model-search-history`, `pichat-preset-history`,
+`pichat-preset-name-history`, `pichat-target-history`,
+`pichat-runtime-history`, `pichat-job-history`, `pichat-job-name-history`,
+`pichat-job-input-history`, `pichat-job-input-prompt-history`,
+`pichat-job-note-history`, `pichat-job-age-history`,
+`pichat-session-name-history`, `pichat-session-search-history`,
+`pichat-saved-session-history`, `pichat-command-history`,
+`pichat-command-arguments-history`, `pichat-extension-history` and
+`pichat-extension-input-history`. Launcher options use Transient's history
+instead. Fixed choices (queue modes, thinking levels, timing units,
+approval answers) and confirmations have neither a category nor a history.
+
 ## Project commands
 
 PiChat keeps no project registry of its own. To add it to `project.el`:

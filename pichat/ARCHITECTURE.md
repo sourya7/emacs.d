@@ -109,6 +109,8 @@ identity, markers, callbacks) down explicitly.
   - `pichat-command-catalog.el`: command, template and skill discovery for
     the picker and completion; `pichat-chat-completion.el` owns the
     source-scoped cache.
+  - `pichat-completion.el`: minibuffer completion categories and history
+    variables shared by the domain readers; no PiChat dependencies.
 - **Diagnostics**: `pichat-diagnostic.el` is a pure record vocabulary;
   domain modules supply sections; `pichat-chat-diagnostics.el` owns
   classification and the report; `pichat-chat-notices.el` owns notice

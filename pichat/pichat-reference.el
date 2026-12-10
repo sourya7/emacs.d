@@ -13,6 +13,8 @@
 (require 'subr-x)
 (require 'thingatpt)
 (require 'pichat-path)
+(require 'pichat-session)
+(require 'pichat-completion)
 (require 'pichat-view)
 
 (defvar pichat-chat-session)
@@ -62,8 +64,27 @@ be able to read files written there.  PiChat does not remove the files."
     (unless buffers
       (user-error "No live PiChat buffers"))
     (get-buffer
-     (completing-read "Insert reference into PiChat buffer: "
-                      (mapcar #'buffer-name buffers) nil t))))
+     (pichat-completing-read "Insert reference into PiChat buffer: "
+                             (mapcar #'buffer-name buffers) 'pichat-runtime
+                             :annotation #'pichat-reference--chat-annotation
+                             :require-match t
+                             :history 'pichat-runtime-history))))
+
+(defun pichat-reference--chat-annotation (name)
+  "Return the completion annotation for chat buffer NAME, or nil.
+Show its runtime's Pi session name, model and project, and whether it
+is stopped."
+  (when-let* ((buffer (get-buffer name))
+              (session (with-current-buffer buffer
+                         (bound-and-true-p pichat-chat-session)))
+              ((pichat-session-p session)))
+    (let ((model (pichat-session-model-label session))
+          (directory (pichat-session-emacs-cwd session)))
+      (pichat-completion-annotation
+       (pichat-session-name session)
+       (unless (equal model "—") model)
+       (and (stringp directory) (abbreviate-file-name directory))
+       (unless (pichat-session-alive-p session) "stopped")))))
 
 (defun pichat-reference--choose-chat (buffers)
   "Choose a chat from BUFFERS, prompting if ambiguous."

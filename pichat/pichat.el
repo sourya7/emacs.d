@@ -18,6 +18,7 @@
 (require 'pichat-events)
 (require 'pichat-path)
 (require 'pichat-buffer-name)
+(require 'pichat-completion)
 (require 'pichat-rpc)
 (require 'pichat-reconfigure)
 (require 'pichat-tool-picker)
@@ -1001,7 +1002,10 @@ provider/model syntax with a provider present in MODELS."
 When ALLOW-UNLISTED is non-nil, accept and validate a manual model ID for a
 provider represented in MODELS."
   (let* ((choices (pichat--model-table-choices models))
-         (choice (completing-read prompt choices nil (not allow-unlisted))))
+         (choice (pichat-completing-read
+                  prompt choices 'pichat-model
+                  :require-match (not allow-unlisted)
+                  :history 'pichat-model-history)))
     (if allow-unlisted
         (pichat--normalize-launch-model-choice choice models)
       choice)))
@@ -1120,7 +1124,9 @@ complete wrapper command may use a different Pi installation and also ignores
   (interactive
    (if current-prefix-arg
        (list nil t)
-     (list (read-string "Search Pi models (empty for all): ") nil)))
+     (list (read-string "Search Pi models (empty for all): "
+                        nil 'pichat-model-search-history)
+           nil)))
   (if clear
       (progn
         (setq pichat-default-model nil)
@@ -1147,13 +1153,28 @@ complete wrapper command may use a different Pi installation and also ignores
                (cons (format "%s/%s" provider id) model))))
          models)))
 
+(defun pichat--model-annotation (model)
+  "Return the completion annotation for structured MODEL, or nil.
+Show its display name when it differs from its ID, and its context window."
+  (let ((name (plist-get model :name))
+        (window (plist-get model :contextWindow)))
+    (pichat-completion-annotation
+     (and (stringp name) (not (equal name (plist-get model :id))) name)
+     (and (natnump window) (> window 0)
+          (format "%sk context" (/ window 1000))))))
+
 (defun pichat--read-model-choice (models)
   "Read and return a structured model choice from MODELS.
 Return a cons of the selected display label and original model record.  A
 minibuffer quit is deliberately allowed to propagate to the caller."
   (let ((choices (pichat--model-choices models)))
     (unless choices (user-error "Pi returned no available models"))
-    (let* ((choice (completing-read "Model: " choices nil t))
+    (let* ((choice (pichat-completing-read
+                    "Model: " choices 'pichat-model
+                    :annotation (lambda (candidate)
+                                  (pichat--model-annotation
+                                   (cdr (assoc candidate choices))))
+                    :require-match t :history 'pichat-model-history))
            (model (cdr (assoc choice choices))))
       (cons choice model))))
 
@@ -1435,6 +1456,26 @@ This is the first implementation check; it does not send an LLM prompt."
   (append '("inferred" "local")
           (mapcar (lambda (entry) (symbol-name (car entry))) pichat-targets)))
 
+(defun pichat--target-annotation (name)
+  "Return the completion annotation for launch target NAME, or nil."
+  (pcase name
+    ("inferred" (pichat-completion-annotation
+                 "Project's target in `pichat-project-target-alist', else local"))
+    ("local" (pichat-completion-annotation "This Emacs host"))
+    (_ (when-let* ((entry (assq (intern name) pichat-targets)))
+         (pichat-completion-annotation
+          (format "%s" (or (plist-get (cdr entry) :kind) "?"))
+          (plist-get (cdr entry) :tramp-prefix))))))
+
+(defun pichat-read-target (prompt &optional initial history)
+  "Read a launch target name with PROMPT and return it as a string.
+INITIAL is the initial input and HISTORY the history variable, by default
+`pichat-target-history'."
+  (pichat-completing-read prompt (pichat--launch-target-choices) 'pichat-target
+                          :annotation #'pichat--target-annotation
+                          :require-match t :initial initial
+                          :history (or history 'pichat-target-history)))
+
 (defun pichat--launch-preset-choices ()
   "Return default policy and registered preset names for the launcher."
   (cons "default" (mapcar #'symbol-name (pichat-presets-names))))
@@ -1442,19 +1483,20 @@ This is the first implementation check; it does not send an LLM prompt."
 (defun pichat--read-configuration-preset (prompt initial tools &optional defaults history)
   "Read a preset for PROMPT, confirming reset of customized TOOLS.
 INITIAL is its current name.  DEFAULTS allows the launcher's default policy.
-HISTORY is the completion history variable.
+HISTORY is the history variable, by default `pichat-preset-history'.
 Return a name without changing state."
   (let* ((choices (if defaults (pichat--launch-preset-choices)
                     (mapcar #'symbol-name (pichat-presets-names))))
-         (completion-extra-properties
-          (list :annotation-function
-                (lambda (choice)
-                  (when-let* ((description
-                               (if (equal choice "default")
-                                   (format "Use configured default (%s)" pichat-default-preset)
-                                 (plist-get (pichat-get-preset (intern choice)) :description))))
-                    (concat "  " description)))))
-         (chosen (completing-read prompt choices nil t nil history initial)))
+         (chosen (pichat-completing-read
+                  prompt choices 'pichat-preset
+                  :annotation
+                  (lambda (choice)
+                    (pichat-completion-annotation
+                     (if (equal choice "default")
+                         (format "Use configured default (%s)" pichat-default-preset)
+                       (plist-get (pichat-get-preset (intern choice)) :description))))
+                  :require-match t :history (or history 'pichat-preset-history)
+                  :default initial)))
     (when (and tools (not (equal chosen initial))
                (not (yes-or-no-p "Discard Tools changes? ")))
       (user-error "Preset change cancelled"))
@@ -1957,7 +1999,8 @@ in the launcher (and stay listed under Added)."
         (let* ((profile (pichat--launch-profile-from-arguments args context))
                ;; Reject unsaveable drafts before asking for a name.
                (_ (pichat--launch-preset-definition profile context nil)))
-          (setq name (pichat-presets-read-name (read-string "Preset name: ")))
+          (setq name (pichat-presets-read-name
+                      (read-string "Preset name: " nil 'pichat-preset-name-history)))
           (when (and (pichat-presets-defined-p name)
                      (not (yes-or-no-p (format "Replace preset %s? " name))))
             (user-error "Preset %s not replaced" name))
@@ -2447,7 +2490,8 @@ or a changed runtime ignores the result."
     ("g" "Global" "--global")]
    ["Runtime"
     ("n" "Independent runtime" "--new")
-    ("t" "Target" "--target=" :choices pichat--launch-target-choices)]
+    ("t" "Target" "--target=" :choices pichat--launch-target-choices
+     :reader pichat-read-target)]
    ["Persistence"
     ("e" "Ephemeral" "--ephemeral")]]
   [["Conversation"

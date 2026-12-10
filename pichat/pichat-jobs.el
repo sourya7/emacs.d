@@ -11,6 +11,7 @@
 (require 'pichat-transient)
 (require 'pichat-view)
 (require 'pichat-buffer-name)
+(require 'pichat-completion)
 (require 'pichat-display)
 (require 'pichat-disclosure)
 (require 'pichat-response-view)
@@ -486,7 +487,9 @@ With prefix argument ALL, mark runs with any finished result.  A run chain
 is marked only when every member qualifies; chains with an unfinished run,
 a schedule's last occurrence, or a newer or non-matching run are skipped.
 Nothing is deleted until the marks are executed."
-  (interactive (list (read-number "Mark runs older than (days): " 30) current-prefix-arg))
+  (interactive (list (read-number "Mark runs older than (days): " 30
+                                  'pichat-job-age-history)
+                     current-prefix-arg))
   (pichat-jobs--marks-buffer)
   (when (< days 0) (user-error "Days must not be negative"))
   (let* ((store (pichat-jobs--store))
@@ -679,7 +682,8 @@ Preserve the caller's directory for project-aware commands in the view."
 INITIAL prefills the minibuffer.  Blank or oversized input is refused here,
 before anything is queued; the store checks it again."
   (when-let* ((prompt (plist-get spec :input)))
-    (let ((input (read-string (format "%s: " prompt) initial)))
+    (let ((input (read-string (format "%s: " prompt) initial
+                              'pichat-job-input-history)))
       (when (string-blank-p input)
         (user-error "This job needs run input; nothing queued"))
       (when (> (length input) pichat-job-input-max-length)
@@ -735,7 +739,7 @@ stop running tools or verify shutdown.  An empty note cancels."
   (unless (equal (plist-get (pichat-job-record (pichat-job-executor-store owner)
                                              'runs id) :state) "uncertain")
     (user-error "This run has no uncertain reservation to release"))
-  (let ((ack (read-string "Inspection note: ")))
+  (let ((ack (read-string "Inspection note: " nil 'pichat-job-note-history)))
     (when (not (string-blank-p ack))
       (pichat-job-executor-resolve owner id ack))))
 
@@ -2486,11 +2490,13 @@ has become SCOPE's installed draft."
             (let ((profile (plist-get draft :profile)))
               (pcase choice
                 ("Name" (setf (plist-get draft :title)
-                              (read-string "Job name: " (plist-get draft :title))))
+                              (read-string "Job name: " (plist-get draft :title)
+                                           'pichat-job-name-history)))
                 ("Run input"
                  (let ((prompt (string-trim
                                 (read-string "Run input prompt (empty for none): "
-                                             (plist-get draft :input)))))
+                                             (plist-get draft :input)
+                                             'pichat-job-input-prompt-history))))
                    (unless (or (string-empty-p prompt) (pichat-job-input-prompt-p prompt))
                      (user-error "Run input prompt must be one line of at most %d characters"
                                  pichat-job-input-prompt-max-length))
@@ -2511,7 +2517,7 @@ has become SCOPE's installed draft."
                    (setf (plist-get profile :preset) (intern name))))
                 ("Target"
                  (setf (plist-get profile :target)
-                       (intern (completing-read "Target: " (pichat--launch-target-choices) nil t))))
+                       (intern (pichat-read-target "Target: "))))
                 ((or "Model" "Tools")
                  (setf (pichat-job--composer-pending scope) (list 'picker))
                  (if (equal choice "Model")
@@ -2753,24 +2759,44 @@ quota availability is not checked.  See `pichat-job-schedule-continuation'."
         (pichat-jobs--display (plist-get (plist-get job :spec) :title))
       "Unavailable job — choose another or None")))
 
+(defun pichat-jobs--job-choices (jobs)
+  "Return (LABEL . ID) completion choices for saved JOBS.
+A label is the job's name; names that several jobs share get the job ID."
+  (let ((names (mapcar (lambda (job)
+                         (pichat-jobs--display (plist-get (plist-get job :spec) :title)))
+                       jobs)))
+    (cl-mapcar (lambda (job name)
+                 (cons (if (> (cl-count name names :test #'equal) 1)
+                           (format "%s (%s)" name (plist-get job :id))
+                         name)
+                       (plist-get job :id)))
+               jobs names)))
+
+(defun pichat-jobs--job-annotation (id jobs)
+  "Return the completion annotation for saved job ID among JOBS, or nil.
+Show the job's workspace and model."
+  (when-let* ((job (seq-find (lambda (job) (equal (plist-get job :id) id)) jobs))
+              (spec (plist-get job :spec)))
+    (pichat-completion-annotation
+     (and (stringp (plist-get spec :directory))
+          (abbreviate-file-name (plist-get spec :directory)))
+     (plist-get (plist-get spec :configuration) :model))))
+
 (defun pichat-job--pick-after-job ()
   "Pick an after-run job for the bound draft without presenting setup."
   (let* ((origin (current-buffer)) (draft pichat-job--draft)
          (snapshot (copy-tree draft t))
-         (jobs (pichat-job-records (pichat-jobs--store) 'jobs))
-         (index 0)
-         (choices (cons '("None")
-                        (mapcar (lambda (job)
-                                  (cons (format "%s [%d]"
-                                                (pichat-jobs--display
-                                                 (plist-get (plist-get job :spec) :title))
-                                                (cl-incf index))
-                                        (plist-get job :id)))
-                                (append jobs nil))))
+         (jobs (append (pichat-job-records (pichat-jobs--store) 'jobs) nil))
+         (choices (cons '("None") (pichat-jobs--job-choices jobs)))
          (default (car (rassoc (plist-get draft :after-job-id) choices)))
-         (choice (completing-read
+         (choice (pichat-completing-read
                   "After this run (receives bounded previous-run context): "
-                  choices nil t nil nil default)))
+                  choices 'pichat-job
+                  :annotation (lambda (candidate)
+                                (pichat-jobs--job-annotation
+                                 (cdr (assoc candidate choices)) jobs))
+                  :require-match t :history 'pichat-job-history
+                  :default default)))
     (unless (and (buffer-live-p origin)
                  (eq (current-buffer) origin) (eq pichat-job--draft draft)
                  (equal draft snapshot))

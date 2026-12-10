@@ -10,6 +10,7 @@
 (require 'pichat-session)
 (require 'pichat-backend)
 (require 'pichat-command-catalog)
+(require 'pichat-completion)
 
 (defun pichat-command--capture-context (session)
   "Return a predicate validating SESSION's current discovery/action context.
@@ -55,12 +56,14 @@ capture it before prompting.  Quit at either prompt cancels silently."
     (when (and commands (pichat-command--current-p current-p))
       (condition-case nil
           (let* ((choice (completing-read
-                          "Pi command: /" (pichat-command-catalog-table commands) nil t))
+                          "Pi command: /" (pichat-command-catalog-table commands)
+                          nil t nil 'pichat-command-history))
                  (cmd (cl-find choice commands
                                :key (lambda (record) (plist-get record :name))
                                :test #'equal))
                  (args (and cmd (pichat-command--current-p current-p)
-                            (read-string (format "/%s args: " (plist-get cmd :name)))))
+                            (read-string (format "/%s args: " (plist-get cmd :name))
+                                         nil 'pichat-command-arguments-history)))
                  (message (and args
                                (string-trim (concat "/" (plist-get cmd :name) " " args)))))
             (when (and message (pichat-command--current-p current-p))

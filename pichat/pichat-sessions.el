@@ -18,6 +18,7 @@
 (require 'pichat-path)
 (require 'pichat-view)
 (require 'pichat-buffer-name)
+(require 'pichat-completion)
 (require 'pichat-transcript-view)
 (require 'pichat-chat-diagnostics)
 
@@ -1039,7 +1040,7 @@ Preserve the old history view if building the new view fails."
 Interactively, an empty query clears the current search."
   (interactive
    (list (read-string "Session history search (empty clears): "
-                      pichat-sessions--query)))
+                      pichat-sessions--query 'pichat-session-search-history)))
   (let ((old-query pichat-sessions--query)
         (new-query (and (stringp query)
                         (not (string-empty-p (string-trim query)))
@@ -1875,7 +1876,7 @@ When INCLUDE-RECORD is non-nil, also return the exact completion record."
       (user-error "No Pi session files found under %s" root))
     (let* ((choice (completing-read "Pi saved session: "
                                     (pichat-sessions--completion-table choices)
-                                    nil t))
+                                    nil t nil 'pichat-saved-session-history))
            (entry (assoc choice choices))
            (record (and entry (pichat-sessions--choice-record entry)))
            (file (and entry (pichat-sessions--choice-file entry)))

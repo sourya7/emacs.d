@@ -871,6 +871,38 @@
                       (string-match-p "\\`\\*pi[ :]" (buffer-name buffer)))
              (kill-buffer buffer)))))))
 
+(ert-deftest pichat-jobs-after-run-picker-offers-saved-jobs-as-a-category ()
+  (pichat-test-with-job-views
+    (let* ((spec (pichat-test-job-spec project-dir))
+           (first (pichat-job-save store spec))
+           (second (pichat-job-save store spec))
+           call)
+      (pichat-test-job-compose executor 'new spec)
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_prompt choices _predicate _require-match
+                                  &optional _initial history default &rest _)
+                   (let ((metadata (completion-metadata "" choices nil)))
+                     (setq call (list :choices choices :history history :default default
+                                      :category (completion-metadata-get metadata 'category)
+                                      :annotation (completion-metadata-get
+                                                   metadata 'annotation-function))))
+                   (car (rassoc second choices)))))
+        (pichat-job-edit-after))
+      (should (eq 'pichat-job (plist-get call :category)))
+      (should (eq 'pichat-job-history (plist-get call :history)))
+      (should (equal "None" (plist-get call :default)))
+      ;; Jobs sharing a name are told apart by their ID, not by list position.
+      (should (equal (list "None"
+                           (format "Review files (%s)" first)
+                           (format "Review files (%s)" second))
+                     (mapcar #'car (plist-get call :choices))))
+      (should (equal (format "  %s · pichat-fake/pichat-fake"
+                             (abbreviate-file-name (file-name-as-directory project-dir)))
+                     (funcall (plist-get call :annotation)
+                              (format "Review files (%s)" second))))
+      (should (equal second (plist-get (pichat-test-job-composer-spec settings-scope)
+                                       :after-job-id))))))
+
 (ert-deftest pichat-jobs-followup-picker-is-draft-only-and-reports-link-exact-runs ()
   (pichat-test-with-job-views
     (let* ((spec (pichat-test-job-spec project-dir "observe"))

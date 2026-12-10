@@ -17,6 +17,7 @@ have exact meanings; see [GLOSSARY.md](./GLOSSARY.md).
 - Optional: `markdown-mode` (Markdown faces and rendered responses), Consult
   and a `pi-archive` Pi extension (saved-session search), Embark and Avy
   (actions on code blocks and links), Evil, and Docker (Mermaid rendering).
+  Loading PiChat turns none of them on; each guide says how.
 
 ## Getting started
 

@@ -6,6 +6,8 @@
 (require 'pichat-chat-artifacts)
 (require 'pichat-artifacts-embark)
 (defvar embark-target-finders)
+(defvar embark-keymap-alist)
+(defvar embark-default-action-overrides)
 (declare-function embark--act "embark" (action target &optional quit))
 (declare-function embark-select "embark" ())
 (declare-function embark-collect-direct-action-minor-mode "embark" (&optional arg))
@@ -404,9 +406,13 @@ does not depend on the current buffer."
     (pichat-test-with-unit-session (session proc)
       (pichat-test-with-temp-dir directory
         (let ((pichat-chat-stop-session-on-kill nil)
+              (embark-keymap-alist embark-keymap-alist)
+              (embark-default-action-overrides embark-default-action-overrides)
+              (embark-target-finders embark-target-finders)
               (kill-ring nil)
               (source "```sh\nprintf 'w11:'; pwd\n```\n")
               chat collection result)
+          (pichat-artifacts-embark-setup)
           (unwind-protect
               (save-window-excursion
                 (delete-other-windows)

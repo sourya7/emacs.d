@@ -605,24 +605,24 @@ Keeps files not named by a digest and files modified in the last hour."
           pichat-jobs--attention-only nil pichat-jobs--chain nil pichat-jobs--kind 'runs)
     (pichat-jobs-refresh)))
 
-(defun pichat-jobs--resize (frame)
-  "Adapt visible lists to FRAME's new window widths, from cached state only."
-  (dolist (window (window-list frame 'no-minibuffer))
-    (with-current-buffer (window-buffer window)
-      (cond ((derived-mode-p 'pichat-jobs-mode) (pichat-jobs-refresh))
-            ((and pichat-jobs--detail (derived-mode-p 'pichat-jobs-detail-mode))
-             (pichat-jobs--render-detail))))))
-(add-hook 'window-size-change-functions #'pichat-jobs--resize)
+(defun pichat-jobs--resize (_window)
+  "Adapt this list or report to its new window width, from cached state only.
+The Jobs modes run this buffer-locally from `window-size-change-functions',
+with the view's buffer current."
+  (cond ((derived-mode-p 'pichat-jobs-mode) (pichat-jobs-refresh))
+        ((and pichat-jobs--detail (derived-mode-p 'pichat-jobs-detail-mode))
+         (pichat-jobs--render-detail))))
 
 (defun pichat-jobs--changed (owner)
-  "Refresh existing cached views belonging to OWNER, without selecting them."
+  "Refresh existing cached views belonging to OWNER, without selecting them.
+The Jobs list and reports add this to `pichat-job-executor-changed-functions'
+when they open."
   (dolist (buffer (buffer-list))
     (with-current-buffer buffer
       (when (eq pichat-jobs--owner owner)
         (cond ((derived-mode-p 'pichat-jobs-mode) (pichat-jobs-refresh))
               ((and pichat-jobs--detail (derived-mode-p 'pichat-view-mode))
                (pichat-jobs--render-detail)))))))
-(add-hook 'pichat-job-executor-changed-functions #'pichat-jobs--changed)
 
 (defvar pichat-jobs-mode-map
   (let ((map (make-sparse-keymap)))
@@ -663,6 +663,8 @@ after you enter an inspection note.
   (setq-local revert-buffer-function
               (lambda (&rest _) (pichat-jobs-refresh)))
   (setq-local pichat-view-display-category 'pichat-jobs)
+  (add-hook 'window-size-change-functions #'pichat-jobs--resize nil t)
+  (add-hook 'pichat-job-executor-changed-functions #'pichat-jobs--changed)
   (setq tabulated-list-padding 1)
   ;; Keep native sortable column headings above the rows, with the compact
   ;; overview/filter always visible below rather than replacing those headings.
@@ -1596,6 +1598,7 @@ When a row includes COMMAND after ACTION, use that command instead."
                 :items nil))
     (setf (plist-get pichat-jobs--actions :items)
           (pichat-jobs--menu-items pichat-jobs--actions record))
+    (pichat-job--watch-quit)
     pichat-jobs--actions))
 
 (defun pichat-jobs-actions ()
@@ -1842,6 +1845,8 @@ When a row includes COMMAND after ACTION, use that command instead."
 With Evil Normal state, use g a."
   (setq-local revert-buffer-function
               (lambda (&rest _) (pichat-jobs-detail-refresh)))
+  (add-hook 'window-size-change-functions #'pichat-jobs--resize nil t)
+  (add-hook 'pichat-job-executor-changed-functions #'pichat-jobs--changed)
   (setq-local truncate-lines nil truncate-partial-width-windows nil)
   (visual-line-mode 1)
   (pichat-response-view-install-faces))
@@ -2408,18 +2413,35 @@ This stages the time only; Schedule remains a separate explicit action."
       (transient-setup 'pichat-job-edit-menu nil nil
                        :scope (current-buffer) :draft scope))))
 
+(defun pichat-job--menus-open-p ()
+  "Return non-nil while a composer or Actions target is still open."
+  (seq-some (lambda (buffer)
+              (with-current-buffer buffer
+                (or (and pichat-job--settings
+                         (not (pichat-job--composer-closed pichat-job--settings)))
+                    (and pichat-jobs--actions
+                         (not (plist-get pichat-jobs--actions :closed))))))
+            (buffer-list)))
+
+(defun pichat-job--watch-quit ()
+  "Discard staged menus when the user quits, while one is open.
+The composer and Actions call this when they open a menu;
+`pichat-job--settings-abandoned' retires the watch once none is open."
+  (add-hook 'transient-post-exit-hook #'pichat-job--settings-abandoned))
+
 (defun pichat-job--settings-abandoned ()
   "Discard staged menus after explicitly quitting the Transient stack.
 Do not discard model selections merely because their asynchronous picker exited
-its prefix while waiting for the model-list process."
+its prefix while waiting for the model-list process.  Stop watching once no
+composer or Actions target is open."
   (when (memq this-command '(transient-quit-one transient-quit-all transient-quit-seq))
     (pichat-job--settings-stop)
     (dolist (buffer (buffer-list))
       (with-current-buffer buffer
         (when pichat-jobs--actions
-          (setf (plist-get pichat-jobs--actions :closed) t))))))
-
-(add-hook 'transient-post-exit-hook #'pichat-job--settings-abandoned)
+          (setf (plist-get pichat-jobs--actions :closed) t)))))
+  (unless (pichat-job--menus-open-p)
+    (remove-hook 'transient-post-exit-hook #'pichat-job--settings-abandoned)))
 
 (defun pichat-job--settings-stop ()
   "Close old editing scopes without changing their owning drafts."
@@ -2437,6 +2459,7 @@ its prefix while waiting for the model-list process."
   (pichat-job--settings-stop)
   (setq pichat-job--settings scope)
   (add-hook 'kill-buffer-hook #'pichat-job--settings-origin-killed nil t)
+  (pichat-job--watch-quit)
   (pichat-job--settings-show scope))
 
 (defun pichat-job--settings-picker-owner-p (scope token)

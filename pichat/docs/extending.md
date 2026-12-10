@@ -143,6 +143,11 @@ pass the arguments listed below; return values are ignored. A function
 that signals an error is reported in the echo area and skipped, so it never
 stops PiChat or the other functions.
 
+Loading PiChat adds nothing to these hooks. PiChat adds its own functions
+when their owner starts: the Jobs list and reports their refresh, the
+chain delivery when a chat first starts a run chain, and chats and Session
+History their diagnostics sections, each when the first one opens.
+
 - `pichat-runtime-started-functions` `(RUNTIME)`: a runtime's Pi process
   started; it may not accept input yet.
 - `pichat-runtime-stopped-functions` `(RUNTIME REASON)`: the process

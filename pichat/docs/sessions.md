@@ -82,7 +82,17 @@ preset. Switching keeps the runtime's scope and preset. A prefix argument
 ### Archive search
 
 With Consult and a `pi-archive` extension loaded in the chat's Pi process,
-browsing searches the archive:
+browsing can search the archive. Turn it on, and Embark actions in its
+picker, with:
+
+```elisp
+(setq pichat-sessions-use-consult t)
+(with-eval-after-load 'pichat-consult
+  (with-eval-after-load 'embark
+    (pichat-consult-embark-setup)))
+```
+
+Then browsing works like this:
 
 1. Pick the current project, all projects, or a directory.
 2. Type search terms; all must match. Empty input lists recent sessions.
@@ -106,8 +116,10 @@ Each row shows a short ID, title, time, match kind, directory and relations:
 - `C-c C-r` in a chat browses the current session's parent and children.
 
 Without a live Pi process, set `pichat-archive-standalone-source` to the
-trusted `pi-archive` extension directory for read-only search. Without
-Consult, Node.js or a compatible archive, PiChat uses the basic picker.
+trusted `pi-archive` extension directory for read-only search. While
+`pichat-sessions-use-consult` is `nil`, and without Consult, Node.js or a
+compatible archive, PiChat uses the basic picker. Browsing related sessions
+(`C-c C-r` in a chat) uses Consult whatever the option says.
 
 Archive queries time out after `pichat-archive-query-timeout` seconds (15)
 and return at most `pichat-consult-session-search-limit` sessions, hidden

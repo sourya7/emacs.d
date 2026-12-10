@@ -10,8 +10,10 @@
 (require 'pichat-consult)
 
 (defvar consult--narrow)
+(defvar embark-keymap-alist)
+(defvar embark-around-action-hooks)
 
-(ert-deftest pichat-consult-on-demand-load-registers-embark-in-either-order ()
+(ert-deftest pichat-consult-embark-actions-need-explicit-setup ()
   (skip-unless (and (require 'consult nil t) (require 'embark nil t)))
   (dolist (embark-first '(nil t))
     (pichat-test-eval-in-fresh-emacs
@@ -22,14 +24,27 @@
         ;; Only availability is tested; never start a helper or discovery probe.
         (setq pichat-archive-node-program
               (expand-file-name invocation-name invocation-directory))
+        (should-not (pichat-sessions--consult-available-p))
+        (should-not (featurep 'pichat-consult))
+        (setq pichat-sessions-use-consult t)
         (should (pichat-sessions--consult-available-p))
         (require 'embark)
-        (dolist (category '(pichat-session pichat-session-selection
-                            pichat-session-independent pichat-session-switch))
-          (should (keymapp (symbol-value (alist-get category embark-keymap-alist)))))
-        (should (memq #'pichat-consult--embark-session-action
-                      (alist-get 'pichat-consult-load-session
-                                 embark-around-action-hooks)))
+        (let ((categories '(pichat-session pichat-session-selection
+                            pichat-session-independent pichat-session-switch)))
+          ;; Loading the adapter, with Embark loaded too, registers nothing.
+          (dolist (category categories)
+            (should-not (alist-get category embark-keymap-alist)))
+          (should-not (alist-get 'pichat-consult-load-session
+                                 embark-around-action-hooks))
+          (pichat-consult-embark-setup)
+          (pichat-consult-embark-setup)
+          (dolist (category categories)
+            (should (keymapp (symbol-value (alist-get category embark-keymap-alist))))
+            (should (= 1 (seq-count (lambda (entry) (eq (car entry) category))
+                                    embark-keymap-alist)))))
+        (should (equal (list #'pichat-consult--embark-session-action)
+                       (alist-get 'pichat-consult-load-session
+                                  embark-around-action-hooks)))
         (should (eq #'pichat-consult-select-session
                     (lookup-key pichat-consult-session-selection-action-map
                                 (kbd "RET"))))
@@ -130,7 +145,8 @@
          (project '(:kind project :cwd "/fixture/project"))
          (selection-function (lambda (_file _cwd)))
          calls (project-requests 0) (project-selections 0))
-    (cl-letf (((symbol-function 'pichat-consult-available-p) (lambda () t))
+    (cl-letf (((symbol-value 'pichat-sessions-use-consult) t)
+              ((symbol-function 'pichat-consult-available-p) (lambda () t))
               ((symbol-function 'pichat-archive-capability-current-p)
                (lambda (value) (eq value capability)))
               ((symbol-function 'pichat-archive-request)
@@ -1113,10 +1129,14 @@
          (opaque (pichat-consult--target candidate))
          (target (list :type 'pichat-session :target candidate))
          received)
-    (cl-letf (((symbol-function 'pichat-consult-show-relations)
+    (cl-letf (((symbol-value 'embark-keymap-alist) embark-keymap-alist)
+              ((symbol-value 'embark-around-action-hooks)
+               (copy-tree embark-around-action-hooks))
+              ((symbol-function 'pichat-consult-show-relations)
                (lambda (value)
                  (interactive "sSession: ")
                  (setq received value))))
+      (pichat-consult-embark-setup)
       (embark--run-around-action-hooks
        'pichat-consult-show-relations target t)
       (should (eq opaque received))
@@ -1556,7 +1576,8 @@
 (ert-deftest pichat-sessions-related-browser-discovers-for-active-persisted-source ()
   (let ((session (pichat-session-make :id "current" :session-file "/current"))
         success failure opened messages)
-    (cl-letf (((symbol-function 'pichat-consult-available-p) (lambda () t))
+    (cl-letf (((symbol-value 'pichat-sessions-use-consult) t)
+              ((symbol-function 'pichat-consult-available-p) (lambda () t))
               ((symbol-function 'pichat-session-current)
                (lambda (&optional _session) session))
               ((symbol-function 'pichat-archive-discover)
@@ -1578,7 +1599,8 @@
                 (lookup-key pichat-chat-mode-map (kbd "C-c C-r"))))))
 
 (ert-deftest pichat-sessions-related-browser-requires-persisted-identity ()
-  (cl-letf (((symbol-function 'pichat-consult-available-p) (lambda () t)))
+  (cl-letf (((symbol-value 'pichat-sessions-use-consult) t)
+              ((symbol-function 'pichat-consult-available-p) (lambda () t)))
     (dolist (session (list nil
                            (pichat-session-make :id nil :session-file "/source")
                            (pichat-session-make :id "current" :session-file nil)))
@@ -1596,6 +1618,7 @@
               ((symbol-function 'require)
                (lambda (feature &optional _filename _noerror)
                  (setq required t required-feature feature)))
+              ((symbol-value 'pichat-sessions-use-consult) t)
               ((symbol-function 'pichat-consult-available-p) (lambda () t))
               ((symbol-function 'pichat-session-current) (lambda (&optional _s) nil))
               ((symbol-function 'pichat-archive-discover)
@@ -1610,9 +1633,25 @@
     (should-not discovered-session)
     (should-not basic)))
 
+(ert-deftest pichat-sessions-browser-uses-basic-picker-until-consult-is-enabled ()
+  (let (loaded discovered basic)
+    (cl-letf (((symbol-value 'pichat-sessions-use-consult) nil)
+              ((symbol-function 'pichat-sessions--consult-usable-p)
+               (lambda () (setq loaded t)))
+              ((symbol-function 'pichat-session-current) (lambda (&optional _s) nil))
+              ((symbol-function 'pichat-archive-discover)
+               (lambda (&rest _args) (setq discovered t)))
+              ((symbol-function 'pichat-sessions-browse-files-basic)
+               (lambda () (setq basic t))))
+      (pichat-sessions-switch-files))
+    (should basic)
+    (should-not loaded)
+    (should-not discovered)))
+
 (ert-deftest pichat-sessions-browser-prefix-and-availability-use-basic-picker ()
   (let (discover basic)
-    (cl-letf (((symbol-function 'pichat-consult-available-p) (lambda () t))
+    (cl-letf (((symbol-value 'pichat-sessions-use-consult) t)
+              ((symbol-function 'pichat-consult-available-p) (lambda () t))
               ((symbol-function 'pichat-archive-discover)
                (lambda (&rest _args) (setq discover t)))
               ((symbol-function 'pichat-sessions-browse-files-basic)
@@ -1629,7 +1668,8 @@
 
 (ert-deftest pichat-sessions-browser-discovery-continues-exactly-once ()
   (let ((session (pichat-session-make)) archive basic success failure)
-    (cl-letf (((symbol-function 'pichat-consult-available-p) (lambda () t))
+    (cl-letf (((symbol-value 'pichat-sessions-use-consult) t)
+              ((symbol-function 'pichat-consult-available-p) (lambda () t))
               ((symbol-function 'pichat-session-current) (lambda (&optional _s) session))
               ((symbol-function 'pichat-archive-discover)
                (lambda (_session _buffer ok unavailable)
@@ -1666,7 +1706,8 @@
          (owner-scope '("project:/owner/" "/owner/" "owner@test"))
          (display-function #'ignore)
          discover-buffer success unavailable consult-call selection opened basic)
-    (cl-letf (((symbol-function 'pichat-consult-available-p) (lambda () t))
+    (cl-letf (((symbol-value 'pichat-sessions-use-consult) t)
+              ((symbol-function 'pichat-consult-available-p) (lambda () t))
               ((symbol-function 'pichat-archive-discover)
                (lambda (owner buffer ok fallback)
                  (should (eq session owner))
@@ -1703,7 +1744,8 @@
 
 (ert-deftest pichat-independent-browser-archive-failure-falls-back-once ()
   (let (success unavailable opened consult)
-    (cl-letf (((symbol-function 'pichat-consult-available-p) (lambda () t))
+    (cl-letf (((symbol-value 'pichat-sessions-use-consult) t)
+              ((symbol-function 'pichat-consult-available-p) (lambda () t))
               ((symbol-function 'pichat-archive-discover)
                (lambda (_owner _buffer ok fallback)
                  (setq success ok unavailable fallback)))
@@ -1724,7 +1766,8 @@
          (other (pichat-session-make))
          (pichat-current-session other)
          browse-buffer selection jump switched listed)
-    (cl-letf (((symbol-function 'pichat-consult-available-p) (lambda () t))
+    (cl-letf (((symbol-value 'pichat-sessions-use-consult) t)
+              ((symbol-function 'pichat-consult-available-p) (lambda () t))
               ((symbol-function 'pichat-session-current)
                (lambda (&optional _session) session))
               ((symbol-function 'pichat-archive-discover)
@@ -1754,7 +1797,8 @@
 
 (ert-deftest pichat-sessions-browser-no-live-session-falls-back-without-starting-pi ()
   (let (basic started)
-    (cl-letf (((symbol-function 'pichat-consult-available-p) (lambda () t))
+    (cl-letf (((symbol-value 'pichat-sessions-use-consult) t)
+              ((symbol-function 'pichat-consult-available-p) (lambda () t))
               ((symbol-function 'pichat-session-current) (lambda (&optional _s) nil))
               ((symbol-function 'pichat-start-session)
                (lambda (&rest _args) (setq started t)))

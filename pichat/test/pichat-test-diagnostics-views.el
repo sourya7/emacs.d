@@ -295,10 +295,10 @@
                 (should-error (funcall action) :type 'user-error))))
         (when (buffer-live-p report) (kill-buffer report))))))
 
-(ert-deftest pichat-diagnostics-reload-retires-raw-view-without-losing-report-or-records ()
+(ert-deftest pichat-diagnostics-reload-changes-no-buffers-report-or-records ()
   (pichat-test-with-clean-state
     (let* ((session (pichat-register-session (pichat-session-make :state 'stopped)))
-           (legacy (generate-new-buffer " *legacy-raw-diagnostics*"))
+           (other (generate-new-buffer " *other-diagnostics-view*"))
            (source (locate-library "pichat-chat-diagnostics.el"))
            report records)
       (unwind-protect
@@ -306,27 +306,14 @@
             (pichat-chat-diagnostics-record session :origin 'rpc-response :message "retained")
             (setq report (pichat-show-diagnostics session)
                   records (copy-tree (pichat-session-diagnostics session)))
-            ;; Simulate definitions/buffers left by the previous package version.
-            (with-current-buffer legacy (setq major-mode 'pichat-transport-diagnostics-mode))
-            (dolist (symbol '(pichat-show-transport-diagnostics pichat-diagnostics-show-raw
-                              pichat-diagnostics-setup pichat-transport-diagnostics-mode))
-              (fset symbol #'ignore))
-            (set 'pichat-transport-diagnostics-mode-map (make-sparse-keymap))
-            (define-key pichat-diagnostics-mode-map (kbd "r") 'pichat-diagnostics-show-raw)
-            (define-key pichat-diagnostics-mode-map (kbd "s") 'pichat-diagnostics-setup)
+            (with-current-buffer other (pichat-view-mode))
             (load source nil t)
-            (should-not (buffer-live-p legacy))
-            (dolist (symbol '(pichat-show-transport-diagnostics pichat-diagnostics-show-raw
-                              pichat-diagnostics-setup pichat-transport-diagnostics-mode))
-              (should-not (fboundp symbol)))
-            (should-not (boundp 'pichat-transport-diagnostics-mode-map))
+            (should (buffer-live-p other))
             (with-current-buffer report
               (should (eq report (pichat-show-diagnostics)))
-              (should (eq session pichat-diagnostics--owner))
-              (dolist (key '("r" "s"))
-                (should (memq (key-binding (kbd key)) '(nil undefined)))))
+              (should (eq session pichat-diagnostics--owner)))
             (should (equal records (pichat-session-diagnostics session))))
-        (when (buffer-live-p legacy) (kill-buffer legacy))
+        (when (buffer-live-p other) (kill-buffer other))
         (when (buffer-live-p report) (kill-buffer report))))))
 
 (ert-deftest pichat-diagnostics-mode-help-owns-actions-not-report-legends ()

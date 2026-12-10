@@ -102,24 +102,6 @@ command is not safe."
     map)
   "Native bindings for the cached runtime troubleshooting report.")
 
-;; `defvar' keeps maps on source reload.  Remove the former navigation keys
-;; without replacing the map (personal menus may already extend it).
-(define-key pichat-diagnostics-mode-map (kbd "r") nil)
-(define-key pichat-diagnostics-mode-map (kbd "s") nil)
-
-;; A source reload must not leave a second inspector or callable legacy entry
-;; points behind.  Raw buffers are disposable snapshots, not collector storage.
-(dolist (buffer (buffer-list))
-  (when (eq (buffer-local-value 'major-mode buffer)
-            'pichat-transport-diagnostics-mode)
-    (kill-buffer buffer)))
-(dolist (command '(pichat-show-transport-diagnostics
-                   pichat-diagnostics-show-raw pichat-diagnostics-setup
-                   pichat-transport-diagnostics-mode))
-  (fmakunbound command))
-(makunbound 'pichat-transport-diagnostics-mode-map)
-(put 'pichat-transport-diagnostics-mode 'derived-mode-parent nil)
-
 (define-derived-mode pichat-diagnostics-mode pichat-view-mode "PiChat-Diagnostics"
   "Read-only cached diagnostics owned by one PiChat runtime.
 Evidence may contain credentials, paths and prompts; review before sharing.

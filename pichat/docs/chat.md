@@ -115,8 +115,9 @@ or exit Emacs. Nothing held is ever sent to a different Pi session.
   sets how much: `summary`, `args` or `output`. Inline arguments and output
   are cut at `pichat-chat-max-tool-args-chars` (300) and
   `pichat-chat-max-tool-output-chars` (4000).
-- **Assistant prose** keeps its Markdown source, with Markdown faces when
-  `markdown-mode` is installed (`pichat-chat-render-markdown`).
+- **Assistant prose** keeps its Markdown source. For Markdown faces,
+  install `markdown-mode` and set `pichat-chat-render-markdown` to `t`;
+  chats opened afterwards use them.
 
 Fold choices you make survive redisplay but reset when the runtime loads
 another Pi session. Options apply on the next redisplay; `C-c C-v` repaints at

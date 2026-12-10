@@ -575,6 +575,12 @@ sending it.
                 "  " (:eval (pichat-chat--mode-line-status))))
   (add-hook 'before-change-functions #'pichat-chat--before-change nil t)
   (add-hook 'after-change-functions #'pichat-chat--after-change-style-input nil t)
+  (add-hook 'window-size-change-functions
+            #'pichat-chat--resize-user-disclosures nil t)
+  (add-hook 'window-configuration-change-hook
+            #'pichat-chat--resize-user-disclosures nil t)
+  (add-hook 'pichat-diagnostics-section-functions
+            #'pichat-chat--diagnostic-sections 10)
   (when pichat-chat-render-markdown
     (pichat-chat-markdown-mode 1)))
 
@@ -2360,18 +2366,15 @@ LIVE-P marks the blocks as provisional."
      (marker-position pichat-chat--live-end)
      pichat-chat--source-generation)))
 
-(defun pichat-chat--resize-user-disclosures (&optional _frame)
-  "Recompute disclosures only when the narrowest displayed width changes."
-  (dolist (buffer (buffer-list))
-    (with-current-buffer buffer
-      (when (derived-mode-p 'pichat-chat-mode)
-        (let ((window (pichat-disclosure-window)))
-          (unless (equal (and window (window-body-width window))
-                         pichat-chat-user-ui--width)
-            (pichat-chat--refresh-user-disclosures)))))))
-
-(add-hook 'window-size-change-functions #'pichat-chat--resize-user-disclosures)
-(add-hook 'window-configuration-change-hook #'pichat-chat--resize-user-disclosures)
+(defun pichat-chat--resize-user-disclosures (&optional _window)
+  "Recompute disclosures only when the narrowest displayed width changes.
+The chat mode runs this buffer-locally from the window change hooks, with
+the chat buffer current."
+  (when (derived-mode-p 'pichat-chat-mode)
+    (let ((window (pichat-disclosure-window)))
+      (unless (equal (and window (window-body-width window))
+                     pichat-chat-user-ui--width)
+        (pichat-chat--refresh-user-disclosures)))))
 
 (defun pichat-chat--projection-snapshot ()
   "Capture buffer and projection state for transactional rollback."
@@ -4197,8 +4200,6 @@ This never invokes Pi RPC or reproduces a Pi container/SSH transport."
        (when (pichat-live-draft-p pichat-chat--live-draft)
          (list (cons "Live tail"
                      (pichat-live-draft-diagnostics pichat-chat--live-draft))))))))
-
-(add-hook 'pichat-diagnostics-section-functions #'pichat-chat--diagnostic-sections)
 
 (defun pichat-chat--compatibility-diagnostics-text (transcript)
   "Return bounded status text for TRANSCRIPT compatibility diagnostics."

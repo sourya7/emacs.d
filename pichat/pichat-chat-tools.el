@@ -142,16 +142,6 @@ Settled messages come first; LIVE marks those of the reply in progress."
 
 ;;; Tool definitions
 
-(defvar pichat-chat-tools--definitions nil
-  "Registered Chats tool definitions, in definition order.")
-
-(defun pichat-chat-tools-register ()
-  "Register the Chats tool group again, for example after a registry reset.
-Registration lists the tools in the Tools picker; it exposes nothing."
-  (interactive)
-  (mapc #'pichat-tools-register pichat-chat-tools--definitions)
-  (mapcar #'pichat-tool-name pichat-chat-tools--definitions))
-
 (pichat-define-tool pichat_chats_list
     (:group "Chats" :label "List chats"
      :description "List PiChat's open chats (runtimes): runtime ID, name, directory, state, whether it waits for user input, model, and the latest job run ID for chats that ran a job."
@@ -170,9 +160,20 @@ Registration lists the tools in the Tools picker; it exposes nothing."
                   :additionalProperties :json-false))
   (pichat-chat-tools-read params))
 
-(setq pichat-chat-tools--definitions
-      (mapcar (lambda (name) (gethash name pichat-tools-registry))
-              '("pichat_chats_list" "pichat_chat_read")))
+(defconst pichat-chat-tools--definitions
+  (mapcar (lambda (name) (gethash name pichat-tools-registry))
+          '("pichat_chats_list" "pichat_chat_read"))
+  "The Chats tool definitions, in definition order.
+Loading this file defines them in `pichat-tools-registry', which lists them
+in the Tools list; a runtime exposes a tool only when its selection names
+it.")
+
+(defun pichat-chat-tools-register ()
+  "Register the Chats tool group again, for example after a registry reset.
+Registration lists the tools in the Tools picker; it exposes nothing."
+  (interactive)
+  (mapc #'pichat-tools-register pichat-chat-tools--definitions)
+  (mapcar #'pichat-tool-name pichat-chat-tools--definitions))
 
 (provide 'pichat-chat-tools)
 ;;; pichat-chat-tools.el ends here

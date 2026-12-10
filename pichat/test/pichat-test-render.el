@@ -33,7 +33,7 @@
                         (eq pichat-chat-activity-group-display 'collapsed)
                         (= pichat-chat-max-tool-args-chars 300)
                         (= pichat-chat-max-tool-output-chars 4000)
-                        pichat-chat-render-markdown
+                        (not pichat-chat-render-markdown)
                         (stringp pichat-chat-tool-truncation-notice-format))
              (error "Cold display options or load boundary changed"))
            (dolist (face '(pichat-user-block-face pichat-input-block-face

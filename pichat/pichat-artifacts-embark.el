@@ -1,6 +1,8 @@
 ;;; pichat-artifacts-embark.el --- Optional typed artifact actions -*- lexical-binding: t; -*-
 ;;; Commentary:
-;; Load after Embark.  Actions take captured strings, never reread point.
+;; Embark targets and actions for code blocks, links, tables and LaTeX in
+;; chats.  `pichat-artifacts-embark-setup' adds them to Embark; loading this
+;; file does not.  Actions take captured strings, never reread point.
 ;;; Code:
 (require 'pichat-chat-artifacts)
 (require 'pichat-artifact-runner)
@@ -11,6 +13,7 @@
 
 (defvar embark-keymap-alist)
 (defvar embark-default-action-overrides)
+(defvar embark-target-finders)
 (declare-function markdown-get-lang-mode "markdown-mode" (lang))
 (declare-function markdown-mode "markdown-mode" ())
 (declare-function markdown-table-at-point-p "markdown-mode" ())
@@ -192,7 +195,12 @@ Only the private preview buffer is changed; the captured source stays exact."
   "c" #'pichat-artifacts-embark-copy-source
   "p" #'pichat-artifacts-embark-preview)
 
-(with-eval-after-load 'embark
+(defun pichat-artifacts-embark-setup ()
+  "Offer PiChat artifact actions through Embark.
+Add the artifact target finder, the action maps and the default action
+to Embark.  Loading this file does not; call this once Embark is loaded.
+Calling it again changes nothing."
+  (require 'embark)
   (dolist (pair '((pichat-code-block . pichat-code-block-map)
                   (pichat-link . pichat-link-map)
                   (pichat-table . pichat-table-map)
@@ -201,5 +209,6 @@ Only the private preview buffer is changed; the captured source stays exact."
   (add-to-list 'embark-default-action-overrides
                '(pichat-code-block . pichat-artifacts-embark-copy-body))
   (add-hook 'embark-target-finders #'pichat-artifacts-embark-target))
+
 (provide 'pichat-artifacts-embark)
 ;;; pichat-artifacts-embark.el ends here

@@ -28,7 +28,9 @@
 (define-derived-mode pichat-job-definition-ui-mode pichat-view-mode "PiChat-Job-Files"
   "Read authored job files; importing and running are separate operations."
   (setq-local revert-buffer-function
-              (lambda (&rest _) (pichat-job-definition-ui-refresh))))
+              (lambda (&rest _) (pichat-job-definition-ui-refresh)))
+  (add-hook 'window-size-change-functions
+            #'pichat-job-definition-ui--resize nil t))
 
 (define-derived-mode pichat-job-definition-diagnostics-mode
   pichat-job-definition-ui-mode "PiChat Job File Diagnostics"
@@ -53,7 +55,9 @@ Only Save writes the saved job.  Run and timing are separate actions."
   (setq-local mode-line-format '("%e" mode-line-front-space "PiChat Job Files  "
                                 mode-line-process mode-line-end-spaces))
   (setq-local revert-buffer-function
-              (lambda (&rest _) (pichat-job-definition-ui-refresh))))
+              (lambda (&rest _) (pichat-job-definition-ui-refresh)))
+  (add-hook 'window-size-change-functions
+            #'pichat-job-definition-ui--resize nil t))
 
 (defun pichat-job-definition-ui--buffer (title &optional mode)
   "Make a fresh owned view named TITLE, using MODE when supplied."
@@ -130,14 +134,13 @@ Only Save writes the saved job.  Run and timing are separate actions."
           pichat-job-definition-ui--diagnostics (plist-get scan :diagnostics))
     (pichat-job-definition-ui--render-discovery)))
 
-(defun pichat-job-definition-ui--resize (frame)
-  "Adapt visible file tables on FRAME using cached discovery only."
-  (dolist (window (window-list frame 'no-minibuffer))
-    (with-current-buffer (window-buffer window)
-      (when (and (derived-mode-p 'pichat-job-definitions-mode)
-                 pichat-job-definition-ui--roots)
-        (pichat-job-definition-ui--render-discovery)))))
-(add-hook 'window-size-change-functions #'pichat-job-definition-ui--resize)
+(defun pichat-job-definition-ui--resize (_window)
+  "Adapt this file table to its new window width, using cached discovery only.
+The file list runs this buffer-locally from `window-size-change-functions',
+with the list's buffer current."
+  (when (and (derived-mode-p 'pichat-job-definitions-mode)
+             pichat-job-definition-ui--roots)
+    (pichat-job-definition-ui--render-discovery)))
 
 (defun pichat-job-definition-ui--render-diagnostics ()
   "Redraw this inspector's cached file diagnostics without discovery."
@@ -212,6 +215,7 @@ opens the job store, resolves execution settings or initializes the executor."
 (defun pichat-job-definition-ui--show (session)
   "Show SESSION in the same menu, without preparing or recapturing."
   (when (pichat-job-definition-ui--current-p session)
+    (add-hook 'transient-exit-hook #'pichat-job-definition-ui--abandoned)
     (with-current-buffer (plist-get session :origin)
       ;; The inspector and prefix share the buffer-owned review, not scope.
       (transient-setup 'pichat-job-definition-menu nil nil
@@ -225,17 +229,26 @@ opens the job store, resolves execution settings or initializes the executor."
                 ((buffer-live-p buffer)))
       (pichat-view-close buffer t))))
 
+(defun pichat-job-definition-ui--open-sessions ()
+  "Return the staged imports that are still open, one per origin buffer."
+  (delq nil (mapcar (lambda (buffer)
+                      (let ((session (buffer-local-value
+                                      'pichat-job-definition-ui--session buffer)))
+                        (and session (not (plist-get session :closed))
+                             (eq buffer (plist-get session :origin))
+                             session)))
+                    (buffer-list))))
+
 (defun pichat-job-definition-ui--abandoned ()
-  "Discard staged imports on explicit Transient quit, not inspection exit."
+  "Discard staged imports on explicit Transient quit, not inspection exit.
+`pichat-job-definition-ui--show' adds this to `transient-exit-hook'; it
+removes itself once no staged import is open."
   (when (memq this-command '(transient-quit-one transient-quit-all transient-quit-seq))
     ;; Transient has cleared its prefix; focus may also have moved elsewhere.
-    (dolist (buffer (buffer-list))
-      (when (buffer-live-p buffer)
-        (with-current-buffer buffer
-          (when-let* ((session pichat-job-definition-ui--session)
-                      ((eq buffer (plist-get session :origin))))
-            (pichat-job-definition-ui--close session)))))))
-(add-hook 'transient-exit-hook #'pichat-job-definition-ui--abandoned)
+    (mapc #'pichat-job-definition-ui--close
+          (pichat-job-definition-ui--open-sessions)))
+  (unless (pichat-job-definition-ui--open-sessions)
+    (remove-hook 'transient-exit-hook #'pichat-job-definition-ui--abandoned)))
 
 (defun pichat-job-definition-preview (&optional record)
   "Open a read-only import menu for cached RECORD, without store access."

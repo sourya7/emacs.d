@@ -24,6 +24,9 @@
   :custom
   (pichat-jobs-file (my/emacs-local-dir "pichat/jobs.json"))
   (pichat-approval-policy-file (my/emacs-local-dir "pichat/approvals.el"))
+  ;; Optional integrations, each turned on explicitly.
+  (pichat-chat-render-markdown t)
+  (pichat-sessions-use-consult t)
   :commands (pichat pichat-global pichat-launch pichat-session-manager
                     pichat-jobs
                     pichat-sessions-browse-files pichat-sessions-switch-files
@@ -281,10 +284,15 @@ Membership uses `pichat-chat-mode', independent of buffer names.")
   "x r" '(pichat-add-reference :which-key "Add reference")
   "x S" '(pichat-smoke-test :which-key "Smoke test"))
 
-;; Optional artifact adapter: PiChat itself has no Embark/Avy dependency.
+;; Optional Embark adapters: PiChat itself has no Embark/Avy dependency.
 (with-eval-after-load 'pichat-chat
   (require 'pichat-chat-artifacts)
-  (require 'pichat-artifacts-embark))
+  (with-eval-after-load 'embark
+    (require 'pichat-artifacts-embark)
+    (pichat-artifacts-embark-setup)))
+(with-eval-after-load 'pichat-consult
+  (with-eval-after-load 'embark
+    (pichat-consult-embark-setup)))
 
 (with-eval-after-load 'pichat
   (sharmaso/mode-keys

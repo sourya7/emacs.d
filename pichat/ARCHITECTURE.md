@@ -47,6 +47,13 @@ Rules the code keeps everywhere; a change that breaks one needs a decision.
   evidence are capped when captured, before copying; overflow fails the
   operation rather than truncating JSON. Canonical RPC transcript data is
   never capped.
+- **Inert loading.** Requiring a file only defines things. Observers start
+  with their owner: views that adapt to window width add buffer-local
+  window hooks, a menu that discards its draft on quit watches for quits
+  while it is open, and Jobs views observe the executor once one opens.
+  Optional integrations start with their option or setup function. Tool
+  modules define their tools in the registry; a runtime exposes only the
+  tools its selection names. `test/pichat-test-inert-load.el` checks this.
 - **Durable before visible.** Job evidence is written before the job store
   references it, and a job transition is committed with its successor before
   any process starts.
@@ -120,7 +127,9 @@ only; the ones meant for other packages are listed in
   failing function; no PiChat dependencies. The RPC layer runs the runtime
   hooks; the registry, chat, diagnostics and Jobs define and run their own.
   The event bus (`pichat-events.el`) is how modules subscribe to one
-  runtime's RPC events; the hooks are the documented events for others.
+  runtime's RPC events; it skips a failing handler and records the error
+  in the runtime's diagnostics. The hooks are the documented events for
+  others.
 - **Chat orchestration** (`pichat-chat.el`): the mode and event handling. It
   consumes the presentation modules below; they never require it or mutate
   its state implicitly. It owns source-scoped presentation tables and the
@@ -158,7 +167,7 @@ only; the ones meant for other packages are listed in
 - **Saved sessions**: `pichat-sessions.el` owns Session History and saved-file
   services. `pichat-archive.el` owns archive discovery and normalization
   without Consult; `pichat-consult.el` consumes only normalized records and
-  loads on demand.
+  loads on demand once `pichat-sessions-use-consult` is set.
 - **Launch**: launch and reconfiguration UI live in `pichat.el` and
   `pichat-reconfigure.el`.
 - **Jobs**:
@@ -179,4 +188,8 @@ only; the ones meant for other packages are listed in
     `pichat-job-definition-ui.el`: authored job files, their import into
     the job store and its review, rendered like Jobs reports.
 - **Optional integrations** (`pichat-evil.el`, `pichat-consult.el`,
-  `pichat-artifacts-embark.el`) load only with their dependency.
+  `pichat-artifacts-embark.el`) load only with their dependency and change
+  nothing until enabled: `pichat-evil-setup`,
+  `pichat-sessions-use-consult` with `pichat-consult-embark-setup`, and
+  `pichat-artifacts-embark-setup`. Markdown faces in chats need
+  `pichat-chat-render-markdown`.

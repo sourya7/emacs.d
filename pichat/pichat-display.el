@@ -45,9 +45,11 @@ this policy without changing individual tool display state."
   :type 'integer
   :group 'pichat)
 
-(defcustom pichat-chat-render-markdown t
+(defcustom pichat-chat-render-markdown nil
   "When non-nil, fontify completed assistant prose as Markdown.
-This uses `markdown-mode' when available, but PiChat still works without it."
+This needs the optional `markdown-mode' package; without it, or while
+this is nil, prose stays plain text.  New chats and transcript previews
+read it.  Rendered response views use `markdown-mode' whatever this is."
   :type 'boolean
   :group 'pichat)
 

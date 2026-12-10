@@ -11,13 +11,10 @@
 
 (require 'cl-lib)
 (require 'pichat-session)
+(require 'pichat-chat-diagnostics)
 
 (defvar pichat--global-handlers (make-hash-table :test #'eq)
   "Global PiChat event handlers keyed by event symbol.")
-
-(defvar pichat-events-handler-error-function nil
-  "Optional internal reporter called with SESSION, EVENT and handler error.
-A reporter must not emit another event; errors in the reporter are ignored.")
 
 (defun pichat--event-table (session)
   "Return SESSION's event handler table, creating it when needed."
@@ -55,14 +52,19 @@ When SESSION is non-nil, unregister from SESSION's local handlers."
 
 ;;;###autoload
 (defun pichat-emit (session event &rest plist)
-  "Emit EVENT for SESSION with PLIST payload."
+  "Emit EVENT for SESSION with PLIST payload.
+A failing handler is skipped: its error is retained in SESSION's
+diagnostics, without emitting another event, and reported in the echo
+area."
   (dolist (handler (pichat--handlers-for event session))
     (condition-case err
         (funcall handler session event plist)
       (error
-       (when pichat-events-handler-error-function
+       (when session
          (ignore-errors
-           (funcall pichat-events-handler-error-function session event err)))
+           (pichat-chat-diagnostics-record
+            session :origin 'event-handler
+            :message "PiChat event consumer failed" :condition err)))
        (message "PiChat event handler failed; inspect PiChat diagnostics")))))
 
 (provide 'pichat-events)

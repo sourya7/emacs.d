@@ -4,8 +4,15 @@ Settled assistant prose contains artifacts: code blocks, links, tables and
 LaTeX. PiChat offers Embark actions on them, including running code. Terms
 follow [GLOSSARY.md](../GLOSSARY.md).
 
-This needs Embark, and Avy for hint selection. The integration is set up in
-this repository's `user/pichat.el`; the package does not require either.
+This needs Embark, and Avy for hint selection; the package requires
+neither. Turn the actions on with:
+
+```elisp
+(with-eval-after-load 'embark
+  (with-eval-after-load 'pichat-chat
+    (require 'pichat-artifacts-embark)
+    (pichat-artifacts-embark-setup)))
+```
 
 ## Selecting an artifact
 

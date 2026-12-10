@@ -267,6 +267,8 @@ browsing entries in Session History.
     (setq pichat-sessions--folded (make-hash-table :test #'equal)))
   (add-hook 'post-command-hook #'pichat-sessions--track-selection nil t)
   (add-hook 'kill-buffer-hook #'pichat-sessions--release-request-ownership nil t)
+  (add-hook 'pichat-diagnostics-section-functions
+            #'pichat-sessions--diagnostic-sections 20)
   (hl-line-mode 1))
 
 (define-derived-mode pichat-sessions-preview-mode pichat-view-mode "PiChat-Preview"
@@ -465,8 +467,6 @@ annotations line up."
                           (pichat-sessions--session-source-token session)))
           (push (cons "Session History" pichat-sessions--diagnostics) sections))))
     sections))
-
-(add-hook 'pichat-diagnostics-section-functions #'pichat-sessions--diagnostic-sections)
 
 (defun pichat-sessions--build-active-path (nodes parents leaf-id)
   "Return a cycle-safe active-path set from LEAF-ID through PARENTS.
@@ -1911,7 +1911,8 @@ row, if any, and SOURCE-SESSION identifies the runtime used to browse."
   "Select a saved session without opening or switching a runtime.
 CALLBACK receives a selection record that identifies the target.  SESSION
 supplies the runtime for archive discovery.  BASIC forces the basic
-picker; otherwise use the archive-backed Consult picker when available."
+picker; otherwise use the archive-backed Consult picker when
+`pichat-sessions-use-consult' allows it."
   (unless (functionp callback) (user-error "No selection callback"))
   (let ((buffer (current-buffer))
         (continued nil))
@@ -1959,12 +1960,27 @@ Integrations may select a project tab before opening the exact runtime."
   :type 'function
   :group 'pichat)
 
-(defun pichat-sessions--consult-available-p ()
+(defcustom pichat-sessions-use-consult nil
+  "Non-nil means browse saved sessions with the archive-backed Consult picker.
+The picker searches the archive of the runtime's Pi installation and needs
+Consult and Node.js; without them, and while this is nil, browsing uses
+built-in completion over saved session files.  Browsing related sessions
+always needs the Consult picker."
+  :type 'boolean
+  :group 'pichat)
+
+(defun pichat-sessions--consult-usable-p ()
   "Load the optional Consult integration and return non-nil when usable."
   (and (or (featurep 'pichat-consult)
            (require 'pichat-consult nil t))
        (fboundp 'pichat-consult-available-p)
        (pichat-consult-available-p)))
+
+(defun pichat-sessions--consult-available-p ()
+  "Return non-nil when saved-session browsing should use Consult.
+That is when `pichat-sessions-use-consult' is non-nil and the Consult
+integration is usable; only then is it loaded."
+  (and pichat-sessions-use-consult (pichat-sessions--consult-usable-p)))
 
 (cl-defun pichat-sessions-browse-files-independently
     (&key session owner-directory owner-scope ready error-callback
@@ -2011,12 +2027,13 @@ DISPLAY-FUNCTION to `pichat-sessions-open-file-independently'."
 ;;;###autoload
 (defun pichat-sessions-switch-files (&optional basic)
   "Search saved sessions and switch the active runtime to the selected source.
-This browser is separate from current-file Session History.  A compatible
-`pi-archive' capability from the exact active local Pi process enables rich
-Consult search.  Without a live process, `pichat-archive-standalone-source' may
-provide an explicitly trusted host-local capability.  BASIC, missing UI/runtime
-capability, or any archive availability failure uses the synchronous JSONL file
-picker.  Discovery never starts a Pi process solely for browsing."
+This browser is separate from current-file Session History.  With
+`pichat-sessions-use-consult', a compatible `pi-archive' capability from
+the exact active local Pi process enables rich Consult search.  Without a
+live process, `pichat-archive-standalone-source' may provide an explicitly
+trusted host-local capability.  BASIC, a nil option, missing UI/runtime
+capability, or any archive availability failure uses the synchronous JSONL
+file picker.  Discovery never starts a Pi process solely for browsing."
   (interactive "P")
   (when-let* ((session (pichat-session-current)))
     (pichat-backend-require-capability
@@ -2053,7 +2070,8 @@ picker.  Discovery never starts a Pi process solely for browsing."
 (defun pichat-sessions-browse-files (&optional basic)
   "Open a saved session in an independent runtime in its recorded directory.
 This browser is separate from current-file Session History.  With BASIC
-non-nil, use the built-in picker instead of archive-backed Consult.
+non-nil, use the built-in picker even when `pichat-sessions-use-consult'
+selects archive-backed Consult.
 The invoking runtime and its current source remain unchanged."
   (interactive "P")
   (pichat-sessions-browse-files-independently
@@ -2067,7 +2085,7 @@ The invoking runtime and its current source remain unchanged."
 This graph navigation is separate from the live source back/forward stacks.
 Loading a relation uses the ordinary saved-session switch transaction."
   (interactive)
-  (unless (pichat-sessions--consult-available-p)
+  (unless (pichat-sessions--consult-usable-p)
     (user-error "Related session browsing requires Consult and Node.js"))
   (let* ((session (pichat-session-current))
          (_capability

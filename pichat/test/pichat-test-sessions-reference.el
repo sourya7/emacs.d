@@ -61,7 +61,8 @@
       (should-not (featurep 'pichat-consult))
       ;; Missing Node forces the ordinary basic fallback, whether or not this
       ;; test run has Consult installed.  No provider/helper process is started.
-      (setq pichat-archive-node-program "/missing/pichat-test-node")
+      (setq pichat-archive-node-program "/missing/pichat-test-node"
+            pichat-sessions-use-consult t)
       (let ((choices 0) selected)
         (cl-letf (((symbol-function 'pichat-session-current) (lambda () nil))
                   ((symbol-function 'pichat-sessions--choose-basic-file)

@@ -4,7 +4,9 @@
 
 ;; Consult rendering and actions for normalized records supplied by
 ;; pichat-archive.  Capability discovery, protocol validation, and helper
-;; process ownership remain outside this UI module.
+;; process ownership remain outside this UI module.  Saved-session browsing
+;; uses it when `pichat-sessions-use-consult' is non-nil;
+;; `pichat-consult-embark-setup' adds its Embark actions.
 
 ;;; Code:
 
@@ -1385,7 +1387,12 @@ original Consult candidate still carries `consult--candidate'."
     map)
   "Embark actions for archive-backed `pichat-session' candidates.")
 
-(with-eval-after-load 'embark
+(defun pichat-consult-embark-setup ()
+  "Offer saved-session actions through Embark in the Consult browser.
+Add the action maps for the browser's candidate categories, and the
+selection guard around those actions, to Embark.  Loading this file does
+not; call this once Embark is loaded.  Calling it again changes nothing."
+  (require 'embark)
   (add-to-list 'embark-keymap-alist
                '(pichat-session . pichat-consult-session-action-map))
   (add-to-list 'embark-keymap-alist

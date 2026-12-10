@@ -1420,7 +1420,9 @@ chat's own synchronization) are left unanswered."
                                       ("pichat_job_run_cancel" . allow)))
         (pichat-approval-save)
         (unwind-protect
-            (progn
+            ;; Starting the chain turns delivery on; this test only counts
+            ;; finishes, so the delivery sends nothing.
+            (cl-letf (((symbol-function 'pichat-job-tools-chain-deliver) #'ignore))
               (setq chat (pichat-test-start-bridge-chat project-dir script chat-status
                                                         pichat-test-job-tools-names))
               (pichat-test-prompt-and-wait chat "run the review job")

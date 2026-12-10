@@ -393,6 +393,7 @@ so a job run can never start its own saved job."
                         (condition-case err
                             (progn
                               (pichat-job-executor-chat-run-started owner chat)
+                              (pichat-job-tools--deliver-chain-finishes)
                               (pichat-job-executor-chain-remember owner new chat))
                           (error (message "PiChat could not remember the starting chat: %s"
                                           (error-message-string err))))))))
@@ -727,14 +728,20 @@ A failed delivery is recorded, not retried."
      executor entry delivery
      (pichat-job-tools-chain-notice (pichat-job-executor-store executor) chain))))
 
+(defun pichat-job-tools--deliver-chain-finishes ()
+  "Deliver chain finishes from now on, as the first chat-started chain needs.
+Delivery stays on for the Emacs session; the executor reports only the
+chains a chat started."
+  (add-hook 'pichat-job-executor-chain-finished-functions
+            #'pichat-job-tools-chain-deliver)
+  (add-hook 'pichat-job-executor-chain-forgotten-functions
+            #'pichat-job-tools-chain-forget))
+
 (defun pichat-job-tools-chain-forget (_executor entry)
   "Stop ENTRY's delivery from waiting; its chain was forgotten.
 Run from `pichat-job-executor-chain-forgotten-functions'.  Nothing is sent."
   (when-let* ((delivery (plist-get entry :delivery)))
     (pichat-job-tools--chain-unwait delivery)))
-
-(add-hook 'pichat-job-executor-chain-finished-functions #'pichat-job-tools-chain-deliver)
-(add-hook 'pichat-job-executor-chain-forgotten-functions #'pichat-job-tools-chain-forget)
 
 ;;; Approval summaries
 
@@ -787,16 +794,6 @@ Run from `pichat-job-executor-chain-forgotten-functions'.  Nothing is sent."
      (if (and (plist-get params :kind) (null enabled)) " (saved disabled)" ""))))
 
 ;;; Tool definitions
-
-(defvar pichat-job-tools--definitions nil
-  "Registered Jobs tool definitions, in definition order.")
-
-(defun pichat-job-tools-register ()
-  "Register the Jobs tool group again, for example after a registry reset.
-Registration lists the tools in the Tools picker; it exposes nothing."
-  (interactive)
-  (mapc #'pichat-tools-register pichat-job-tools--definitions)
-  (mapcar #'pichat-tool-name pichat-job-tools--definitions))
 
 (pichat-define-tool pichat_jobs_list
     (:group "Jobs" :label "List saved jobs"
@@ -865,10 +862,21 @@ Registration lists the tools in the Tools picker; it exposes nothing."
                   :additionalProperties :json-false))
   (pichat-job-tools-run-inspect params))
 
-(setq pichat-job-tools--definitions
-      (mapcar (lambda (name) (gethash name pichat-tools-registry))
-              '("pichat_jobs_list" "pichat_job_inspect" "pichat_job_schedule"
-                "pichat_job_run_now" "pichat_job_run_cancel" "pichat_job_run_inspect")))
+(defconst pichat-job-tools--definitions
+  (mapcar (lambda (name) (gethash name pichat-tools-registry))
+          '("pichat_jobs_list" "pichat_job_inspect" "pichat_job_schedule"
+            "pichat_job_run_now" "pichat_job_run_cancel" "pichat_job_run_inspect"))
+  "The Jobs tool definitions, in definition order.
+Loading this file defines them in `pichat-tools-registry', which lists them
+in the Tools list; a runtime exposes a tool only when its selection names
+it.")
+
+(defun pichat-job-tools-register ()
+  "Register the Jobs tool group again, for example after a registry reset.
+Registration lists the tools in the Tools picker; it exposes nothing."
+  (interactive)
+  (mapc #'pichat-tools-register pichat-job-tools--definitions)
+  (mapcar #'pichat-tool-name pichat-job-tools--definitions))
 
 (provide 'pichat-job-tools)
 ;;; pichat-job-tools.el ends here

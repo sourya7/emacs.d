@@ -28,15 +28,6 @@
 
 (define-error 'pichat-rpc-invalid-record "Invalid Pi RPC record")
 
-(defun pichat-rpc--report-event-handler-error (session _event condition)
-  "Retain CONDITION from a failing event handler for SESSION without re-emitting."
-  (when session
-    (pichat-chat-diagnostics-record
-     session :origin 'event-handler :message "PiChat event consumer failed"
-     :condition condition)))
-
-(setq pichat-events-handler-error-function #'pichat-rpc--report-event-handler-error)
-
 (defcustom pichat-pi-executable "pi"
   "Pi executable used when `pichat-rpc-command' is nil."
   :type 'string

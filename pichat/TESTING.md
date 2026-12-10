@@ -22,6 +22,8 @@ repository root.
    pichat/test/run-tests.sh --full
    ```
 
+   The summary includes RPC integration tests and no unexpected results.
+
 3. To also run the optional Consult, Embark, Evil and Orderless tests, add
    `--with-optional`. It uses this configuration's Elpaca builds and fails if
    one is missing. With it, only opt-in suites should appear as skipped.
@@ -46,6 +48,9 @@ PICHAT_TEST_SSH_PI=/PATH/TO/pi \
   timeout -s USR2 -k 10s 240s pichat/test/run-ssh-tests.sh
 ```
 
+The command exits zero when ERT reports no unexpected results. Without a
+second target, the independent-connection case is skipped.
+
 - Set `PICHAT_TEST_SSH_PEER_DIRECTORY` to a writable TRAMP directory on a
   different SSH connection (a second loopback port works) to enable the
   independent-connection test.
@@ -60,7 +65,9 @@ Live UI suites run in a separate Emacs with a private
 `result.log` in that directory:
 
 ```sh
-private=$(mktemp -d)
+private=$(mktemp -d) || exit
+trap 'rm -rf -- "$private"' EXIT
+status=0
 PI_OFFLINE=1 PI_SKIP_VERSION_CHECK=1 PI_TELEMETRY=0 \
 PICHAT_UI_PRIVATE="$private/" \
   timeout -s USR2 -k 10s 600s emacs -Q -nw -L pichat -L pichat/test \
@@ -70,8 +77,15 @@ PICHAT_UI_PRIVATE="$private/" \
   --eval '(let ((stats (ert-run-tests-batch SELECTOR)))
     (with-temp-file (expand-file-name "result.log" user-emacs-directory)
       (insert (with-current-buffer "*Messages*" (buffer-string))))
-    (kill-emacs (if (> (ert-stats-completed-unexpected stats) 0) 1 0)))'
-cat "$private/result.log"; rm -rf "$private"
+    (kill-emacs (if (> (ert-stats-completed-unexpected stats) 0) 1 0)))' \
+  || status=$?
+if [ -f "$private/result.log" ]; then
+  cat "$private/result.log"
+else
+  printf '%s\n' 'No live UI test result was written' >&2
+  if [ "$status" -eq 0 ]; then status=1; fi
+fi
+exit "$status"
 ```
 
 | SUITE                            | SELECTOR                                                               | Needs                        |
@@ -90,7 +104,19 @@ cat "$private/result.log"; rm -rf "$private"
   `PICHAT_TEST_PLANS_SKILL=/PATH/TO/plans`; it uses a temporary plan.
 - For an Evil run, add the Evil and goto-chg build directories to the load
   path and, before `-l SUITE`, add
-  `--eval '(progn (require (quote evil)) (require (quote pichat-evil)) (evil-mode 1) (pichat-evil-setup))'`.
+  this argument:
+
+  ```sh
+  --eval '(progn
+    (require (quote evil))
+    (require (quote pichat-evil))
+    (evil-mode 1)
+    (pichat-evil-setup))'
+  ```
+
+A passing run exits zero and `result.log` shows the selected tests with no
+unexpected results. Check that ERT ran the intended selector and account for
+any skips.
 
 ## Mermaid with Docker
 

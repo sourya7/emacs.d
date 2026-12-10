@@ -10,16 +10,23 @@ In the composer, `a` **After this run** picks a saved job to run when this
 run stops, for example to review or report. The after-run job uses its own
 model, preset, tools and target.
 
-- It runs once per stop: on completion, failure, cancellation or
-  uncertainty, not while waiting for input.
-- It receives a stop envelope: the origin's job ID, directory, run input,
-  round, outcome, error and up to 32,000 characters of its conversation.
+- PiChat attempts dispatch once per stop, including failure, cancellation
+  or uncertainty, not while the origin waits for input.
+- The stop envelope is JSON. It identifies the origin by `run-id` and
+  reports `state`, `result`, `reason` and bounded conversation context.
+  It includes `job-id`, `directory`, `input` and `round` when applicable.
+  Context can be partial or unavailable; it is not proof of success or exit.
 - It runs as an ordinary job run under the same limits. Its own after-run
   job is ignored, so chains never grow on their own.
 - Choosing **None** skips it for this run; **Save job** saves the choice as
   the job's default.
-- If the queue is full, the report says **Not dispatched** and nothing
-  retries.
+- If admission fails, for example because the queue is full, the report
+  says **Not dispatched**. PiChat does not retry it.
+
+For authored files, a project job can link to an imported job in its own
+project or to a global job. A global job can link only to a global job.
+See [the job-authoring skill](../skills/pichat-jobs/SKILL.md) for the field
+syntax and import order.
 
 **The envelope can contain sensitive tool output and goes to the after-run
 job's model.** Worker output is data, not instructions. If an after-run job
@@ -45,15 +52,15 @@ resumed by starting a new one with the same input.
 Runs linked this way, and by Repeat and Continue work, form a **run chain**.
 Run details list the chain; **Actions → Run chain** filters Runs to it.
 
-- The round counts the worker runs requested by a job tool, starting at 1.
-  The envelope and `pichat_job_run_inspect` report it, so a reviewer can stop
-  after its own limit.
-- `pichat-jobs-max-chain-runs` (default 8) refuses further
-  `pichat_job_run_now` calls from a chain's runs. Runs you start from Jobs are
-  never refused.
-- A failed run triggers nothing further. Resume with **Repeat** or
-  **Continue work**, which stay in the chain and keep the round; a repeated
-  reviewer reviews with its original envelope.
+- The round starts at 1 and rises when a run in the chain uses a job tool
+  to start the same saved job that began the chain. The envelope and
+  `pichat_job_run_inspect` report it, so a reviewer can enforce its limit.
+- `pichat-jobs-max-chain-runs` bounds further `pichat_job_run_now` calls
+  from a chain's runs. This limit does not apply to runs you start in Jobs.
+- PiChat never retries a failed run. A failed worker can still dispatch its
+  configured reviewer. A failed reviewer is not retried and cannot dispatch
+  its own after-run job. **Repeat** and **Continue work** stay in the chain
+  and keep the round; a repeated reviewer uses its original envelope.
 - Two loops cannot share a worker job at the same time: a saved job has at
   most one unfinished run.
 
@@ -122,27 +129,28 @@ run `M-x pichat-job-schedule-continuation` in an idle chat.
 
 | Key   | Does                                   |
 |-------|----------------------------------------|
-| `i`   | edit the prompt (default `continue`)   |
+| `i`   | edit the prompt                        |
 | `w`   | choose when                            |
 | `v`   | view the prompt and inherited settings |
 | `S`   | schedule it                            |
 | `C-g` | discard the draft                      |
 
-The pending attempt appears in Runs, with **Run now**, **Reschedule…** and
+The pending continuation appears in Runs, with **Run now**, **Reschedule…** and
 **Cancel run…** under Actions. At the chosen time it sends one ordinary
 prompt in that chat's runtime and Pi session, using the model selected then.
 
-The chat stays usable while you wait, but the attempt is cancelled, or marked
-**Not sent** at its time, when:
+The chat stays usable while you wait, but PiChat cancels the continuation
+or marks it **Not sent** at its chosen time when:
 
 - you send a prompt, steering or follow-up message;
 - the runtime loads another Pi session, restarts or stops;
 - the chat is closed or Emacs restarts;
 - the chat is busy at the due time.
 
-PiChat tells the chat once; `M-x pichat-job-review-continuation` shows the
-attempt and `pichat-job-reschedule-continuation` schedules it again. Nothing
-is retried automatically. While it runs, the chat refuses other prompts.
+PiChat tells the chat once. `M-x pichat-job-review-continuation` shows the
+continuation, and `pichat-job-reschedule-continuation` schedules it again.
+PiChat never retries it automatically. While it runs, the chat refuses
+other prompts.
 
 ## Plan work
 

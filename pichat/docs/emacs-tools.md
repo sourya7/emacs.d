@@ -129,7 +129,7 @@ last run. A chain that fails, is cancelled or becomes uncertain notifies too.
   The run's Jobs details show **Chat notification: …** with the outcome.
 - It is a user-role message in the Pi session and counts as input: it
   cancels a pending scheduled continuation in that chat.
-- `pichat-jobs-max-notified-runs` (default 8) limits how many runs a chat may
+- `pichat-jobs-max-notified-runs` limits how many runs a chat may
   start between two of your messages, so a chat cannot keep going on its
   own.
 
@@ -143,8 +143,8 @@ The **Chats** group is read-only and never changes a chat or runtime.
   state, whether it waits for input, model, preset, whether its chat is open,
   its latest job run, and which is the caller. Runtime IDs last for the Emacs
   session.
-- `pichat_chat_read` returns a runtime's recent messages (default 10, at
-  most 30, each up to 1,000 characters). Messages of a reply in progress are
+- `pichat_chat_read` returns a runtime's recent messages (up to 30,
+  each up to 1,000 characters). Messages of a reply in progress are
   marked `settled: false`. Tool calls are named only; thinking and tool
   output are omitted.
 

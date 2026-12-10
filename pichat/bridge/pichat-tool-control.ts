@@ -29,7 +29,7 @@ const NAME = /^[A-Za-z0-9_-]+$/;
 const SOURCE_FIELD_LIMIT = 1024;
 const MAX_COMMANDS = 4096;
 
-// Bounded copy of Pi's sourceInfo; null when absent (older Pi) or unusable.
+// Keep bounded provenance. A missing object or path leaves the source unknown.
 function boundedSourceInfo(info: unknown) {
 	if (!info || typeof info !== "object") return null;
 	const record = info as Record<string, unknown>;

@@ -17,13 +17,12 @@ not reused until Emacs restarts.
 
 The header line shows the runtime working directory on the left and context
 window use on the right. In narrow windows the path shortens and optional
-parts drop out; context use is kept. Context use turns to a warning face above
-70% and an error face above 90%. A total labelled **Requests** counts
-accumulated requests, not context.
+parts drop out; context use is kept. Its face changes as the context fills.
+A total labelled **Requests** counts accumulated requests, not context.
 
-- `pichat-chat-header-show-directory` (default t) and
-  `pichat-chat-header-show-percentage` (default nil) hide or show parts of
-  the header. Set them globally or buffer-locally.
+- `pichat-chat-header-show-directory` and
+  `pichat-chat-header-show-percentage` hide or show parts of the header.
+  Set them globally or buffer-locally.
 - An extension's `usage` status appears beside context use when it fits.
 - To add your own header segments, see [Extending PiChat](./extending.md).
 
@@ -98,12 +97,12 @@ or exit Emacs. Nothing held is ever sent to a different Pi session.
 | `C-c C-q` | remove one pending image                                     |
 
 - `M-x pichat-chat-clear-attachments` removes all pending images.
-- `pichat-attachments-max-count` (8), `pichat-attachments-max-file-bytes`
-  (10 MiB) and `pichat-attachments-max-total-bytes` (20 MiB) bound them.
+- `pichat-attachments-max-count`, `pichat-attachments-max-file-bytes`
+  and `pichat-attachments-max-total-bytes` bound them.
 - A prompt with images and no text is refused unless
   `pichat-attachments-allow-image-only-prompts` is set.
 - Clipboard reads time out after `pichat-attachments-clipboard-timeout`
-  seconds (default 10); `C-g` cancels.
+  seconds; `C-g` cancels.
 - Pi's queue keeps only text. When you recall or abort, PiChat restores
   images only where the text matches its own copy unambiguously, and says so
   when it could not.
@@ -113,17 +112,17 @@ or exit Emacs. Nothing held is ever sent to a different Pi session.
 - **Your messages** and the prompt start each line with a `▌` bar. Their
   background comes from `pichat-user-block-face` and
   `pichat-input-block-face`, which inherit the theme's `hl-line` face.
-- **Your messages** fold after five lines; `RET`, `TAB` or a click toggles
+- **Long messages** you send fold; `RET`, `TAB` or a click toggles
   them, and `w` (Evil `g y`) copies the full text. Skill invocations show as
   a `▶ [skill] name` header that expands the same way.
 - **Thinking and tool calls** are grouped into activity groups.
-  `pichat-chat-activity-group-display` sets which are open: `collapsed`
-  (default), `latest` (the running one) or `expanded`.
+  `pichat-chat-activity-group-display` sets which are open:
+  `collapsed`, `latest` (the running one) or `expanded`.
   `pichat-chat-show-thinking` hides thinking text.
 - **Tool blocks** show a header when done. `pichat-chat-tool-default-display`
   sets how much: `summary`, `args` or `output`. Inline arguments and output
-  are cut at `pichat-chat-max-tool-args-chars` (300) and
-  `pichat-chat-max-tool-output-chars` (4000).
+  are cut at `pichat-chat-max-tool-args-chars` and
+  `pichat-chat-max-tool-output-chars`.
 - **Assistant prose** keeps its Markdown source. For Markdown faces,
   install `markdown-mode` and set `pichat-chat-render-markdown` to `t`;
   chats opened afterwards use them.
@@ -179,7 +178,7 @@ or the latest one: prose only, without thinking or tools.
   `g`, `n`, `p` and `t` refuse.
 - HTML in the answer is reduced to inert elements. Remote images are never
   fetched. Links open only for schemes in
-  `pichat-response-view-safe-link-schemes` (`https`, `http`, `mailto`).
+  `pichat-response-view-safe-link-schemes`.
 - If rendering fails, the view shows the Markdown source instead.
 
 ## Read-only transcript previews
@@ -211,7 +210,8 @@ it:
   temporary `.txt` file and its path is inserted.
 
 PiChat picks the chat in the same tab or project and asks when that is
-ambiguous; `C-u` always asks. Text over 80,000 characters asks first.
+ambiguous; `C-u` always asks. Text larger than
+`pichat-reference-snapshot-large-threshold` asks first.
 Temporary files go to Emacs's temporary directory, or `/tmp` on an SSH host;
 set `pichat-reference-temp-directory` for containers or mapped runtimes.
 PiChat does not delete these files.
@@ -219,5 +219,5 @@ PiChat does not delete these files.
 ## Closing a chat
 
 Killing a chat buffer stops its runtime when `pichat-chat-stop-session-on-kill`
-is set (the default). Messages still held ask first. A chat owned by a running
-job cannot be killed; cancel the job run instead.
+is set. Messages still held ask first. A chat owned by a running job cannot
+be killed; cancel the job run instead.

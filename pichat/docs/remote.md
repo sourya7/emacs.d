@@ -66,7 +66,7 @@ so two processes never write the same session. If it cannot confirm that,
 for example after a timeout or lost connection, the runtime stays stopped
 with its transcript read-only; retry, restore or leave it stopped from the
 launcher. Such a runtime cannot be forgotten or closed until the exit is
-confirmed. `pichat-reconfigure-shutdown-timeout` (default 5 seconds) bounds
+confirmed. `pichat-reconfigure-shutdown-timeout` bounds
 the wait.
 
 PiChat only knows about its own runtimes; it cannot stop an unrelated Pi

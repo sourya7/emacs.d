@@ -112,7 +112,7 @@ encode as JSON, so a registered tool can always be declared to Pi."
   "Define an Emacs-defined tool named NAME.
 ARGS is a plist accepting :label, :description, :parameters, :instructions,
 :mutating, :group and :approval-summary.  :group names
-the Tools picker group; it affects presentation and selection convenience,
+the Tools list group; it affects presentation and selection convenience,
 never approval.  :approval-summary is evaluated to a function (for example
 #\='my-summary) called with the call's params; it returns a short human
 description shown in the approval prompt beside the raw arguments, or nil.

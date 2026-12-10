@@ -107,7 +107,7 @@ Killing the list buffer also discards.
 **Discovery runs extension code.** To list tools, PiChat starts a temporary
 Pi process with the same target, directory, prompts and extensions, without
 saving a session. Extensions run their startup code there. Discovery times
-out after `pichat-tool-discovery-timeout` seconds (default 25).
+out after `pichat-tool-discovery-timeout` seconds.
 
 ### MCP tools
 

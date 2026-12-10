@@ -170,7 +170,7 @@ it.")
 
 (defun pichat-chat-tools-register ()
   "Register the Chats tool group again, for example after a registry reset.
-Registration lists the tools in the Tools picker; it exposes nothing."
+Registration lists the tools in the Tools list; it exposes nothing."
   (interactive)
   (mapc #'pichat-tools-register pichat-chat-tools--definitions)
   (mapcar #'pichat-tool-name pichat-chat-tools--definitions))

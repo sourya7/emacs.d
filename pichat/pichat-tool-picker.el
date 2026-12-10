@@ -238,7 +238,7 @@ This expands a (SOURCE . :all) group to the tools discovered now."
 
 (defun pichat-tool-picker-tool-sources (names draft)
   "Return (NAME . SOURCE) for each extension tool NAME as DRAFT groups it.
-DRAFT is the discovery draft the Tools picker chose NAMES from.  SOURCE
+DRAFT is the discovery draft the Tools list chose NAMES from.  SOURCE
 is the source used to group that tool when saving a preset: an added
 extension spec, a package source or a path (including `builtin:' paths).
 It is nil if the tool has no stable source, was not discovered, or

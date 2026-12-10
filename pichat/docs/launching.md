@@ -68,10 +68,18 @@ then starts a new independent runtime and loads it.
 - If another runtime already hosts that saved session, you are offered to
   open that runtime instead. PiChat cannot see Pi processes it did not start.
 
-### Display
+### Startup options
 
-Chats started from the launcher are shown by
-`pichat-launch-display-chat-function` (the current tab by default).
+`pichat-pi-extra-args` and `pichat-pi-extra-env` apply to Pi processes that
+PiChat starts. `pichat-pi-extra-env` leaves Emacs's own environment intact.
+See [Presets and tools](./presets.md#prompts) for startup prompts and
+[Remote runtimes](./remote.md) for target settings.
+
+Session History, saved-session opens, launches and pickers can take a
+moment. If you move away or enter the minibuffer, PiChat leaves your windows
+alone: the echo area names the result buffer, and deferred prompts wait for
+you to return to the buffer that requested them. For placement settings,
+see [Display](./extending.md#display).
 
 ## Reconfiguring a runtime
 
@@ -140,11 +148,9 @@ Press `C-g` to leave Actions without quitting the list.
   The preview's first line is the full name.
 - In the preview, `e` toggles between a side window and a full window, `g`
   refreshes and `q` closes. To restore the layout from before expansion,
-  press `e` again before quitting. `pichat-session-manager-preview-max-entries`
-  (24) bounds it.
+  press `e` again before quitting.
+  `pichat-session-manager-preview-max-entries` bounds the preview.
 - Stopped and failed runtimes stay listed until you forget them. Job runs
   that complete are forgotten automatically; see [Jobs](./jobs.md).
 - Closing the manager never stops a runtime.
-- `pichat-session-manager-display-chat-function` chooses the frame or tab
-  for opened chats. This repository's `user/pichat.el` shows a
-  Bufferlo-aware example.
+- See [Display](./extending.md#display) to control where chats open.

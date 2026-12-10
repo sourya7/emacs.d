@@ -100,7 +100,7 @@
           (when base-dir (list :base-dir base-dir))))
 
 (defun pichat-test-extension-tools-grouped-state (&optional extra-tools)
-  "Return a Tools picker state whose discovery reports provenance.
+  "Return a Tools list state whose discovery reports provenance.
 EXTRA-TOOLS are appended to the catalogue."
   (let ((guardrails (pichat-test-extension-tools-source
                      "npm:@pi-vault/pi-guardrails@1.2.3"
@@ -356,7 +356,7 @@ EXTRA-TOOLS are appended to the catalogue."
                                     :source (pichat-test-extension-tools-source
                                              "local" "/ext/pkg/index.ts" "/ext/pkg"))
                               (list :name "old_pi" :eligible t)))))
-    ;; The Tools picker's group key, as a preset source: the added spec,
+    ;; The Tools list's group key, as a preset source: the added spec,
     ;; package source or path; Pi built-ins by their path.  Unattributed
     ;; and undiscovered tools have none.
     (should (equal '(("pkg_a" . "npm:@probe/pkg@1") ("codemode" . "builtin:codemode")

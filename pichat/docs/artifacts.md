@@ -83,20 +83,19 @@ exit status.
 
 - Nothing is sent automatically: review the draft and send it yourself.
 - `s` needs the original chat on the same Pi session; otherwise copy with `w`.
-- Processes time out after `pichat-artifact-runner-timeout` seconds
-  (default 120).
+- Processes time out after `pichat-artifact-runner-timeout` seconds.
 
 ### Long output
 
 - The view shows up to `pichat-artifact-runner-output-limit` characters
-  (default 65,536); the report includes up to
-  `pichat-artifact-result-share-limit` (default 4,000) per section.
+  of output; the report includes up to `pichat-artifact-result-share-limit`
+  characters per section.
 - Output over either limit is also saved to a private file, whose path is in
   the report so Pi can read it: in Emacs's temporary directory, or `/tmp` on
   the SSH host. Set `pichat-artifact-runner-output-directory` for a directory
   Pi can reach in a container.
-- Saved output is capped at `pichat-artifact-runner-output-max-bytes`
-  (32 MiB); the report says when it is incomplete.
+- Saved output is capped at `pichat-artifact-runner-output-max-bytes`;
+  the report says when it is incomplete.
 - PiChat does not delete these files. Remove sensitive output yourself.
 
 ### Mermaid

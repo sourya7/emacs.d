@@ -53,18 +53,9 @@ Avoid:
 - Integration tests isolate Pi state with a temporary
   `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, project directory and
   session directory.
-- Start Pi with every source of user state disabled:
-
-  ```text
-  pi --mode rpc --no-session --offline --no-approve --no-builtin-tools \
-    --no-context-files --no-skills --no-prompt-templates --no-themes \
-    --no-extensions -e pichat/test/fixtures/fake-provider.ts \
-    --model pichat-fake/pichat-fake
-  ```
-
-  Session tests may drop `--no-session` and pass an isolated `--session-dir`.
-  Bridge suites add `pichat/bridge/pichat-bridge.ts` with another `-e`;
-  dialog and lifecycle scenarios may load `rpc-test-extension.ts`.
+- Use `pichat-test-with-integration-session` in
+  [pichat-test-support.el](./test/pichat-test-support.el). It owns the offline
+  Pi invocation and the options for isolated persistence and extra fixtures.
 - A successful `get_state` is the readiness barrier. Then disable automatic
   retry and compaction over RPC, unless the test is about them.
 - The fake provider consumes a per-test queue of scripted turns: text, tool,

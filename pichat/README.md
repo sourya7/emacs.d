@@ -33,65 +33,11 @@ a preset, model or tools, or run Pi on an SSH host, use `M-x pichat-launch`.
 
 To check that Pi starts at all, run `M-x pichat-smoke-test`.
 
-Some results take a moment: Session History, a saved session, a launched
-runtime, the model list or the saved-session picker. They open where you
-asked for them. If you have moved to another buffer or are in the minibuffer
-by then, PiChat leaves your windows alone: the echo area names the buffer that
-holds the result, and a picker waits until you return to the buffer you
-started from.
-
 ## Configuration
 
-Common options, all in the `pichat` Customize group:
-
-- `pichat-default-preset`: tools and prompts for new runtimes; see
-  [presets](./docs/presets.md).
-- `pichat-append-system-prompt`: instructions added to every runtime's system
-  prompt.
-- `pichat-pi-extra-env`: environment variables for every Pi process PiChat
-  starts, without changing Emacs's own environment:
-
-  ```elisp
-  (setq pichat-pi-extra-env '(("PI_OFFLINE" . "1") ("PI_TELEMETRY" . "0")))
-  ```
-
-- `pichat-pi-extra-args`: extra arguments for every Pi process.
-- `pichat-targets` and `pichat-project-target-alist`: run Pi over SSH; see
-  [remote runtimes](./docs/remote.md).
-- `pichat-transient-single-column-width`: PiChat menus stack their columns in
-  frames narrower than this. Set it to 0 to use Transient's own column
-  setting at every width. When menu navigation is enabled, `<down>` and
-  `<up>` stop at the menu boundaries instead of wrapping.
-
-### Evil
-
-PiChat does not depend on Evil. To start chats in Insert state and leave
-read-only views in Emacs state:
-
-```elisp
-(with-eval-after-load 'evil
-  (evil-set-initial-state 'pichat-chat-mode 'insert)
-  (evil-set-initial-state 'pichat-chat-compose-mode 'insert)
-  (evil-set-initial-state 'pichat-view-mode 'emacs))
-```
-
-`pichat-view-mode` is the parent of all PiChat read-only views. For Normal
-state bindings in those views instead, load the optional layer:
-
-```elisp
-(with-eval-after-load 'pichat
-  (require 'pichat-evil)
-  (pichat-evil-setup))
-```
-
-The layer keeps Vim motion and search keys. Where a native key would shadow
-one, it moves under `g` or `z`: `g y` copies, `g r` refreshes, `g a` opens
-Actions, `z v` toggles a preview and `z a` folds. In chats, `[[`/`]]`,
-`[a`/`]a` and `[t`/`]t` move between user messages, activity groups and tool
-blocks. Each guide notes keys that differ under Evil.
-
-This repository also binds `SPC m` menus in `user/pichat.el`; they are
-personal configuration, not part of the package.
+Use `M-x customize-group RET pichat RET` to browse options. See
+[Launching runtimes](./docs/launching.md) for startup settings and
+[Extending PiChat](./docs/extending.md) for display rules and Evil setup.
 
 ## Guides
 

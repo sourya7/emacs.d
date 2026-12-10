@@ -35,13 +35,13 @@ check. Opening or refreshing it sends nothing to Pi and checks no files.
 credentials.
 
 Limits: `pichat-diagnostics-record-limit` and `pichat-rpc-event-log-limit`
-lower how many failures and events are kept (at most 20 and 512);
+bound how many failures and events are kept;
 `pichat-diagnostics-view-value-limit` cuts long values in the view.
 
 ## Notices in the chat
 
-A new failure shows a notice in the chat for 5 seconds
-(`pichat-diagnostics-notice-timeout`; nil keeps it until dismissed).
+A new failure shows a notice in the chat. `pichat-diagnostics-notice-timeout`
+controls how long it stays; nil keeps it until dismissed.
 `C-c C-0` dismisses all notices. Dismissing never deletes the record from the
 report.
 
@@ -69,11 +69,11 @@ chat buffer, and none sends RPC, starts a process or changes state.
 - `pichat-debug-runtimes` and `pichat-debug-runtime`: a plist per runtime
   with its chat, state, model, preset, Pi session, saved file and queues.
 - `pichat-debug-events RUNTIME &optional COUNT FULL TYPES`: the last COUNT
-  (10) RPC events, summarized. FULL returns them raw. Streaming updates and
+  RPC events, summarized. FULL returns them raw. Streaming updates and
   display-only extension requests are skipped unless TYPES is t or a list of
   event types.
 - `pichat-debug-tail RUNTIME &optional CHARS` and `pichat-debug-stderr`: the
-  last CHARS (2,000) characters of the chat buffer or of Pi's stderr.
+  last CHARS characters of the chat buffer or of Pi's stderr.
 - `pichat-debug-diagnostics RUNTIME`: the report's problem summaries.
 
 For the conversation itself, use `pichat-chat-tools-read`. Results can

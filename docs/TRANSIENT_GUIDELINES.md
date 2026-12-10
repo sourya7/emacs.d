@@ -98,8 +98,8 @@ state, or the menu reopening itself after every step.
   with `transient-define-group`.
 - Do not bind `q` or add a "Close" row. Transient quits with `C-g` (one level)
   and `C-q` (all levels), and reserves `q` for the menu's own domain (Magit's
-  blame menu uses it to leave blame mode). If quitting also discards a draft,
-  say so in the heading, not with a second quit key.
+  blame menu uses it to leave blame mode). Do not add a second quit key, even
+  when quitting discards a draft.
 - Every binding is visible. A key alias needed for a terminal quirk is fixed
   in one shared place, with a comment saying why.
 - Do not bind `C-c LETTER` anywhere; it is reserved for users. Entry keys

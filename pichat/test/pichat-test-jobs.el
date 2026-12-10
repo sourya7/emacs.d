@@ -4762,7 +4762,7 @@ Only an explicit replacement restores the authored value."
   (plist-get (plist-get (pichat-test-job-composer-spec scope) :configuration) :tools))
 
 (defmacro pichat-test-jobs--with-tools-pickers (callbacks shows &rest body)
-  "Run BODY collecting Tools picker CALLBACKS and counting menu SHOWS."
+  "Run BODY collecting Tools list CALLBACKS and counting menu SHOWS."
   (declare (indent 2) (debug t))
   (let ((show (make-symbol "show")))
     `(let ((,show (symbol-function 'pichat-job--settings-show)))

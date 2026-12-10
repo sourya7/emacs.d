@@ -33,9 +33,8 @@ export default function (pi: ExtensionAPI) {
 		return Type.Any();
 	}
 
-	// Pi 1.5.1 RPC `ui.editor` ignores options, so an aborted turn would wait
-	// for Emacs forever.  Stop waiting on abort; Emacs withdraws the queued
-	// approval when the turn settles and never runs the tool.
+	// RPC ui.editor can stay pending after a turn aborts.  Stop waiting;
+	// Emacs withdraws queued approval when the turn settles.
 	function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
 		if (!signal) return promise;
 		if (signal.aborted) return Promise.reject(new Error("Aborted before Emacs answered"));
@@ -129,12 +128,8 @@ export default function (pi: ExtensionAPI) {
 		const nonPichatActiveTools = pi.getActiveTools().filter((name) => !registeredTools.has(name));
 		const activeTools = [...new Set([...nonPichatActiveTools, ...nextNames])];
 		pi.setActiveTools(activeTools);
-		// Pi 0.86 snapshots the structured prompt options before running
-		// before_agent_start handlers.  Updating only the live active-tool set can
-		// therefore leave this turn's provider tool list at the old snapshot.
-		// Mutating the documented per-turn options keeps the prompt declaration
-		// and executable tool loadout synchronized; older Pi releases still use
-		// setActiveTools above.
+		// The prompt options can already hold a tool snapshot at this point.
+		// Update it when present so this turn advertises the executable tools.
 		if (systemPromptOptions) systemPromptOptions.selectedTools = activeTools;
 		ctx.ui.setStatus(STATUS_KEY, `synchronized:${tools.length}`);
 	}

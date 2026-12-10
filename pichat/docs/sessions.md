@@ -121,7 +121,7 @@ trusted `pi-archive` extension directory for read-only search. While
 compatible archive, PiChat uses the basic picker. Browsing related sessions
 (`C-c C-r` in a chat) uses Consult whatever the option says.
 
-Archive queries time out after `pichat-archive-query-timeout` seconds (15)
+Archive queries time out after `pichat-archive-query-timeout` seconds
 and return at most `pichat-consult-session-search-limit` sessions, hidden
 job-run sessions included.
 

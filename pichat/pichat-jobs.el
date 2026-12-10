@@ -2746,8 +2746,7 @@ Empty input removes it.  Jobs that take run input cannot be scheduled."
 (transient-define-prefix pichat-job-edit-menu ()
   "Compose a job, repeat, continuation, or scheduled prompt.
 Only explicit final actions save, run or schedule work.  Inspection shows
-full instructions and captured execution settings.  Quitting discards the
-composer draft, not the originating chat draft or attachments.
+full instructions and captured execution settings.
 
 Repeat uses captured settings and may repeat changes or external actions;
 previous effects are not undone.  Continue work starts a fresh Pi session
@@ -2757,11 +2756,10 @@ Context-specific capture or incomplete-context warnings appear in the menu.
 Schedule targets only the captured live conversation, with inherited,
 read-only execution settings.  Emacs and that chat/runtime must stay alive;
 intervening work invalidates the scheduled continuation.  Sleep may delay
-delivery, and
-quota availability is not checked.  See `pichat-job-schedule-continuation'."
+delivery, and quota availability is not checked.
+See `pichat-job-schedule-continuation'."
   :class pichat-job--composer-prefix
-  [:description (lambda () (concat (pichat-job--composer-heading)
-                                   "\nQuitting discards the composer draft"))
+  [:description (lambda () (pichat-job--composer-heading))
    ["Job"
     ("n" pichat-job-edit-name :description (lambda () (pichat-job--edit-description 'name))
      :if-not pichat-job--composer-fixed-source-p)

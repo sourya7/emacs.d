@@ -218,7 +218,7 @@ The current selection is the default.  This stages timing only."
   "Name the job whose schedule is being edited."
   (let* ((job (plist-get (transient-scope) :original))
          (title (pichat-jobs--display (plist-get (plist-get job :spec) :title))))
-    (pichat-transient-fill (concat "Schedule · " title "\nQuitting discards changes"))))
+    (pichat-transient-fill (concat "Schedule · " title))))
 
 (transient-define-prefix pichat-job-schedule-menu ()
   "Edit when a saved job is scheduled to run."

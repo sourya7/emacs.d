@@ -7,16 +7,13 @@ follow [GLOSSARY.md](./GLOSSARY.md); user-facing behavior is in
 
 ## Sources of truth
 
-- **Settled transcript**: Pi's persisted active-branch entries. After the
-  agent settles, an incremental `get_entries` sync builds and checks a new
-  canonical transcript, then replaces the canonical region and clears the
-  live tail. A failed sync keeps the visible live result and shows a
-  not-synchronized status.
-- **Live transcript**: RPC events feed a live draft scoped to one process
-  generation while the agent runs. Updates are coalesced; final messages
-  flush at once. Live edits never enter prompt undo history.
-- **Source rebinding** invalidates caches, requests, timers and callbacks
-  before new state is accepted.
+- **Runtime identity and preference**: the registry in `pichat.el` owns
+  retained runtimes and the preferred runtime for each scope. A chat or
+  manager row is a view, not the registry.
+- **Settled transcript**: Pi's active-branch entries, interpreted by
+  `pichat-pi.el`. `pichat-transcript.el` holds the synchronized canonical
+  transcript separately from the provisional live tail. A failed sync must
+  not replace the canonical transcript or erase the visible live result.
 - **Jobs**: the job store (`pichat-jobs-file`) owns definitions, runs and
   schedules. Live authority over a runtime lasts only for the Emacs session;
   stored provenance is not authorization to reconnect.
@@ -52,8 +49,7 @@ Rules the code keeps everywhere; a change that breaks one needs a decision.
   window hooks, a menu that discards its draft on quit watches for quits
   while it is open, and Jobs views observe the executor once one opens.
   Optional integrations start with their option or setup function. Tool
-  modules define their tools in the registry; a runtime exposes only the
-  tools its selection names. `test/pichat-test-inert-load.el` checks this.
+  registration makes tools selectable, not exposed to every runtime.
 - **Delayed results stay in their owner.** A result that arrives after the
   command that asked for it (a Pi reply, a model list, a finished process)
   changes windows or prompts only while the user is still in the buffer
@@ -67,16 +63,15 @@ Rules the code keeps everywhere; a change that breaks one needs a decision.
 
 ## Persistent state
 
-- `pichat-jobs-file`: versioned JSON, replaced atomically, mode 0600, with a
-  foreign-change check instead of a lock. 16 MiB limit.
-- `<pichat-jobs-file>.evidence/`: content-addressed run evidence (exact
-  answer, run-end leaf, structured active-branch entries), 8 MiB per run.
-  Older Markdown-only evidence stays readable.
+- Jobs definitions, run records and timing live in the versioned job
+  store. `pichat-job-core.el` owns atomic writes and refuses foreign
+  changes. Run records refer to separately stored, content-addressed
+  evidence; see [Jobs storage](./docs/jobs.md#storage).
 - `pichat-approval-policy-file`: Always allow and deny rules.
 - `pichat-saved-presets` and `pichat-recent-extensions`: Custom variables,
   written only for that variable and refused when `custom-file` changed.
-- Everything else (runtimes, recoverable submissions, notices, aliases,
-  chain notifications) lives only in memory.
+- Runtime records, recoverable submissions, notices, aliases and chain
+  notifications live only in memory.
 
 ## Chat buffer regions
 
@@ -167,16 +162,31 @@ only; the ones meant for other packages are listed in
     source-scoped cache.
   - `pichat-completion.el`: minibuffer completion categories and history
     variables shared by the domain readers; no PiChat dependencies.
-- **Diagnostics**: `pichat-diagnostic.el` is a pure record vocabulary;
-  domain modules supply sections; `pichat-chat-diagnostics.el` owns
-  classification and the report; `pichat-chat-notices.el` owns notice
-  acknowledgment.
+- **Diagnostics**: `pichat-diagnostic.el` defines records. Domain modules
+  retain evidence; `pichat-chat-diagnostics.el` classifies and assembles it.
+  `pichat-diagnostics-report.el` presents a snapshot without probing Pi or
+  keeping a second record store. `pichat-chat-notices.el` owns notice
+  acknowledgment; `pichat-debug.el` exposes retained data without a view.
 - **Saved sessions**: `pichat-sessions.el` owns Session History and saved-file
   services. `pichat-archive.el` owns archive discovery and normalization
   without Consult; `pichat-consult.el` consumes only normalized records and
   loads on demand once `pichat-sessions-use-consult` is set.
-- **Launch**: launch and reconfiguration UI live in `pichat.el` and
-  `pichat-reconfigure.el`.
+- **Launch and runtime management**: `pichat.el` owns the registry,
+  runtime lifecycle orchestration and launch draft; `pichat-presets.el`
+  resolves startup settings. `pichat-reconfigure.el` owns the restart
+  draft and replaces processes through lifecycle operations. The manager
+  and its Actions menu consume registry records via public functions;
+  closing a manager or preview does not change a runtime.
+- **Tools and bridge**: `pichat-tools.el` owns Emacs tool definitions and
+  approval policy; `pichat-tool-selection.el` represents startup selection.
+  `pichat-tool-discovery.el` and `pichat-mcp-discovery.el` return
+  target-specific catalogues, not runtime authority. `pichat-tool-picker.el`
+  owns discovery for the Tools list while it is open. The new process must
+  confirm its selection via `pichat-tool-runtime.el`; catalogue data cannot
+  establish readiness. `pichat-tool-bridge.el` gates declarations and calls
+  on the owning runtime's selection and policy. The Pi extensions in
+  `bridge/` implement the Pi-side exchange; they do not own approvals.
+  Release-specific behavior is in [PI_COMPATIBILITY.md](./PI_COMPATIBILITY.md).
 - **Jobs**:
   - `pichat-job-core.el`: storage and admission; manual, scheduled and
     follow-up submissions share one run constructor and queue.
@@ -191,9 +201,10 @@ only; the ones meant for other packages are listed in
     `pichat-job-schedule-ui.el` the timing menu.
   - `pichat-job-conversation.el`: live-conversation captures and outcomes,
     without acquiring or stopping a runtime.
-  - `pichat-job-definition.el`, `pichat-job-import.el` and
-    `pichat-job-definition-ui.el`: authored job files, their import into
-    the job store and its review, rendered like Jobs reports.
+  - `pichat-job-definition.el` parses authored files and discovers sources.
+    `pichat-job-import.el` prepares and commits against a caller-supplied
+    store without starting an executor. `pichat-job-definition-ui.el`
+    owns the import review; discovery and inspection never save or run.
 - **Optional integrations** (`pichat-evil.el`, `pichat-consult.el`,
   `pichat-artifacts-embark.el`) load only with their dependency and change
   nothing until enabled: `pichat-evil-setup`,

@@ -26,7 +26,7 @@
   "Resolve PRESET and optional explicit SELECTION into a runtime snapshot.
 SELECTION contains :builtins, :mcp (SERVER . TOOL) pairs, :extensions and
 :emacs exact names, and :all, the extension group sources whose future
-tools are included (the Tools picker's \"Include future tools\"; their
+tools are included (the Tools list's \"Include future tools\"; their
 current tools are among :extensions).  Omission means the preset baseline,
 including its :mcp pairs and the sources of its (SOURCE . :all) groups;
 MCP is disabled when the baseline has none.  A baseline whose :all groups
@@ -52,7 +52,7 @@ returns nil and cannot accept a selection."
             (all (if selection (plist-get selection :all)
                    (pichat-presets-all-sources preset)))
             ;; A selection derived from such a baseline stays incomplete
-            ;; until the Tools picker adds the discovered tools.
+            ;; until the Tools list adds the discovered tools.
             (unexpanded (if selection (plist-get selection :unexpanded)
                           (pichat-presets-pending-all preset))))
         (unless (and (proper-list-p all)

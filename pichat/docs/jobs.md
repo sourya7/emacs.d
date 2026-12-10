@@ -38,10 +38,9 @@ Starting a job from a chat does not use that chat's runtime, draft or images.
 ### Run input
 
 A job can ask for input each time it runs, such as "Plan and scope" (field
-`u`, at most 200 characters). **Run job** then reads the input (at most 4,000
-characters) and adds it to the prompt under "Run input". Repeat and Continue
-work reuse it. A job with a run input prompt cannot be scheduled. The input
-is text, not permission: it grants nothing the instructions and tools do not.
+`u`). **Run job** then reads the input and adds it to the prompt under
+"Run input". Repeat and Continue work reuse it. A job with a run input
+prompt cannot be scheduled. Input is text, not permission.
 
 ## The Jobs list
 
@@ -153,8 +152,8 @@ tool output and is sent to the chosen model.
 
 ### Limits
 
-- At most `pichat-jobs-max-concurrency` (3) runs execute at once, and
-  `pichat-jobs-queue-limit` (20) wait.
+- `pichat-jobs-max-concurrency` limits how many runs execute at once;
+  `pichat-jobs-queue-limit` limits how many wait.
 - A saved job has at most one unfinished run.
 - Workspaces are not locked: two jobs in one directory can conflict. Use
   separate checkouts when that matters.
@@ -172,43 +171,23 @@ records your acknowledgement; it does not stop tools or retry. For SSH runs,
 
 ## Authored job files
 
-A job can be written as a JSON file and imported:
-
-- project: `<project>/.pi/jobs/*.json`;
-- global: `~/.pi/agent/jobs/*.json` (honours `PI_CODING_AGENT_DIR`).
-
-```json
-{
-  "version": 1,
-  "id": "dependency-review",
-  "title": "Review dependencies",
-  "instructions": "Inspect dependencies and report risks. Do not change files.",
-  "model": "provider/model-id",
-  "preset": "review",
-  "target": {"name": "local"}
-}
-```
-
-- Required: `version` (1), `id` (lowercase kebab-case), `title`,
-  `instructions`, `model` (`provider/model`) and `preset` (a named preset,
-  not `default`).
-- Optional: `directory` (project files default to the project root; global
-  files need an absolute path), `target` (default local), `input` (a run
-  input prompt) and `after_job`, such as
-  `{"scope": "global", "id": "plan-reviewer"}`, which must name an imported
-  job in the same scope.
-- Files must be local to Emacs. Use a non-JSON suffix, such as
-  `.json.example`, to keep a file out of discovery.
+You can import a project or global JSON definition into a saved job. See
+[the job-authoring skill](../skills/pichat-jobs/SKILL.md) for file locations,
+schema, examples and how to name an after-run job.
 
 `M-x pichat-job-definitions` (Jobs `i`) lists the files. On a file, `RET`
 opens a menu: `i` **Review** shows what importing would create or change,
-and `s` **Save** imports it. `r` **Use current settings** takes fresh
-settings from the current preset and target. `d` inspects, `o` opens the
-file, `g` rediscovers, and `D` shows file problems.
+and `s` **Save** imports it. In a reviewed menu, `r` **Use current
+settings** stages settings from the current preset and target; you still
+have to save. `d` inspects, `o` opens the file from the initial menu, and
+`C-g` leaves without saving. In the list, `g` rediscovers and `D` (Evil
+`g D`) shows file problems.
 
-Importing never runs a job or enables a schedule. Reimporting over edits made
-in Emacs asks first. Moving a file keeps its identity within the same scope;
-deleting it never deletes the saved job. Project files are untrusted data.
+Importing never runs a job or enables a schedule. Reimporting over edits
+made in Emacs asks first; edits made in Emacs do not write back to JSON.
+Moving a file keeps its identity within the same scope; deleting it never
+deletes the saved job. Reimport leaves existing run records and evidence
+intact. Project files are untrusted data.
 
 PiChat gives its runtimes a `pichat-jobs` skill so the agent can write these
 files; it cannot import or run them. `--no-skills` turns that off.
@@ -224,4 +203,4 @@ directory together with the records.
 Opening Jobs after an Emacs restart cancels queued runs and pending
 continuations, and marks runs that may have been running as uncertain.
 Nothing is replayed. Control requests time out after
-`pichat-jobs-control-timeout` seconds (30); model work has no timeout.
+`pichat-jobs-control-timeout` seconds; model work has no timeout.

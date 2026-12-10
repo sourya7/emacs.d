@@ -467,7 +467,7 @@ STORE names after-run jobs; without it the field shows the saved job ID."
   "Review an authored job; imported fields are read-only until edited in JSON."
   :class pichat-transient-draft-prefix
   [(:info (lambda () (pichat-job-definition-ui--summary)))]
-  [["Job (quitting discards changes)"
+  [["Job"
     (:info (lambda () (pichat-job-definition-ui--field :directory)))]
    ["Execution"
     (:info (lambda () (pichat-job-definition-ui--field :model)))

@@ -260,7 +260,7 @@ commands, keys, configuration and operational details, see
 
 - **Built-in tool selection**: The selection of Pi built-in tools offered for a
   run, using Pi's defaults or startup tool flags. Explicit-tool presets allow a
-  subset through the Tools picker and disable MCP when no MCP tool is selected;
+  subset through the Tools list and disable MCP when no MCP tool is selected;
   pass-through presets retain Pi's normal tool behavior.
 - **Base system prompt**: Pi's normal system instructions, which a preset can
   retain or replace.

@@ -79,7 +79,7 @@ a missing registry preset can only be retained, never selected anew."
 (defun pichat-reconfigure-select-tools (configuration selection)
   "Return CONFIGURATION with validated raw Tools SELECTION.
 SELECTION is a plist containing :builtins, :mcp, :extensions and :emacs as
-accepted by the launch Tools picker.  Reuse the captured preset
+accepted by the launch Tools list.  Reuse the captured preset
 specification rather than looking up a mutable registry definition."
   (let ((spec (plist-get configuration :preset-spec)))
     (unless spec (user-error "No captured PiChat preset configuration"))

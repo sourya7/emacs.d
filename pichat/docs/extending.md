@@ -95,9 +95,36 @@ Consult's restoration of that window.
 - `pichat-session-manager-runtime-label`: the manager's label for a runtime,
   including its alias, for use in buffer pickers.
 
-A chat that becomes ready after you have left the buffer you launched or
-opened it from is created without calling these functions; the echo area
-names its buffer instead.
+For results that arrive after you move away, see
+[Launching runtimes](./launching.md#startup-options).
+
+`pichat-transient-single-column-width` controls when PiChat menus stack
+their columns. Set it to zero to leave the column layout to Transient at
+all widths. When Transient menu navigation is enabled, the arrow keys stop
+at PiChat menu boundaries instead of wrapping.
+
+## Evil
+
+To start chats in Insert state and use Emacs keys in read-only views:
+
+```elisp
+(with-eval-after-load 'evil
+  (evil-set-initial-state 'pichat-chat-mode 'insert)
+  (evil-set-initial-state 'pichat-chat-compose-mode 'insert)
+  (evil-set-initial-state 'pichat-view-mode 'emacs))
+```
+
+For PiChat bindings in Evil Normal state, enable the optional layer after
+Evil loads:
+
+```elisp
+(with-eval-after-load 'evil
+  (require 'pichat-evil)
+  (pichat-evil-setup))
+```
+
+The layer keeps Vim motion and search keys. Where a native key would shadow
+one, it moves under `g` or `z`. Each feature guide notes its Evil keys.
 
 ## Completion
 

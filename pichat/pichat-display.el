@@ -40,12 +40,12 @@ this policy without changing individual tool display state."
 
 (defcustom pichat-chat-max-tool-output-chars 4000
   "Maximum tool output characters shown inline before truncation."
-  :type 'integer
+  :type 'natnum
   :group 'pichat)
 
 (defcustom pichat-chat-max-tool-args-chars 300
   "Maximum tool argument characters shown in a tool header."
-  :type 'integer
+  :type 'natnum
   :group 'pichat)
 
 (defcustom pichat-chat-render-markdown nil

@@ -24,12 +24,14 @@
 
 (defcustom pichat-reconfigure-shutdown-timeout 5
   "Maximum seconds after stop to confirm the old Pi process has terminated."
-  :type 'positive-integer
+  :type '(integer :tag "Positive seconds" :value 1 :match-alternatives
+                  ((lambda (v) (and (integerp v) (> v 0)))))
   :group 'pichat)
 
 (defcustom pichat-reconfigure-preflight-timeout 10
   "Seconds to wait for an authoritative Pi state response during preflight."
-  :type 'positive-integer
+  :type '(integer :tag "Positive seconds" :value 1 :match-alternatives
+                  ((lambda (v) (and (integerp v) (> v 0)))))
   :group 'pichat)
 
 (defun pichat-reconfigure--model-reference (model)
@@ -775,7 +777,8 @@ An operation must recheck the origin and state before stopping the process."
 
 (defcustom pichat-reconfigure-phase-timeout 15
   "Maximum seconds for each Pi RPC readiness, reload, or sync request."
-  :type 'positive-integer
+  :type '(integer :tag "Positive seconds" :value 1 :match-alternatives
+                  ((lambda (v) (and (integerp v) (> v 0)))))
   :group 'pichat)
 
 (declare-function pichat-suspend-preferred-for-restart "pichat" (session))

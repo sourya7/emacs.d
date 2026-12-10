@@ -13,7 +13,7 @@
   :group 'pichat)
 (defcustom pichat-artifact-elisp-output-limit 65536
   "Maximum captured output characters for an Elisp artifact run."
-  :type 'integer :group 'pichat-artifact-elisp)
+  :type 'natnum :group 'pichat-artifact-elisp)
 (defvaralias 'pichat-artifact-elisp-share-limit
   'pichat-artifact-result-share-limit
   "Compatibility name for the shared code-run report limit.")

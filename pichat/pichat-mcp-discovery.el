@@ -16,7 +16,9 @@
 
 (defcustom pichat-mcp-discovery-timeout 25
   "Maximum seconds allowed for a Pi MCP listing."
-  :type 'positive-integer :group 'pichat)
+  :type '(integer :tag "Positive seconds" :value 1 :match-alternatives
+                  ((lambda (v) (and (integerp v) (> v 0)))))
+  :group 'pichat)
 
 (defconst pichat-mcp-discovery--output-limit (* 1024 1024))
 

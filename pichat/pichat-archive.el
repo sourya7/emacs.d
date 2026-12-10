@@ -35,13 +35,18 @@ authoritative when one exists.  Nil disables standalone discovery."
   :group 'pichat-archive)
 
 (defcustom pichat-archive-discovery-timeout 5
-  "Seconds allowed for command discovery and helper status validation."
-  :type 'number
+  "Seconds allowed for command discovery and helper status validation.
+Zero disables the deadline."
+  :type '(number :tag "Seconds (zero disables)" :match-alternatives
+                 ((lambda (v) (and (numberp v) (>= v 0)))))
   :group 'pichat-archive)
 
 (defcustom pichat-archive-query-timeout 15
-  "Seconds allowed for an ordinary archive helper operation."
-  :type 'number
+  "Seconds allowed for an ordinary archive helper operation.
+Nil or zero disables the deadline."
+  :type '(choice (const :tag "No timeout" nil)
+                 (number :tag "Seconds" :match-alternatives
+                         ((lambda (v) (and (numberp v) (>= v 0))))))
   :group 'pichat-archive)
 
 (defcustom pichat-archive-output-limit (* 8 1024 1024)

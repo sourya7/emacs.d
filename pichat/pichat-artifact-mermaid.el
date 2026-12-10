@@ -19,10 +19,10 @@ If the image is missing, the result view offers to download it."
   :type 'string :group 'pichat-artifact-mermaid)
 (defcustom pichat-artifact-mermaid-max-bytes (* 4 1024 1024)
   "Maximum rendered PNG bytes accepted for preview and retention."
-  :type 'integer :group 'pichat-artifact-mermaid)
+  :type 'natnum :group 'pichat-artifact-mermaid)
 (defcustom pichat-artifact-mermaid-max-dimension 8192
   "Maximum PNG width or height accepted from the renderer."
-  :type 'integer :group 'pichat-artifact-mermaid)
+  :type 'natnum :group 'pichat-artifact-mermaid)
 
 (cl-defstruct (pichat-artifact-mermaid--job
                (:constructor pichat-artifact-mermaid--job-create))

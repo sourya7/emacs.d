@@ -67,8 +67,8 @@ its own default, which is normally this directory."
   "Maximum display width of a title in saved-session completion.
 The compact session ID occupies a fixed leading field.  Annotations begin at
 a shared column derived from this width so metadata remains comparable across
-rows."
-  :type '(integer :tag "Title columns")
+rows.  Values below twelve use twelve columns."
+  :type '(natnum :tag "Title columns")
   :safe (lambda (value) (and (integerp value) (<= 12 value 120)))
   :group 'pichat)
 
@@ -1665,7 +1665,8 @@ completes, leave the views and windows alone and do not show the chat."
 
 (defcustom pichat-sessions-selection-timeout 15
   "Seconds allowed for each selected saved-session launch RPC phase."
-  :type 'positive-integer
+  :type '(integer :tag "Positive seconds" :value 1 :match-alternatives
+                  ((lambda (v) (and (integerp v) (> v 0)))))
   :group 'pichat)
 
 (defun pichat-sessions--validate-selected-open-state

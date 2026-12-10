@@ -19,14 +19,19 @@
 (defgroup pichat-jobs nil "Reviewed background and existing-conversation jobs." :group 'pichat)
 (defcustom pichat-jobs-max-concurrency 3
   "Maximum number of job runs that can hold a slot at once.
-Uncertain job runs keep their slots until released."
-  :type 'natnum :group 'pichat-jobs)
+Uncertain job runs keep their slots until released.  Zero is invalid."
+  :type '(integer :tag "Positive slot count" :value 1 :match-alternatives
+                  ((lambda (v) (and (integerp v) (> v 0)))))
+  :group 'pichat-jobs)
 (defcustom pichat-jobs-queue-limit 20
   "Maximum number of job runs waiting to start.
-Manual, scheduled and after-run submissions share this queue."
-  :type 'natnum :group 'pichat-jobs)
+Manual, scheduled and after-run submissions share this queue.  Zero is invalid."
+  :type '(integer :tag "Positive queue size" :value 1 :match-alternatives
+                  ((lambda (v) (and (integerp v) (> v 0)))))
+  :group 'pichat-jobs)
 (defcustom pichat-jobs-max-chain-runs 8
   "Maximum runs in a run chain before job tools may not start another.
+Zero prevents job tools from extending a run chain.
 This limit does not apply to Run job, Repeat or Continue work in Jobs."
   :type 'natnum :group 'pichat-jobs)
 (defcustom pichat-jobs-max-notified-runs 8
@@ -36,7 +41,8 @@ message when the run chain finishes, and may answer it by starting another
 run.  The tool counts every run the chat started since the user's last
 message (prompt, command, steering or follow-up) and refuses past this
 limit; the user's next message resets the count.  PiChat's own messages do
-not reset it.  Runs started from Jobs, by schedules or by job runs are not
+not reset it.  Zero prevents a chat from starting jobs with job tools.
+Runs started from Jobs, by schedules or by job runs are not
 counted; `pichat-jobs-max-chain-runs' bounds the latter."
   :type 'natnum :group 'pichat-jobs)
 (defcustom pichat-jobs-forget-completed-runtimes t
@@ -53,7 +59,9 @@ inspection, and runs in an existing conversation never forget it."
 (defcustom pichat-jobs-control-timeout 30
   "Seconds to wait for readiness, settlement sync or cancellation.
 Running work and user interaction have no implicit timeout."
-  :type 'number :group 'pichat-jobs)
+  :type '(number :tag "Positive seconds" :value 1 :match-alternatives
+                 ((lambda (v) (and (numberp v) (> v 0)))))
+  :group 'pichat-jobs)
 
 (cl-defstruct (pichat-job-executor (:constructor pichat-job-executor--create))
   store contexts pumping schedules schedule-error schedules-closed

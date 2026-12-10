@@ -17,7 +17,9 @@
 
 (defcustom pichat-tool-discovery-timeout 25
   "Maximum seconds for a tool probe, excluding synchronous TRAMP file setup."
-  :type 'number :group 'pichat)
+  :type '(number :tag "Seconds" :match-alternatives
+                 ((lambda (v) (and (numberp v) (>= v 0)))))
+  :group 'pichat)
 
 (defconst pichat-tool-discovery-helper
   (expand-file-name "bridge/pichat-tool-control.ts"

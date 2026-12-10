@@ -40,22 +40,32 @@
 
 (defcustom pichat-consult-session-search-limit 100
   "Maximum number of archive session candidates returned by one search."
-  :type 'natnum
+  :type '(integer :tag "Candidates (1 to 200)" :value 1
+                  :match-alternatives
+                  ((lambda (v) (and (integerp v) (<= 1 v 200)))))
   :group 'pichat-consult)
 
 (defcustom pichat-consult-session-search-per-session-limit 5
   "Maximum number of archive occurrences retained for one session."
-  :type 'natnum
+  :type '(integer :tag "Occurrences (1 to 20)" :value 1
+                  :match-alternatives
+                  ((lambda (v) (and (integerp v) (<= 1 v 20)))))
   :group 'pichat-consult)
 
 (defcustom pichat-consult-session-search-debounce 0.15
-  "Idle delay before starting an archive session search for changed input."
-  :type 'number
+  "Idle delay before starting an archive session search for changed input.
+Zero adds no idle delay.  Nil uses `consult-async-input-debounce'."
+  :type '(choice (const :tag "Use Consult default" nil)
+                 (number :tag "Seconds" :match-alternatives
+                         ((lambda (v) (and (numberp v) (>= v 0))))))
   :group 'pichat-consult)
 
 (defcustom pichat-consult-session-search-throttle 0.1
-  "Minimum interval between successive archive search processes."
-  :type 'number
+  "Minimum interval between successive archive search processes.
+Zero adds no minimum interval.  Nil uses `consult-async-input-throttle'."
+  :type '(choice (const :tag "Use Consult default" nil)
+                 (number :tag "Seconds" :match-alternatives
+                         ((lambda (v) (and (numberp v) (>= v 0))))))
   :group 'pichat-consult)
 
 (defcustom pichat-consult-session-preview-key "C-o"
@@ -75,7 +85,9 @@ Unicode uses arrows such as `↑↓2'; ASCII uses forms such as `P/C2'."
 (defcustom pichat-consult-relations-limit 200
   "Maximum number of parent and direct-child relation candidates.
 The archive query protocol limits this value to the inclusive range 1..200."
-  :type '(integer :tag "Relation limit")
+  :type '(integer :tag "Relations (1 to 200)" :value 1
+                  :match-alternatives
+                  ((lambda (v) (and (integerp v) (<= 1 v 200)))))
   :group 'pichat-consult)
 
 (defface pichat-consult-relation-face

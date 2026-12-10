@@ -15,14 +15,16 @@
 (defgroup pichat-artifact-runner nil "Explicit PiChat code runners." :group 'pichat)
 (defcustom pichat-artifact-runner-timeout 120
   "Maximum subprocess run time in seconds (not output publication time)."
-  :type 'number :group 'pichat-artifact-runner)
+  :type '(number :tag "Seconds" :match-alternatives
+                 ((lambda (v) (and (numberp v) (>= v 0)))))
+  :group 'pichat-artifact-runner)
 (defcustom pichat-artifact-runner-output-limit 65536
   "Maximum output characters shown in a subprocess result view."
-  :type 'integer :group 'pichat-artifact-runner)
+  :type 'natnum :group 'pichat-artifact-runner)
 (defcustom pichat-artifact-runner-output-max-bytes (* 32 1024 1024)
   "Maximum UTF-8 bytes retained in a subprocess spill file.
 The run continues after this limit, but the resulting file is incomplete."
-  :type 'integer :group 'pichat-artifact-runner)
+  :type 'natnum :group 'pichat-artifact-runner)
 (defcustom pichat-artifact-runner-output-directory nil
   "Directory for published output files.
 Nil uses the runtime's temporary directory (remote /tmp for SSH runtimes).
@@ -31,7 +33,9 @@ An override must be accessible to the runtime through its path mappings."
   :group 'pichat-artifact-runner)
 (defcustom pichat-artifact-runner-publication-timeout 30
   "Maximum seconds allowed to publish an output file over TRAMP."
-  :type 'number :group 'pichat-artifact-runner)
+  :type '(number :tag "Seconds" :match-alternatives
+                 ((lambda (v) (and (numberp v) (>= v 0)))))
+  :group 'pichat-artifact-runner)
 
 (defvar pichat-artifact-runner-specs
   '((python :context origin-host :aliases ("python" "python3" "py")

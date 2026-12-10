@@ -37,8 +37,9 @@
 (declare-function pichat-session-transport "pichat-session")
 
 (defcustom pichat-reference-snapshot-large-threshold 80000
-  "Ask before writing a temporary reference larger than this many characters."
-  :type 'integer
+  "Ask before writing a temporary reference larger than this many characters.
+Zero asks before writing any nonempty reference."
+  :type 'natnum
   :group 'pichat)
 
 (defcustom pichat-reference-temp-directory nil

@@ -92,31 +92,35 @@ sends the draft in either case."
 
 (defcustom pichat-chat-max-extension-notification-chars 16000
   "Maximum characters retained for one extension notification."
-  :type 'integer
+  :type 'natnum
   :group 'pichat)
 
 (defcustom pichat-chat-live-update-delay 0.03
   "Seconds used to coalesce high-frequency live-tail projections."
-  :type 'number
+  :type '(number :tag "Seconds" :match-alternatives
+                 ((lambda (v) (and (numberp v) (>= v 0)))))
   :group 'pichat)
 
 (defcustom pichat-chat-tool-call-update-delay 0.2
   "Seconds used to throttle streamed tool-call argument projections.
 Every RPC delta still updates normalized live state; this only limits how often
 large cumulative argument snapshots are rendered."
-  :type 'number
+  :type '(number :tag "Seconds" :match-alternatives
+                 ((lambda (v) (and (numberp v) (>= v 0)))))
   :group 'pichat)
 
 (defcustom pichat-chat-extension-status-update-delay 0.1
   "Seconds during which successive extension status updates are coalesced."
-  :type 'number
+  :type '(number :tag "Seconds" :match-alternatives
+                 ((lambda (v) (and (numberp v) (>= v 0)))))
   :group 'pichat)
 
 (defcustom pichat-chat-follow-bottom-threshold 2
   "Number of characters from `point-max' considered to be at the chat tail.
 PiChat auto-follows asynchronous output only when the visible window was already
 showing the tail before the update.  A small threshold avoids false negatives
-from final newlines or redisplay edge cases."
+from final newlines or redisplay edge cases.  Zero requires the exact tail;
+a negative value disables auto-follow."
   :type 'integer
   :group 'pichat)
 

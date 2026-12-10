@@ -12,7 +12,7 @@
   "Sharing PiChat code-run results with a chat draft." :group 'pichat)
 (defcustom pichat-artifact-result-share-limit 4000
   "Maximum characters per section of a code-run report inserted into a draft."
-  :type 'integer :group 'pichat-artifact-result)
+  :type 'natnum :group 'pichat-artifact-result)
 
 (defvar pichat-artifact-result--handoff-context nil
   "Dynamically bound (ORIGIN TOKEN) for an explicitly captured artifact action.

@@ -151,17 +151,21 @@ input; input commands also count as user input for SESSION."
 
 (defcustom pichat-rpc-request-timeout nil
   "Optional timeout in seconds for Pi RPC command responses.
-When nil, requests do not time out.  Timed-out requests are removed from the
-pending table and dispatch their error callback, or emit an error event when no
-error callback was supplied."
-  :type '(choice (const :tag "No timeout" nil) number)
+When nil or zero, requests do not time out.  Timed-out requests are removed
+from the pending table and dispatch their error callback, or emit an error
+event when no error callback was supplied."
+  :type '(choice (const :tag "No timeout" nil)
+                 (number :tag "Seconds" :match-alternatives
+                         ((lambda (v) (and (numberp v) (>= v 0))))))
   :group 'pichat)
 
 (defcustom pichat-rpc-remote-startup-delay 0.75
   "Maximum grace period before sending queued RPC input to a new SSH process.
 The shared-shell TRAMP process handler can return just before the remote `exec'
-is consuming stdin.  Any earlier process output releases the queue immediately."
-  :type 'number
+is consuming stdin.  Any earlier process output releases the queue immediately.
+Zero adds no grace period."
+  :type '(number :tag "Seconds" :match-alternatives
+                 ((lambda (v) (and (numberp v) (>= v 0)))))
   :group 'pichat)
 
 (defcustom pichat-rpc-event-log-limit 500
@@ -169,7 +173,10 @@ is consuming stdin.  Any earlier process output releases the queue immediately."
 Nil disables this user count limit, not the independent safety ceiling of
 512 snapshots (32 MiB string bytes plus bounded structural/marker overhead).
 Consumers still receive the complete event, not the diagnostic snapshot."
-  :type '(choice (const :tag "Safety ceiling only" nil) positive-integer)
+  :type '(choice (const :tag "Safety ceiling only" nil)
+                 (integer :tag "Positive event count" :value 1
+                          :match-alternatives
+                          ((lambda (v) (and (integerp v) (> v 0))))))
   :group 'pichat)
 
 (defconst pichat-rpc--event-map

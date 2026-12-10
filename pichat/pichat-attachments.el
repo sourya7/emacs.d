@@ -17,20 +17,20 @@
 
 (defcustom pichat-attachments-max-count 8
   "Maximum number of image records retained by one chat buffer.
-The same bound also applies to one submission."
-  :type 'integer
+The same bound also applies to one submission.  Zero disallows attachments."
+  :type 'natnum
   :group 'pichat-attachments)
 
 (defcustom pichat-attachments-max-file-bytes (* 10 1024 1024)
   "Maximum unencoded bytes allowed for one image attachment."
-  :type 'integer
+  :type 'natnum
   :group 'pichat-attachments)
 
 (defcustom pichat-attachments-max-total-bytes (* 20 1024 1024)
   "Maximum total unencoded bytes retained for one chat buffer.
 Callers pass all pending, in-flight, and recoverable records when acquiring a
 new image.  The same bound also applies to one submission."
-  :type 'integer
+  :type 'natnum
   :group 'pichat-attachments)
 
 (defcustom pichat-attachments-allowed-mime-types
@@ -46,7 +46,7 @@ new image.  The same bound also applies to one submission."
 
 (defcustom pichat-attachments-summary-max-chars 100
   "Maximum width of pending attachment names in compact presentation."
-  :type 'integer
+  :type 'natnum
   :group 'pichat-attachments)
 
 (defcustom pichat-attachments-screenshot-command
@@ -73,7 +73,8 @@ output is written to the destination."
 (defcustom pichat-attachments-clipboard-timeout 10
   "Positive deadline in seconds for stdout clipboard acquisition.
 This does not apply to file-output handlers or interactive screenshots."
-  :type 'number
+  :type '(number :tag "Positive seconds" :value 1 :match-alternatives
+                 ((lambda (v) (and (numberp v) (> v 0)))))
   :group 'pichat-attachments)
 
 (defvar pichat-attachments--sequence 0)

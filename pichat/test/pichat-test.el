@@ -66,6 +66,7 @@
 (require 'pichat-test-session-manager-actions)
 (require 'pichat-test-archive)
 (require 'pichat-test-consult)
+(require 'pichat-test-customize)
 (require 'pichat-test-sessions-tree)
 (require 'pichat-test-sessions-visibility)
 (require 'pichat-test-sessions-navigation)

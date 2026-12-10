@@ -32,6 +32,21 @@
   "Enqueue a fresh spec in STORE for RESOURCE and ACCESS."
   (pichat-job-enqueue store (pichat-test-job--spec resource access)))
 
+(ert-deftest pichat-job-capacity-rejects-zero-and-accepts-one ()
+  (pichat-test-job--with-store
+    (let ((error (should-error
+                  (pichat-job-enqueue store (pichat-test-job--spec) nil 0)
+                  :type 'pichat-job-error)))
+      (should (string-match-p "Queue limit must be positive"
+                              (error-message-string error))))
+    (should (equal (pichat-job-records store 'runs) []))
+    (let* ((id (pichat-job-enqueue store (pichat-test-job--spec) nil 1))
+           (error (should-error (pichat-job-admission store id 0)
+                                :type 'pichat-job-error)))
+      (should (string-match-p "Concurrency limit must be positive"
+                              (error-message-string error)))
+      (should (eq t (plist-get (pichat-job-admission store id 1) :ready))))))
+
 (ert-deftest pichat-job-run-delete-preserves-other-records-and-evidence ()
   (pichat-test-job--with-store
     (let* ((job (pichat-job-save store (pichat-test-job--spec)))

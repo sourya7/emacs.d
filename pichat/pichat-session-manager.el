@@ -75,8 +75,8 @@ or Bufferlo dependency."
 (defcustom pichat-session-manager-preview-max-entries 24
   "Maximum canonical nodes shown in a runtime preview.
 Tool results stay with their calls, so this is not a raw entry count.
-The historical option name is retained for configuration compatibility."
-  :type 'integer
+Values below one show at most one node."
+  :type 'natnum
   :group 'pichat-session-manager)
 
 (defconst pichat-session-manager-buffer-name (pichat-buffer-name "Sessions")

@@ -40,36 +40,38 @@ instead of its own.")
 (defcustom pichat-diagnostics-record-limit 20
   "Maximum number of diagnostic records retained per session.
 A fixed safety ceiling of 20 records also applies, independently of this option."
-  :type 'positive-integer
+  :type '(integer :tag "Positive record count" :value 1 :match-alternatives
+                  ((lambda (v) (and (integerp v) (> v 0)))))
   :group 'pichat-diagnostics)
 
 (defcustom pichat-diagnostics-notice-timeout 5
   "Seconds before a new diagnostic notice disappears from chat.
-Nil disables automatic dismissal.  This setting applies to newly recorded
-failures; expiration never deletes retained diagnostic history."
+Nil disables automatic dismissal; zero makes a new notice expire immediately.
+This setting applies to new failures; expiration does not delete history."
   :type '(choice (const :tag "Manual dismissal only" nil)
-                 (number :tag "Seconds"))
+                 (number :tag "Seconds" :match-alternatives
+                         ((lambda (v) (and (numberp v) (>= v 0))))))
   :group 'pichat-diagnostics)
 
 (defcustom pichat-diagnostics-stderr-limit 100000
   "Maximum stderr characters retained in one diagnostic record.
 The independent raw string-byte and shared snapshot budgets also apply."
-  :type 'positive-integer
+  :type 'natnum
   :group 'pichat-diagnostics)
 
 (defcustom pichat-diagnostics-summary-width 320
   "Maximum width of a diagnostic summary shown in the normal chat UI."
-  :type 'positive-integer
+  :type 'natnum
   :group 'pichat-diagnostics)
 
 (defcustom pichat-diagnostics-view-event-limit 100
   "Maximum number of recent raw RPC events shown by the diagnostics view."
-  :type 'positive-integer
+  :type 'natnum
   :group 'pichat-diagnostics)
 
 (defcustom pichat-diagnostics-view-value-limit 20000
   "Maximum printed characters for one raw value in the diagnostics view."
-  :type 'positive-integer
+  :type 'natnum
   :group 'pichat-diagnostics)
 
 (defcustom pichat-diagnostics-interactive-command nil

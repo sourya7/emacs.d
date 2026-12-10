@@ -67,26 +67,32 @@ Copy remains available while a run is active or its origin has changed."
     (user-error "No code-run result in this buffer"))
   (funcall pichat-artifact-result--report-function))
 
-(defun pichat-artifact-result-copy-report ()
-  "Copy the bounded result report, including partial results from active runs."
+(defun pichat-artifact-result-copy-report (&optional buffer)
+  "Copy the bounded report of result BUFFER, by default the current buffer.
+The report includes partial results while the run is active."
   (interactive)
-  (kill-new (pichat-artifact-result--report))
+  (kill-new (with-current-buffer (or buffer (current-buffer))
+              (pichat-artifact-result--report)))
   (message "Copied PiChat code-run result"))
 
-(defun pichat-artifact-result-share ()
-  "Insert this finished result into its originating chat draft without sending."
+(defun pichat-artifact-result-share (&optional buffer)
+  "Insert result BUFFER into the draft of the chat it came from.
+BUFFER defaults to the current buffer.  The run must have finished and
+the chat must still show the same Pi session.  The draft is not sent:
+the result view closes and the chat is shown."
   (interactive)
-  (let ((report (pichat-artifact-result--report))
-        (origin pichat-artifact-result--origin)
-        (target pichat-artifact-result--draft-target))
-    (when (and pichat-artifact-result--ready-function
-               (not (funcall pichat-artifact-result--ready-function)))
-      (user-error "Code run is active; wait to share, or copy with w (g y in Evil)"))
-    (unless (pichat-chat-draft-current-p target)
-      (user-error "Originating PiChat source changed; copy with w (g y in Evil)"))
-    (pichat-chat-draft-append target report)
-    (pichat-view-return origin t)
-    (message "Inserted code-run result in draft; review and send explicitly")))
+  (with-current-buffer (or buffer (current-buffer))
+    (let ((report (pichat-artifact-result--report))
+          (origin pichat-artifact-result--origin)
+          (target pichat-artifact-result--draft-target))
+      (when (and pichat-artifact-result--ready-function
+                 (not (funcall pichat-artifact-result--ready-function)))
+        (user-error "Code run is active; wait to share, or copy with w (g y in Evil)"))
+      (unless (pichat-chat-draft-current-p target)
+        (user-error "Originating PiChat source changed; copy with w (g y in Evil)"))
+      (pichat-chat-draft-append target report)
+      (pichat-view-return origin t)
+      (message "Inserted code-run result in draft; review and send explicitly"))))
 
 (defvar-keymap pichat-artifact-result-mode-map
   :parent pichat-view-mode-map

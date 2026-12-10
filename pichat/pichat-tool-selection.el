@@ -88,16 +88,16 @@ returns nil and cannot accept a selection."
             (user-error "Tool selected as both MCP and extension"))
           (when (cl-intersection names emacs :test #'equal)
             (user-error "Tool selected as both MCP and Emacs-defined"))
-          (append (list :builtins (pichat-presets--copy builtins)
-                        :mcp (pichat-presets--copy mcp) :names names)
+          (append (list :builtins (pichat-presets-copy builtins)
+                        :mcp (pichat-presets-copy mcp) :names names)
                   (when extensions
-                    (list :extensions (sort (pichat-presets--copy extensions) #'string<)))
+                    (list :extensions (sort (pichat-presets-copy extensions) #'string<)))
                   (when emacs
-                    (list :emacs (sort (pichat-presets--copy emacs) #'string<)))
+                    (list :emacs (sort (pichat-presets-copy emacs) #'string<)))
                   (when all
-                    (list :all (sort (pichat-presets--copy all) #'string<)))
+                    (list :all (sort (pichat-presets-copy all) #'string<)))
                   (when unexpanded
-                    (list :unexpanded (pichat-presets--copy unexpanded)))))))))
+                    (list :unexpanded (pichat-presets-copy unexpanded)))))))))
 
 (defun pichat-tool-selection-check-expanded (snapshot preset-name)
   "Return resolved Tools SNAPSHOT, or signal when it is not expanded.

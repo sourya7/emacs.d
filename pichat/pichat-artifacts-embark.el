@@ -117,7 +117,7 @@ origin window.  Direct runner calls already focus their result normally."
 (defun pichat-artifacts-embark--open-link (target browser)
   "Open link TARGET with BROWSER only when PiChat's scheme policy allows it."
   (let ((url (pichat-artifact-payload (pichat-artifacts-embark--descriptor target))))
-    (unless (pichat-response-view--safe-url-p url)
+    (unless (pichat-response-view-safe-url-p url)
       (user-error "PiChat will not open URL scheme: %s" url))
     (funcall browser url)))
 (defun pichat-artifacts-embark-open-link (target)

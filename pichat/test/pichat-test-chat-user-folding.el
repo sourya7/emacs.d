@@ -395,7 +395,7 @@
               (should-error
                (pcase operation
                  ('refresh (pichat-chat--refresh-user-disclosures))
-                 ('status (pichat-chat--set-status 'review "Temporary status"))
+                 ('status (pichat-chat-set-status 'review "Temporary status"))
                  ('live
                   (pichat-test-apply-live-events
                    pichat-chat--live-draft

@@ -270,7 +270,7 @@ error) or Retry (after a quit) then stops the original and restarts."
               (generation (pichat-session-process-generation session))
               (configuration (pichat-test-ssh-restart--capture-configuration session))
               (signalled
-               (cl-letf (((symbol-function 'pichat--suspend-default-for-restart)
+               (cl-letf (((symbol-function 'pichat-suspend-preferred-for-restart)
                           (lambda (&rest _)
                             (signal condition '("Injected staging interruption")))))
                  (pichat-test-ssh-restart--signal-of

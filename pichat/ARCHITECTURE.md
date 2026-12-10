@@ -77,6 +77,40 @@ only when their chat is selected.
 Lower layers never require higher ones. Callers pass context (source
 identity, markers, callbacks) down explicitly.
 
+A name with a double dash is private to its module. Each file is a module
+of its own, except these modules of several files, whose files may share
+such names:
+
+- Chat: `pichat-chat.el`, `pichat-chat-input.el`, `pichat-chat-queue.el`,
+  `pichat-chat-navigation.el`, `pichat-chat-tool-ui.el`,
+  `pichat-chat-user-ui.el`, `pichat-attachments.el`.
+- Jobs: `pichat-job-core.el`, `pichat-job-executor.el`,
+  `pichat-job-launch.el`, `pichat-job-followup.el`,
+  `pichat-job-schedule.el`, `pichat-job-conversation.el`, `pichat-jobs.el`,
+  `pichat-job-schedule-ui.el`, `pichat-job-tools.el`,
+  `pichat-job-definition.el`, `pichat-job-import.el`,
+  `pichat-job-definition-ui.el`.
+- Launch: `pichat.el`, `pichat-presets.el`, `pichat-reconfigure.el`.
+- Code runs: `pichat-artifacts.el`, `pichat-artifact-runner.el`,
+  `pichat-artifact-mermaid.el`, `pichat-artifact-result.el`,
+  `pichat-artifact-elisp.el`.
+- Diagnostics: `pichat-diagnostic.el`, `pichat-chat-diagnostics.el`,
+  `pichat-diagnostics-report.el`, `pichat-debug.el`.
+- Runtime manager: `pichat-session-manager.el`,
+  `pichat-session-manager-actions.el`.
+- Tools: `pichat-tools.el`, `pichat-tool-selection.el`,
+  `pichat-tool-discovery.el`, `pichat-tool-picker.el`,
+  `pichat-tool-runtime.el`, `pichat-mcp-discovery.el`.
+- Transport: `pichat-transport.el`, `pichat-startup-cache.el`.
+
+Other chat files, such as `pichat-chat-actions.el` and
+`pichat-chat-tools.el`, and other tool files, such as
+`pichat-tool-bridge.el` and `pichat-mcp-launch.el`, are modules of their
+own. Other modules and the optional integrations use public functions
+only; the ones meant for other packages are listed in
+[Extending](./docs/extending.md). The boundary test
+(`test/pichat-test-api-boundary.el`) enforces this list.
+
 - **Backend contract** (`pichat-backend.el`): backend interface as generic
   functions, capability checks and scope identity, without Pi RPC.
   `pichat-backend-pi.el` delegates to the RPC layer. Pi-only controls are
@@ -141,5 +175,8 @@ identity, markers, callbacks) down explicitly.
     `pichat-job-schedule-ui.el` the timing menu.
   - `pichat-job-conversation.el`: live-conversation captures and outcomes,
     without acquiring or stopping a runtime.
+  - `pichat-job-definition.el`, `pichat-job-import.el` and
+    `pichat-job-definition-ui.el`: authored job files, their import into
+    the job store and its review, rendered like Jobs reports.
 - **Optional integrations** (`pichat-evil.el`, `pichat-consult.el`,
   `pichat-artifacts-embark.el`) load only with their dependency.

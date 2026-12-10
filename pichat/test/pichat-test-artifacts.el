@@ -22,11 +22,14 @@ The whole buffer becomes the canonical transcript; point moves to its start."
   (goto-char (point-min)))
 
 (defun pichat-test-artifacts--copied-report (&optional buffer)
-  "Return the report that result view BUFFER copies with its w command."
-  (with-current-buffer (or buffer (current-buffer))
-    (let ((kill-ring nil) (inhibit-message t))
-      (pichat-artifact-result-copy-report)
-      (current-kill 0))))
+  "Return the report that result view BUFFER copies with its w command.
+Pass BUFFER explicitly, from a temporary buffer, so that the command
+does not depend on the current buffer."
+  (let ((buffer (or buffer (current-buffer))))
+    (with-temp-buffer
+      (let ((kill-ring nil) (inhibit-message t))
+        (pichat-artifact-result-copy-report buffer)
+        (current-kill 0)))))
 
 (ert-deftest pichat-artifacts-fences-preserve-body-and-info ()
   (let* ((source "before `inline`\n~~~~js extra\na\n\n~~~~\n```\n```\n~~~oops\n")
@@ -530,7 +533,7 @@ The whole buffer becomes the canonical transcript; point moves to its start."
                    (pichat-transport--create :kind 'ssh :tramp-prefix "/ssh:origin:")))
             (pichat-test-artifacts--settle "```test-render\ndiagram\n```\n")
             (setq target (cadr (pichat-artifacts-embark-target))
-                  token (pichat-chat--source-token))
+                  token (pichat-chat-source-token))
             (cl-incf pichat-chat--source-generation))
           (pichat-artifact-runner-register
            '(test-render :context local-independent :aliases ("test-render")

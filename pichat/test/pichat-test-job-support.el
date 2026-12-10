@@ -98,7 +98,7 @@ until BODY submits work.  Fixture teardown retires handlers before stopping."
   `(let (commands)
      (cl-letf (((symbol-function 'pichat-rpc-send)
                 (lambda (session type _payload &optional success _failure)
-                  (pichat-rpc--require-operation-ownership session type)
+                  (pichat-rpc-require-operation-ownership session type)
                   (push type commands)
                   (when success
                     (funcall success

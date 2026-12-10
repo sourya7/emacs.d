@@ -68,7 +68,7 @@
                   nil (list :extensions '(("npm:some-ext" . nil))))))
     (should (eq 'preferred (plist-get profile :reuse)))
     (should-not (plist-member profile :extensions)))
-  (should (eq 'new (plist-get (pichat--normalize-launch-profile '(:extensions ("a.ts")))
+  (should (eq 'new (plist-get (pichat-normalize-launch-profile '(:extensions ("a.ts")))
                               :reuse)))
   (dolist (profile '((:reuse preferred :extensions ("a.ts"))
                      (:extensions ("-x"))
@@ -77,7 +77,7 @@
                      (:extensions ("a.ts" "a.ts"))
                      (:extensions "a.ts")))
     (ert-info ((format "Profile: %S" profile))
-      (should-error (pichat--normalize-launch-profile profile) :type 'user-error))))
+      (should-error (pichat-normalize-launch-profile profile) :type 'user-error))))
 
 (ert-deftest pichat-launch-extensions-launch-passes-checked-specs-to-a-new-runtime ()
   (pichat-test-with-clean-state

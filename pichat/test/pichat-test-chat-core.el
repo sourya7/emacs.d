@@ -381,7 +381,7 @@
                  (push require-match require-match-values)
                  (caar choices))))
       (should (equal "test/model"
-                     (pichat--read-model-table-choice
+                     (pichat-read-model-table-choice
                       "Default model: " '(("test" . "model")))))
       (should
        (equal '("test/model" :provider "test" :id "model")
@@ -394,7 +394,7 @@
         (pichat-pi-executable "/opt/pi")
         captured)
     (unwind-protect
-        (cl-letf (((symbol-function 'pichat--project-root)
+        (cl-letf (((symbol-function 'pichat-project-root)
                    (lambda (&optional _directory) nil))
                   ((symbol-function 'make-process)
                    (lambda (&rest arguments)

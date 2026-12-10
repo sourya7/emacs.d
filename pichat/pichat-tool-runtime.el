@@ -106,10 +106,7 @@ and extension activation changes do not trigger it automatically."
                      reason (pichat-rpc-extension-failure-message failure)))
              (if success
                  (progn
-                   (setf (plist-get control :verified) t)
-                   (let ((queue (nreverse (plist-get control :queue))))
-                     (setf (plist-get control :queue) nil)
-                     (dolist (line queue) (pichat-rpc--write-line session line)))
+                   (pichat-rpc-startup-verified session)
                    (when callback (funcall callback t nil)))
                (let ((reason (truncate-string-to-width (or reason "Tool verification failed") 600 nil nil "…")))
                  (let ((diagnostic (pichat-chat-diagnostics-record
@@ -123,8 +120,8 @@ and extension activation changes do not trigger it automatically."
          (failed (response _session) (finish nil (plist-get response :error)))
          (send (type data continuation)
            (when (and (owned) (not finished))
-             (let ((pichat-rpc--internal-request t)
-                   (pichat-rpc--operation-token restart-token)
+             (let ((pichat-rpc-internal-request t)
+                   (pichat-rpc-operation-token restart-token)
                    (pichat-rpc-request-timeout pichat-tool-discovery-timeout))
                (push (pichat-rpc-send
                       session type data
@@ -141,7 +138,7 @@ and extension activation changes do not trigger it automatically."
                  (pcase (plist-get record :type)
                    ("extension_ui_request"
                     (cond
-                     ((let ((pichat-rpc--internal-request t) (pichat-rpc--operation-token restart-token))
+                     ((let ((pichat-rpc-internal-request t) (pichat-rpc-operation-token restart-token))
                         (pichat-bridge-transport-dispatch session record t))
                       t)
                      ((equal (plist-get record :title) pichat-tool-discovery--title)
@@ -164,7 +161,7 @@ and extension activation changes do not trigger it automatically."
                             (unless (plist-get (cl-find name tools :key (lambda (tool) (plist-get tool :name))
                                                        :test #'equal) :active)
                               (error "Extension tool %s was not enabled" name)))))
-                      (let ((pichat-rpc--internal-request t) (pichat-rpc--operation-token restart-token))
+                      (let ((pichat-rpc-internal-request t) (pichat-rpc-operation-token restart-token))
                         (pichat-rpc-extension-ui-value session (plist-get record :id) "ack"))
                       (setq payload t) (complete) t)
                      ((member (plist-get record :method) '("input" "select" "confirm" "editor"))

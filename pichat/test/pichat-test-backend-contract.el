@@ -70,7 +70,7 @@
              (eq memory-session
                  (gethash (list 'memory (car scope))
                           pichat--sessions-by-scope)))
-            (cl-letf (((symbol-function 'pichat--scope-for-directory)
+            (cl-letf (((symbol-function 'pichat-scope-for-directory)
                        (lambda (&rest _args) scope)))
               (should (eq pi-session
                           (pichat-session-for-directory "/tmp/backend/"))))

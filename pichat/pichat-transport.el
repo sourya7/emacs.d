@@ -62,8 +62,8 @@ The longest matching normalized project prefix wins."
     (or (equal prefix path)
         (string-prefix-p (file-name-as-directory prefix) path))))
 
-(defun pichat-transport--target-entry (target-id)
-  "Return configured entry for TARGET-ID, or nil."
+(defun pichat-transport-target-entry (target-id)
+  "Return the `pichat-targets' entry for TARGET-ID, or nil."
   (cl-find target-id pichat-targets :key #'car :test #'equal))
 
 (defun pichat-transport--copy-mappings (mappings)
@@ -82,6 +82,28 @@ The longest matching normalized project prefix wins."
           (user-error "Ambiguous PiChat runtime prefix %s" runtime-prefix))
         (puthash runtime-prefix emacs-prefix seen)
         (push (cons emacs-prefix runtime-prefix) result)))))
+
+(cl-defun pichat-transport-restore
+    (&key id kind label tramp-prefix pi-executable pi-args remote-path
+          runtime-home mappings)
+  "Return a transport made from fields captured from an earlier one.
+ID, KIND (`local' or `ssh'), LABEL, TRAMP-PREFIX, PI-EXECUTABLE, PI-ARGS,
+REMOTE-PATH, RUNTIME-HOME and MAPPINGS have the meaning of the
+corresponding `pichat-targets' properties.  `pichat-targets' is not
+consulted, so a target changed or removed since the capture does not
+matter.  MAPPINGS are validated as for a configured target."
+  (pichat-transport--create
+   :id id :kind kind :label label :tramp-prefix tramp-prefix
+   :pi-executable pi-executable :pi-args pi-args :remote-path remote-path
+   :runtime-home-value runtime-home
+   :mappings (pichat-transport--copy-mappings mappings)))
+
+(defun pichat-path-context-restore (transport-id mappings strict-p)
+  "Return a path context captured earlier for the transport TRANSPORT-ID.
+MAPPINGS is a list of (EMACS-PREFIX . RUNTIME-PREFIX) pairs; STRICT-P
+non-nil refuses paths that no mapping covers."
+  (pichat-path-context--create
+   :transport-id transport-id :mappings mappings :strict-p strict-p))
 
 (defun pichat-transport--configured (entry)
   "Normalize configured target ENTRY into a transport."
@@ -158,7 +180,7 @@ The longest matching normalized project prefix wins."
    ((or (eq target-id 'local) (equal target-id "local"))
     pichat-transport-local)
    (target-id
-    (if-let* ((entry (pichat-transport--target-entry target-id)))
+    (if-let* ((entry (pichat-transport-target-entry target-id)))
         (pichat-transport--configured entry)
       (user-error "Unknown PiChat target: %s" target-id)))
    ((file-remote-p directory)

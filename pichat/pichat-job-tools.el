@@ -16,10 +16,9 @@
 (require 'seq)
 (require 'pichat-tools)
 
-(defvar pichat-jobs--executor)
 (defvar pichat-jobs-max-concurrency)
 (defvar pichat-jobs-control-timeout)
-(declare-function pichat-jobs--engine "pichat-jobs")
+(declare-function pichat-jobs-executor "pichat-jobs" (&optional start))
 (declare-function pichat-job-executor-store "pichat-job-executor")
 (declare-function pichat-job-executor-schedules "pichat-job-executor")
 (declare-function pichat-job-executor-schedules-closed "pichat-job-executor")
@@ -33,7 +32,7 @@
 (declare-function pichat-job-executor-chain-remember "pichat-job-executor")
 (declare-function pichat-job-executor-chain-entry "pichat-job-executor")
 (declare-function pichat-job-executor-chain-delivery-text "pichat-job-executor")
-(declare-function pichat-job-executor--changed "pichat-job-executor")
+(declare-function pichat-job-executor-notify-changed "pichat-job-executor")
 (declare-function pichat-job-conversation-address-lost "pichat-job-conversation")
 (declare-function pichat-session-input-guard "pichat-session")
 (declare-function pichat-session-restart-operation "pichat-session")
@@ -81,7 +80,7 @@
 (defun pichat-job-tools--owner ()
   "Return the Jobs owner, initializing it as `pichat-jobs' does."
   (require 'pichat-jobs)
-  (pichat-jobs--engine))
+  (pichat-jobs-executor t))
 
 ;;; Presentation
 
@@ -692,7 +691,7 @@ non-nil when the state was settled synchronously."
                     executor entry delivery "not-notified"
                     (if (eq event 'session-ended) "Chat runtime stopped"
                       "Chat's Pi session changed")))
-                 (pichat-job-executor--changed executor)))))
+                 (pichat-job-executor-notify-changed executor)))))
         (dolist (event '(compaction-end session-ended session-rebinding))
           (push (cons session (cons event handler)) (plist-get delivery :handlers))
           (pichat-on event handler session)))
@@ -705,10 +704,10 @@ non-nil when the state was settled synchronously."
              (when (funcall settle (if (equal (plist-get (plist-get response :data) :disposition)
                                               "queued")
                                        "queued" "sent"))
-               (pichat-job-executor--changed executor)))
+               (pichat-job-executor-notify-changed executor)))
            (lambda (response _session)
              (when (funcall settle "not-notified" (pichat-job-tools--chain-refusal response))
-               (pichat-job-executor--changed executor))))
+               (pichat-job-executor-notify-changed executor))))
         (error
          (funcall settle "not-notified"
                   (concat "Could not send: "

@@ -133,7 +133,7 @@ a command without them would start without what the preset loads."
                    (and (stringp (plist-get data :prefix))
                         (file-remote-p (plist-get data :prefix)))))
     (user-error "Invalid captured job target"))
-  (pichat-transport--create
+  (pichat-transport-restore
    :id (plist-get data :id) :kind (intern (plist-get data :kind))
    :label (plist-get data :label) :tramp-prefix (plist-get data :prefix)
    :pi-executable (plist-get data :executable)
@@ -143,9 +143,8 @@ a command without them would start without what the preset loads."
                                ((stringp (plist-get entry :path)) (plist-get entry :path))
                                (t (user-error "Invalid remote search path"))))
                        (plist-get data :remote-path))
-   :runtime-home-value (plist-get data :home)
-   :mappings (pichat-transport--copy-mappings
-              (pichat-job-launch--unpairs (plist-get data :mappings)))))
+   :runtime-home (plist-get data :home)
+   :mappings (pichat-job-launch--unpairs (plist-get data :mappings))))
 
 (defun pichat-job-launch-capture (title instructions directory profile)
   "Return a job spec without starting or selecting a runtime.
@@ -155,7 +154,7 @@ settings and must select a model, not an existing Pi session.
 Complete command wrappers are not supported."
   (when pichat-rpc-command
     (user-error "Jobs require structured Pi launch settings, not a complete wrapper"))
-  (let* ((profile (pichat--normalize-launch-profile
+  (let* ((profile (pichat-normalize-launch-profile
                    (append '(:reuse new :persistence persistent) profile)))
          (model (plist-get profile :model)))
     (unless (stringp model)
@@ -209,14 +208,14 @@ preset or target definitions."
                  (not (file-remote-p runtime-directory)) command)
       (user-error "Invalid captured job launch configuration"))
     (pichat-job-launch--check-extensions preset command)
-    (let* ((scope (pichat--scope-for-directory directory nil transport))
+    (let* ((scope (pichat-scope-for-directory directory nil transport))
            (session (pichat-session-make
                      :cwd directory :emacs-cwd directory :runtime-cwd runtime-directory
                      :owner-directory directory :transport transport
-                     :path-context (pichat-path-context--create
-                                    :transport-id (pichat-transport-id transport)
-                                    :mappings (pichat-job-launch--unpairs (plist-get config :mappings))
-                                    :strict-p (eq (plist-get config :strict) t))
+                     :path-context (pichat-path-context-restore
+                                    (pichat-transport-id transport)
+                                    (pichat-job-launch--unpairs (plist-get config :mappings))
+                                    (eq (plist-get config :strict) t))
                      :persistence 'persistent :startup-model (plist-get config :model)
                      :preset-spec preset :tool-selection tools
                      :scope-key (nth 0 scope) :scope-label (nth 2 scope)

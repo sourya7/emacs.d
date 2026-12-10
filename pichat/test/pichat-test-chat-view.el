@@ -133,7 +133,7 @@
                             pichat-chat-follow-bottom-threshold))
                 ;; Status projection has a distinct edit path but must retain
                 ;; the same per-window reader/follower policy.
-                (pichat-chat--set-status 'view "[view status update]")
+                (pichat-chat-set-status 'view "[view status update]")
                 (redisplay t)
                 (should (equal reader-anchor
                                (pichat-test-chat-view--anchor-at

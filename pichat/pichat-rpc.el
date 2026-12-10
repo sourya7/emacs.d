@@ -122,8 +122,11 @@ Do not allocate a TTY for JSONL transports."
                  (repeat string))
   :group 'pichat)
 
-(defvar pichat-rpc--operation-token nil
-  "Dynamically bound by an owned runtime restart when sending its RPC calls.")
+(defvar pichat-rpc-operation-token nil
+  "Token of the restart operation that owns the RPC calls being sent.
+While a runtime restarts, `pichat-rpc-send' refuses input unless this is
+bound to the token of the runtime's restart operation.  Bind it with
+`let' around the calls; never set it globally.")
 
 (defun pichat-rpc-command-intent (command)
   "Classify COMMAND for pending continuation intent; unknowns invalidate.
@@ -135,14 +138,17 @@ This does not grant permission to bypass a runtime's input guard."
    ((member command '("set_session_name" "set_model" "cycle_model")) 'pending-setting)
    (t 'input)))
 
-(defun pichat-rpc--require-operation-ownership (session &optional command)
-  "Reject unowned input while SESSION is restarting or guarded.
-COMMAND lets an execution owner distinguish inspection from mutation."
+(defun pichat-rpc-require-operation-ownership (session &optional command)
+  "Signal a `user-error' unless the caller may send COMMAND to SESSION now.
+SESSION's input guard decides first.  While SESSION restarts, only calls
+made with `pichat-rpc-operation-token' bound to the restart's token may
+send.  COMMAND, an RPC command name, lets the guard tell inspection from
+input; input commands also count as user input for SESSION."
   (when-let* ((guard (pichat-session-input-guard session)))
     (funcall guard command))
   (when-let* ((operation (pichat-session-restart-operation session)))
     (unless (and (plist-get operation :token)
-                 (eq pichat-rpc--operation-token (plist-get operation :token)))
+                 (eq pichat-rpc-operation-token (plist-get operation :token)))
       (user-error "PiChat runtime is restarting; RPC input is temporarily unavailable")))
   (when (and (stringp command)
              (not (eq (pichat-rpc-command-intent command) 'inspection)))
@@ -196,7 +202,7 @@ Consumers still receive the complete event, not the diagnostic snapshot."
     ("extension_error" . extension-error))
   "Mapping from Pi RPC event type strings to PiChat event symbols.")
 
-(defun pichat-rpc--validate-preset-args (preset args)
+(defun pichat-rpc-validate-preset-args (preset args)
   "Reject conflicting generic Pi ARGS for configured PRESET."
   (when (pichat-presets-overrides-p preset)
     (let ((tools (plist-get preset :tools)))
@@ -257,7 +263,7 @@ to load, so callers refuse it."
   "Return the message refusing a runtime or probe for Pi's FAILURE line."
   (format "Added extension failed, so PiChat refused to use Pi: %s" failure))
 
-(defun pichat-rpc--validate-extensions (extensions)
+(defun pichat-rpc-validate-extensions (extensions)
   "Return a copy of added EXTENSIONS, or signal unless they are valid.
 EXTENSIONS is a list of distinct `pichat-presets-extension-spec-p' specs."
   (unless (and (proper-list-p extensions)
@@ -278,14 +284,14 @@ Complete local commands cannot safely be amended."
         (preset (plist-get launch-options :preset-spec))
         (model (plist-get launch-options :model))
         (preset-args (plist-get launch-options :preset-args))
-        (extensions (pichat-rpc--validate-extensions
+        (extensions (pichat-rpc-validate-extensions
                      (plist-get launch-options :extensions)))
         (structured-p (plist-get launch-options :structured-transport)))
     (unless (memq persistence '(persistent ephemeral))
       (user-error "Invalid PiChat persistence: %S" persistence))
     (when (and preset (not (and (listp preset) (symbolp (plist-get preset :name)))))
       (user-error "Invalid PiChat preset snapshot: %S" preset))
-    (pichat-rpc--validate-preset-args preset preset-args)
+    (pichat-rpc-validate-preset-args preset preset-args)
     (when preset (pichat-tool-selection-resolve preset (plist-get launch-options :tools)))
     (unless (or (null model)
                 (and (stringp model) (not (string-blank-p model))))
@@ -422,8 +428,11 @@ Do not dispatch callbacks into a replacement process."
          (or (null generation) ; Older unit fixtures have no generation token.
              (eql generation (pichat-session-process-generation session))))))
 
-(defvar pichat-rpc--internal-request nil
-  "Non-nil for an owned startup-control request, not conversation input.")
+(defvar pichat-rpc-internal-request nil
+  "Non-nil while sending owned startup-control requests.
+Bind it with `let' around the calls that verify a starting runtime's
+tools.  Such requests are sent before the runtime accepts conversation
+input and are never queued behind it.")
 
 (declare-function pichat-mcp-launch-command "pichat-mcp-launch" (session argv &optional current-p))
 (declare-function pichat-mcp-launch-startup-extensions "pichat-mcp-launch" (snapshot argv))
@@ -734,8 +743,14 @@ When LIMIT is non-nil, copy at most LIMIT leading characters."
 (defvar pichat-rpc--dispatch-process nil
   "Process that owns the JSONL record currently being dispatched.")
 
-(defun pichat-rpc--dispatch-current-p (session)
-  "Return non-nil if the currently dispatched record still owns SESSION."
+(defun pichat-rpc-dispatching-p ()
+  "Return non-nil while a record received from Pi is being dispatched."
+  (and pichat-rpc--dispatch-process t))
+
+(defun pichat-rpc-dispatch-current-p (session)
+  "Return non-nil unless the record being dispatched is from an old process.
+Non-nil outside dispatch, and while dispatching a record that SESSION's
+current Pi process sent."
   (or (null pichat-rpc--dispatch-process)
       (pichat-rpc--current-process-p session pichat-rpc--dispatch-process)))
 
@@ -840,6 +855,12 @@ Keep RAW in the diagnostics report, not in the error notice."
   "Return command name from PENDING request entry."
   (and (pichat-rpc--pending-plist-p pending)
        (plist-get pending :command)))
+
+(defun pichat-rpc-request-pending-p (session command)
+  "Return non-nil if SESSION awaits Pi's response to an RPC COMMAND request."
+  (cl-loop for pending being the hash-values of
+           (pichat-session-pending-responses session)
+           thereis (equal command (pichat-rpc--pending-command pending))))
 
 (defun pichat-rpc--pending-timer (pending)
   "Return timeout timer from PENDING request entry."
@@ -980,9 +1001,9 @@ must not update public state or become conversation/prompt acceptance events."
              (not (eq t (plist-get (plist-get response :data) :cancelled))))
     (pichat-chat-notices-resolve session (plist-get pending :notice-recovery))
     (pichat-emit session 'diagnostic-notices-changed))
-  (when (pichat-rpc--dispatch-current-p session)
+  (when (pichat-rpc-dispatch-current-p session)
     (pichat-emit session 'response-received :response response))
-    (when (pichat-rpc--dispatch-current-p session)
+    (when (pichat-rpc-dispatch-current-p session)
       (let ((command (or (plist-get response :command)
                          (pichat-rpc--pending-command pending))))
         (when (and success
@@ -993,9 +1014,9 @@ must not update public state or become conversation/prompt acceptance events."
           ;; mutate the session nor satisfy consumers waiting for the new
           ;; identity.
           (pichat-rpc--cancel-pending-command session "get_state" id)
-          (when (pichat-rpc--dispatch-current-p session)
+          (when (pichat-rpc-dispatch-current-p session)
             (pichat-rpc--cancel-pending-command session "get_session_stats" id))
-          (when (pichat-rpc--dispatch-current-p session)
+          (when (pichat-rpc-dispatch-current-p session)
             (setf (pichat-session-context-usage session) nil)
             ;; Invalidate consumers before command callbacks can request state
             ;; for the newly rebound session.
@@ -1004,7 +1025,7 @@ must not update public state or become conversation/prompt acceptance events."
             (pichat-emit session 'session-rebinding :command command
                          :response response))))
 
-      (when (and (pichat-rpc--dispatch-current-p session) success pending)
+      (when (and (pichat-rpc-dispatch-current-p session) success pending)
         (pcase (or (plist-get response :command)
                    (pichat-rpc--pending-command pending))
           ("get_state"
@@ -1017,7 +1038,7 @@ must not update public state or become conversation/prompt acceptance events."
                                  session previous))))
           ("get_session_stats"
            (pichat-session-apply-rpc-stats session (plist-get response :data)))))
-      (when (and (pichat-rpc--dispatch-current-p session) pending)
+      (when (and (pichat-rpc-dispatch-current-p session) pending)
         (if success
             (let ((callback (pichat-rpc--pending-callback pending)))
               (when callback
@@ -1108,17 +1129,17 @@ must not update public state or become conversation/prompt acceptance events."
              (pichat-session-state session)
              (if (pichat-session-streaming-p session) 'running 'idle))))
     (when (and (eq normalized 'session-info-changed)
-               (pichat-rpc--dispatch-current-p session))
+               (pichat-rpc-dispatch-current-p session))
       (pichat-emit session 'session-state-changed
                    :name (pichat-session-name session)))
     (when (eq normalized 'compaction-end)
       (pichat-emit session 'diagnostic-notices-changed))
     ;; Generic consumers see updated session state before the compatibility
     ;; event.  A consumer must subscribe to one form, never both.
-    (when (pichat-rpc--dispatch-current-p session)
+    (when (pichat-rpc-dispatch-current-p session)
       (pichat-emit session 'rpc-event
                    :raw event :normalized-event normalized))
-    (when (pichat-rpc--dispatch-current-p session)
+    (when (pichat-rpc-dispatch-current-p session)
       ;; Bridge requests must work before (or without) a chat buffer, so they
       ;; are answered here.  Only a tool call that needs approval reaches
       ;; the view.  Retain the generic event above, but never deliver an
@@ -1133,23 +1154,32 @@ must not update public state or become conversation/prompt acceptance events."
   "Send LINE to SESSION's RPC process, or queue it until ready."
   (let ((control (pichat-session-rpc-startup-control session)))
     (cond
-     ((and control (not (plist-get control :verified)) (not pichat-rpc--internal-request))
+     ((and control (not (plist-get control :verified)) (not pichat-rpc-internal-request))
       (push line (plist-get control :queue)))
      ((pichat-session-rpc-ready-p session)
       (process-send-string (pichat-session-process session) line))
      (t (push line (pichat-session-rpc-send-queue session))))))
+
+(defun pichat-rpc-startup-verified (session)
+  "Accept input for SESSION, whose selected tools were verified at startup.
+Send the requests held back meanwhile, in the order they were made."
+  (when-let* ((control (pichat-session-rpc-startup-control session)))
+    (setf (plist-get control :verified) t)
+    (let ((queue (nreverse (plist-get control :queue))))
+      (setf (plist-get control :queue) nil)
+      (dolist (line queue) (pichat-rpc--write-line session line)))))
 
 ;;;###autoload
 (defun pichat-rpc-send (session type payload callback &optional error-callback)
   "Send RPC command TYPE with PAYLOAD for SESSION.
 Return the request ID.  Call CALLBACK on success or ERROR-CALLBACK on
 failure, each with the reply plist and SESSION."
-  (pichat-rpc--require-operation-ownership session type)
+  (pichat-rpc-require-operation-ownership session type)
   (unless (pichat-session-alive-p session)
     (error "PiChat RPC process is not alive"))
   (when (and (pichat-session-rpc-startup-control session)
              (not (plist-get (pichat-session-rpc-startup-control session) :verified))
-             (not pichat-rpc--internal-request)
+             (not pichat-rpc-internal-request)
              (member type '("prompt" "steer" "follow_up")))
     (user-error "PiChat is still enabling the selected extension tools"))
   (let* ((id (pichat-rpc--next-id session))
@@ -1157,7 +1187,7 @@ failure, each with the reply plist and SESSION."
          (line (concat (pichat-rpc--json-encode command) "\n"))
          (pending (list :callback callback
                         :error-callback error-callback
-                        :internal pichat-rpc--internal-request :command type
+                        :internal pichat-rpc-internal-request :command type
                         :diagnostic-context (pichat-chat-diagnostics-context session)
                         :notice-recovery
                         (when (equal type "compact")
@@ -1173,7 +1203,7 @@ failure, each with the reply plist and SESSION."
 
 (defun pichat-rpc-send-notification (session payload)
   "Send raw notification PAYLOAD without request id to SESSION."
-  (pichat-rpc--require-operation-ownership session (plist-get payload :type))
+  (pichat-rpc-require-operation-ownership session (plist-get payload :type))
   (unless (pichat-session-alive-p session)
     (error "PiChat RPC process is not alive"))
   (let ((line (concat (pichat-rpc--json-encode payload) "\n")))

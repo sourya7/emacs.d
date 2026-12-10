@@ -242,8 +242,10 @@ helper remain directly readable."
     (when (eq capability (gethash session pichat-archive--capability-cache))
       (remhash session pichat-archive--capability-cache))))
 
-(defun pichat-archive--decode-json (text)
-  "Decode one compact JSON object from TEXT."
+(defun pichat-archive-decode-line (text)
+  "Return the plist that one line TEXT of archive helper output encodes.
+TEXT is a compact JSON object.  JSON null becomes nil, false
+`:json-false' and arrays lists.  Signal an error if TEXT is not JSON."
   (json-parse-string text :object-type 'plist :array-type 'list
                      :null-object nil :false-object :json-false))
 
@@ -253,7 +255,7 @@ helper remain directly readable."
     (error "Archive helper output exceeded %d bytes" pichat-archive-output-limit))
   (let (objects)
     (dolist (line (split-string text "\n" t "[[:space:]\r]+") (nreverse objects))
-      (push (pichat-archive--decode-json line) objects))))
+      (push (pichat-archive-decode-line line) objects))))
 
 (defun pichat-archive--error-class (code exit-status)
   "Classify helper CODE and EXIT-STATUS."
@@ -270,7 +272,7 @@ helper remain directly readable."
   (let* ((trimmed (string-trim (or stderr "")))
          (object (condition-case nil
                      (and (not (string-empty-p trimmed))
-                          (pichat-archive--decode-json trimmed))
+                          (pichat-archive-decode-line trimmed))
                    (error nil)))
          (code (and object (plist-get object :code)))
          (message-text (and object (plist-get object :message))))

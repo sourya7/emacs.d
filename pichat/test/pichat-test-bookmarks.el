@@ -194,7 +194,7 @@
                          (if (= calls 1)
                              (funcall (plist-get options :error-callback) '(:error "load failed") host)
                            (funcall (plist-get options :ready) host)))))
-              (let ((key (pichat--selected-file-key pichat-transport-local "/runtime/saved.jsonl")))
+              (let ((key (pichat-saved-session-file-key pichat-transport-local "/runtime/saved.jsonl")))
                 (cl-letf (((symbol-function 'pichat-reconfigure-source-claim)
                            (lambda (_) (list :key key :uncertain t))))
                   (should-error (bookmark-jump record) :type 'user-error)
@@ -271,7 +271,7 @@
                                (lambda (b)
                                  (should (eq b buffer))
                                  (with-current-buffer b
-                                   (should (equal (pichat-sessions--entry-id-at-point) "alternate-leaf"))
+                                   (should (equal (pichat-sessions-entry-id-at-point) "alternate-leaf"))
                                    (should (equal pichat-sessions--leaf-id
                                                   (plist-get (plist-get tree :data) :leafId))))))
                 (with-current-buffer buffer (setq pichat-sessions--query "impossible-filter"))

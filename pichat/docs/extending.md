@@ -189,6 +189,68 @@ For example, to note in the echo area when a job run finishes:
                      (plist-get run :result))))
 ```
 
+## Lisp functions
+
+Functions for other packages and your configuration, grouped by owner.
+Their docstrings give the arguments and the contract. Other names without
+a double dash are public too, but mainly serve PiChat's own files.
+
+Runtimes:
+
+- `pichat-session-list`, `pichat-session-by-runtime-id`: the runtimes in
+  the runtime manager, and one by its ID.
+- `pichat-start-session`, `pichat-stop-session`, `pichat-forget-session`:
+  start, stop or forget a runtime.
+- `pichat-session-default-p`, `pichat-set-default-session`: the preferred
+  runtime of a runtime's scope.
+- `pichat-scope-for-directory`, `pichat-project-root`: the owner scope and
+  project a directory belongs to.
+- `pichat-saved-session-file-key`, `pichat-saved-session-file-writer`:
+  which runtime writes a saved session file, to avoid starting a second
+  writer.
+
+Chats:
+
+- `pichat-chat-open`, `pichat-chat-owned-buffer`: show a runtime's chat,
+  or return it without showing it.
+- `pichat-chat-canonical-entry-cache`, `pichat-chat-live-transcript`: the
+  settled transcript and what Pi has streamed since.
+- `pichat-chat-source-token`, `pichat-chat-source-generation`: identify the
+  Pi session a chat shows, to check later that it still shows it.
+- `pichat-chat-pending-work`, `pichat-chat-queue-counts`: unfinished
+  submissions, extension questions, synchronization and queued messages.
+- `pichat-chat-set-status`, `pichat-chat-clear-status`: a status line of
+  your own below the transcript.
+- `pichat-chat-refresh-header` and the draft functions above.
+
+The object at point, for commands, menus and Embark targets:
+
+- `pichat-session-manager-runtime-at-point`: the runtime manager row.
+- `pichat-jobs-id-at-point`: the saved job or job run row in Jobs and Runs.
+- `pichat-sessions-entry-id-at-point`: the Session History entry.
+- `pichat-chat-artifacts-at-point`: the code block or other artifact in a
+  chat.
+
+Commands that act on a given object instead of the one at point, when
+called from Lisp: `pichat-add-reference` (a chat buffer),
+`pichat-session-manager-name` and `pichat-session-manager-stop` (a
+runtime, without asking), `pichat-artifact-result-copy-report` and
+`pichat-artifact-result-share` (a result view), and the Jobs commands that
+take a TARGET, such as `pichat-jobs-run`.
+
+Jobs:
+
+- `pichat-jobs-store`: the job store, without starting Jobs.
+- `pichat-jobs-executor`: the job executor; nil until Jobs starts, unless
+  you ask to start it.
+- `pichat-job-record`, `pichat-job-executor-store`: read a job or job run.
+- `pichat-job-executor-notify-changed`: tell observers after changing the
+  store yourself.
+
+Saved sessions: `pichat-sessions-emacs-file` and
+`pichat-sessions-runtime-file` translate a saved session file's name
+between Emacs and a runtime.
+
 ## Project commands
 
 PiChat keeps no project registry of its own. To add it to `project.el`:

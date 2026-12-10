@@ -332,10 +332,10 @@
       (should-error (pichat-rpc-send-notification
                      session '(:type "extension_ui_response"))
                     :type 'user-error)
-      (let ((pichat-rpc--operation-token (make-symbol "stale")))
+      (let ((pichat-rpc-operation-token (make-symbol "stale")))
         (should-error (pichat-rpc-send session "get_state" nil nil)
                       :type 'user-error))
-      (let ((pichat-rpc--operation-token token))
+      (let ((pichat-rpc-operation-token token))
         (should (stringp (pichat-rpc-send session "get_state" nil nil))))
       (should (= 1 (hash-table-count
                     (pichat-session-pending-responses session)))))))

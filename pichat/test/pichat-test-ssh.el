@@ -281,7 +281,7 @@ Reject probe errors rather than mistaking them for successful shutdown."
        (unwind-protect
            (progn
              (setq list-endpoint
-                   (pichat--list-models-async
+                   (pichat-list-models-async
                     "pichat-list-fixture"
                     (lambda (result)
                       (cl-incf calls)

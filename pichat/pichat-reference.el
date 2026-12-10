@@ -29,8 +29,8 @@
 (declare-function pichat-chat-draft-text "pichat-chat" (target))
 (declare-function pichat-chat-draft-replace "pichat-chat" (target text &optional point-offset))
 (declare-function bufferlo-local-buffer-p "bufferlo" (buffer &optional frame tabnum include-hidden))
-(declare-function pichat--project-root "pichat" (&optional directory))
-(declare-function pichat--scope-for-directory "pichat" (&optional directory force-global target-id))
+(declare-function pichat-project-root "pichat" (&optional directory))
+(declare-function pichat-scope-for-directory "pichat" (&optional directory force-global target-id))
 (declare-function pichat-session-buffer "pichat-session")
 (declare-function pichat-session-owner-scope-key "pichat-session")
 (declare-function pichat-session-path-context "pichat-session")
@@ -111,9 +111,9 @@ selected implicitly.  Otherwise use the source project scope."
             (pichat-reference--choose-chat local)
           (pichat-reference--read-chat-buffer buffers))))
      (t
-      (let* ((scope (and (fboundp 'pichat--project-root)
-                         (pichat--project-root default-directory)
-                         (pichat--scope-for-directory default-directory)))
+      (let* ((scope (and (fboundp 'pichat-project-root)
+                         (pichat-project-root default-directory)
+                         (pichat-scope-for-directory default-directory)))
              (matched (and scope
                            (cl-remove-if-not
                             (lambda (buffer)
@@ -329,14 +329,21 @@ CAPTURED-TARGET retains an earlier destination across collection."
        (concat input (if at-bol "" "\n") text)))))
 
 ;;;###autoload
-(defun pichat-add-reference (&optional prompt-for-chat-buffer)
-  "Add a reference from point or the active region to a chat draft.
-With a prefix argument PROMPT-FOR-CHAT-BUFFER, ask which chat to use.
-Otherwise choose a chat in the current Bufferlo tab, or in the source
-project's scope without Bufferlo; ask if ambiguous.  From a chat without
-a region, ask for a file to reference.  Do not send the draft."
-  (interactive "P")
-  (let* ((target (pichat-reference--target-buffer prompt-for-chat-buffer))
+(defun pichat-add-reference (&optional chat)
+  "Add a reference from point or the active region to the draft of CHAT.
+CHAT is a chat buffer.  When nil, choose a chat in the current Bufferlo
+tab, or in the source project's scope without Bufferlo, and ask if that
+is ambiguous; with a prefix argument, always ask.  From a chat without a
+region, ask for a file to reference.  Do not send the draft."
+  (interactive (list (and current-prefix-arg
+                          (pichat-reference--target-buffer t))))
+  (let* ((target (if chat
+                     (or (and (buffer-live-p chat)
+                              (with-current-buffer chat
+                                (derived-mode-p 'pichat-chat-mode))
+                              chat)
+                         (user-error "Not a live PiChat chat buffer: %S" chat))
+                   (pichat-reference--target-buffer)))
          (session (with-current-buffer target pichat-chat-session))
          (draft-target (pichat-chat-draft-capture target))
          (pichat-reference--path-context

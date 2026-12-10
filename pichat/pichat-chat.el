@@ -43,7 +43,6 @@
 
 (defvar bookmark-make-record-function)
 (defvar pichat-current-session)
-(defvar pichat--sessions-by-scope)
 
 (defcustom pichat-chat-header-show-directory t
   "Whether the fixed header shows the runtime working directory.
@@ -648,8 +647,9 @@ sending it.
         (project-name (pichat-chat--project-name session)))
     (pichat-buffer-chat-name short-id project-name)))
 
-(defun pichat-chat--rename-buffer-maybe (&optional session)
-  "Rename the current chat buffer to match SESSION's compact identity."
+(defun pichat-chat-update-buffer-name (&optional session)
+  "Rename the current chat buffer after SESSION's runtime and project.
+SESSION defaults to the chat's runtime.  See `pichat-chat-buffer-name'."
   (when-let* ((s (or session pichat-chat-session)))
     (let ((name (pichat-chat-buffer-name s)))
       (unless (string= (buffer-name) name)
@@ -798,11 +798,11 @@ When DEFER-SYNC is non-nil, wait for a subsequent authoritative state reply."
         (setq pichat-chat--sync-in-flight nil
               pichat-chat--sync-pending nil
               pichat-chat--source-rebinding-p t)
-        (pichat-chat--set-status 'restart "[runtime reloading; snapshot retained]"))
+        (pichat-chat-set-status 'restart "[runtime reloading; snapshot retained]"))
     (pichat-chat--reset-for-source nil nil t)
     (setq pichat-chat--source-bound-p nil
           pichat-chat--source-rebinding-p t)
-    (pichat-chat--set-status 'source "[session source changing]"))
+    (pichat-chat-set-status 'source "[session source changing]"))
   (pichat-chat--project-diagnostic-notices pichat-chat-session)
   (force-mode-line-update))
 
@@ -833,8 +833,15 @@ conversation; an unwritten empty source may commit a verified new Pi session."
   (clrhash pichat-chat--extension-widgets)
   (pichat-chat--project-extension-statuses)
   (pichat-chat--render-extension-widgets)
-  (pichat-chat--set-status 'restart "[runtime restarting; snapshot retained]")
+  (pichat-chat-set-status 'restart "[runtime restarting; snapshot retained]")
   pichat-chat--restart-staging)
+
+(defun pichat-chat-staged-restart (buffer)
+  "Return the restart snapshot that chat BUFFER keeps, or nil.
+The value is the plist `pichat-chat-stage-restart' returned; the chat
+keeps it until the restart is committed."
+  (and (buffer-live-p buffer)
+       (buffer-local-value 'pichat-chat--restart-staging buffer)))
 
 (defun pichat-chat--project-restart-cache (cache)
   "Project verified restart CACHE without clearing staging on render failure."
@@ -864,8 +871,8 @@ staging state for explicit recovery."
     (pichat-chat--project-restart-cache cache)
     (setq pichat-chat--restart-staging nil
           pichat-chat--source-rebinding-p nil)
-    (pichat-chat--set-status 'restart nil)
-    (pichat-chat--set-status 'session nil)
+    (pichat-chat-set-status 'restart nil)
+    (pichat-chat-set-status 'session nil)
     (pichat-chat--refresh-header session)
     cache))
 
@@ -900,8 +907,8 @@ the previous empty Pi session."
        pichat-chat--source-generation (pichat-chat--completion-source-key))
       (pichat-chat-navigation-retarget-compose
        (pichat-session-buffer session) old-token (pichat-chat--compose-source-token))
-      (pichat-chat--set-status 'restart nil)
-      (pichat-chat--set-status 'session nil)
+      (pichat-chat-set-status 'restart nil)
+      (pichat-chat-set-status 'session nil)
       (pichat-chat--refresh-header session)
       cache)))
 
@@ -1002,7 +1009,7 @@ Creating ownership never displays a window or activates pending dialog requests.
                      pichat-chat--recoverable-submissions))
         (setf (pichat-session-input-recovery session) nil)
         (pichat-chat--update-recovery-status))
-      (pichat-chat--rename-buffer-maybe session)
+      (pichat-chat-update-buffer-name session)
       (pichat-chat--install-handlers session buffer)
       (when (fboundp 'pichat-note-session-updated)
         (pichat-note-session-updated session))
@@ -1564,9 +1571,11 @@ straightforward to exercise without synthesizing mouse input."
               (<= input-pos (point-max))
               (get-text-property prompt-pos 'pichat-live-prompt)))))
 
-(defun pichat-chat--bar-prefix (&optional live)
-  "Return a propertized PiChat left-bar prefix.
-When LIVE is non-nil, mark the prefix as the current live prompt."
+(defun pichat-chat-bar-prefix (&optional live)
+  "Return the bar that chat buffers show left of the user's input.
+Use it as `line-prefix' and `wrap-prefix' to style text as input.  LIVE
+non-nil marks it as the bar of the current prompt, which only chat
+buffers need."
   (concat
    (propertize "▌"
                'font-lock-face '(pichat-input-bar-face pichat-input-block-face)
@@ -1616,7 +1625,7 @@ editable by the user."
         (set-marker pichat-chat--widget-end (point)))
       (set-marker pichat-chat--prompt-start (point))
       (let ((label-start (point)))
-        (insert (pichat-chat--bar-prefix t))
+        (insert (pichat-chat-bar-prefix t))
         (pichat-chat--protect-region label-start (point)))
       (set-marker pichat-chat--input-start (point))
       (pichat-chat--style-live-input)
@@ -1950,7 +1959,7 @@ Nested calls in another buffer establish an independent transaction."
              pichat-chat--pending-attachments images))
       (pichat-chat--refresh-attachment-status))
     (when (cl-some (lambda (record) (not (plist-get record :known))) records)
-      (pichat-chat--set-status
+      (pichat-chat-set-status
        'queue-recall "[Queue recalled as text; unmatched images were not restored]")
       (message "PiChat: unmatched queue images were not restored"))))
 
@@ -2080,7 +2089,7 @@ A successful unrelated new session clears Session History source navigation."
        (if (plist-get (plist-get response :data) :cancelled)
            (message "PiChat new session cancelled")
          (pichat-sessions-clear-source-navigation session)
-         (pichat-chat--set-status 'source "[new session]")
+         (pichat-chat-set-status 'source "[new session]")
          (pichat-backend-get-state
           session (lambda (_r _s) (force-mode-line-update))))))))
 
@@ -2257,7 +2266,7 @@ match SESSION."
         (lambda (_state-response _session)
           (when (buffer-live-p (pichat-session-buffer s))
             (with-current-buffer (pichat-session-buffer s)
-              (pichat-chat--rename-buffer-maybe s)
+              (pichat-chat-update-buffer-name s)
               (force-mode-line-update)))
           (message "PiChat session name set: %s" name)))))))
 
@@ -3654,7 +3663,7 @@ ordinary browser opens retain their existing state-ready contract."
                    (progn
                      (pichat-chat--apply-sync-response
                       response full base-cache)
-                     (pichat-chat--set-status 'synchronization nil)
+                     (pichat-chat-set-status 'synchronization nil)
                      ;; A successful authoritative projection repairs any
                      ;; transcript event lost to malformed RPC framing.  Keep
                      ;; the retained diagnostic available in the explicit
@@ -3669,7 +3678,7 @@ ordinary browser opens retain their existing state-ready contract."
                                   :session-id session-id :session-file session-file
                                   :cache pichat-chat--entry-cache))
                  (error
-                  (pichat-chat--set-status
+                  (pichat-chat-set-status
                    'synchronization
                    "[not synchronized with Pi session]")
                   (message "PiChat synchronization rejected session data: %s"
@@ -3692,7 +3701,7 @@ ordinary browser opens retain their existing state-ready contract."
                      ;; without `since'; the full request does not recurse.
                      (pichat-chat--queue-sync 'full)
                      (pichat-chat--finish-sync generation))
-                 (pichat-chat--set-status
+                 (pichat-chat-set-status
                   'synchronization
                   "[not synchronized with Pi session]")
                  (message "PiChat synchronization failed: %s"
@@ -4274,9 +4283,12 @@ Return non-nil only when the in-memory status state changes."
               (append pichat-chat--status-lines (list (cons key text)))))
       t)))
 
-(defun pichat-chat--set-status (key text)
-  "Transactionally set status KEY to TEXT, or remove it when TEXT is nil.
-Return non-nil only when the projected status value changes."
+(defun pichat-chat-set-status (key text)
+  "Show TEXT as status line KEY in the current chat buffer.
+KEY is a symbol naming the status line; nil TEXT removes it.  Status
+lines appear below the transcript, in the order they were first set.
+If the buffer cannot be redrawn, nothing changes and the error is
+signaled.  Return non-nil if the shown status changed."
   (let ((text (pichat-chat--normalize-status-text text)))
     (unless (equal (cdr (assq key pichat-chat--status-lines)) text)
       (pichat-chat--preserve-view
@@ -4284,6 +4296,14 @@ Return non-nil only when the projected status value changes."
           (pichat-chat--set-status-state key text)
           (pichat-chat--render-status-region)))
       t)))
+
+(defun pichat-chat-clear-status (key)
+  "Remove status line KEY from the current chat buffer.
+Unlike `pichat-chat-set-status' with nil, this never signals: if the
+buffer cannot be redrawn now, KEY is dropped all the same and the next
+redraw omits it."
+  (condition-case nil (pichat-chat-set-status key nil)
+    (error (pichat-chat--set-status-state key nil))))
 
 (defun pichat-chat--on-simple-event (session event plist)
   "Render SESSION's simple EVENT with payload PLIST when appropriate."
@@ -4298,30 +4318,30 @@ Return non-nil only when the projected status value changes."
       ('compaction-start
        (when pichat-chat--held-release
          (pichat-chat-input-abandon-in-flight))
-       (pichat-chat--set-status 'compaction
+       (pichat-chat-set-status 'compaction
                                 (pichat-render-event-line raw)))
       ('compaction-end
        (pichat-chat-input-compaction-end raw)
        (cond
         ((eq t (plist-get raw :aborted))
-         (pichat-chat--set-status 'compaction "[compaction aborted]"))
+         (pichat-chat-set-status 'compaction "[compaction aborted]"))
         ((plist-get raw :errorMessage)
-         (pichat-chat--set-status
+         (pichat-chat-set-status
           'compaction
           (unless (pichat-chat-notices-current session 'compaction-event "compact")
             (format "[compaction failed: %s]"
                     (pichat-chat--bounded-notice
                      (plist-get raw :errorMessage))))))
         (t
-         (pichat-chat--set-status 'compaction nil)
+         (pichat-chat-set-status 'compaction nil)
          (pichat-chat--refresh-stats session 'compaction)
          (pichat-chat--request-sync nil))))
       ('retry-start
-       (pichat-chat--set-status 'retry (pichat-render-event-line raw)))
+       (pichat-chat-set-status 'retry (pichat-render-event-line raw)))
       ('retry-end
-       (pichat-chat--set-status 'retry nil))
+       (pichat-chat-set-status 'retry nil))
       ('queue-update
-       (pichat-chat--set-status
+       (pichat-chat-set-status
         'queue
         (unless (and (zerop (car pichat-chat--queue-counts))
                      (zerop (cdr pichat-chat--queue-counts)))
@@ -4330,7 +4350,7 @@ Return non-nil only when the projected status value changes."
                   (cdr pichat-chat--queue-counts)))))
       ((or 'agent-start 'agent-settled)
        (when pichat-chat-show-lifecycle-events
-         (pichat-chat--set-status 'agent
+         (pichat-chat-set-status 'agent
                                   (pichat-render-event-line raw)))))))
 
 (defun pichat-chat--on-agent-start (session event plist)
@@ -4367,12 +4387,12 @@ EVENT and PLIST are the agent settlement event and payload."
     (pichat-chat--refresh-source-identity session)
     (when rebound
       (setq pichat-chat--source-rebinding-p nil)
-      (pichat-chat--set-status 'source nil)
+      (pichat-chat-set-status 'source nil)
       (pichat-chat--request-sync t))
     (when (or rebound
               (/= source-generation pichat-chat--source-generation))
       (pichat-chat--refresh-slash-commands session)))
-  (pichat-chat--rename-buffer-maybe session)
+  (pichat-chat-update-buffer-name session)
   (pichat-chat--refresh-header session)
   (pichat-chat--refresh-stats session 'state)
   (pichat-chat--project-diagnostic-notices session)
@@ -4419,7 +4439,7 @@ EVENT and PLIST are the agent settlement event and payload."
                 (eq (eq key 'rpc-parse)
                     (eq (plist-get record :origin) 'rpc-parse)))
               records)))
-        (pichat-chat--set-status
+        (pichat-chat-set-status
          key (when selected
                (concat
                 (truncate-string-to-width
@@ -4441,7 +4461,7 @@ This acknowledges all active notices, not the draft, attachments or runtime."
   ;; Compaction's event status is transient, separate from retained RPC errors.
   (when (string-match-p "\\`\\[compaction \\(?:failed\\|aborted\\)"
                         (or (cdr (assq 'compaction pichat-chat--status-lines)) ""))
-    (pichat-chat--set-status 'compaction nil))
+    (pichat-chat-set-status 'compaction nil))
   (pichat-chat--project-diagnostic-notices pichat-chat-session))
 
 (defun pichat-chat--on-error (session _event plist)
@@ -4455,7 +4475,7 @@ This acknowledges all active notices, not the draft, attachments or runtime."
                    (pichat-chat-notices-current session))
              (string-prefix-p "[compaction failed:"
                               (or (cdr (assq 'compaction pichat-chat--status-lines)) "")))
-    (pichat-chat--set-status 'compaction nil))
+    (pichat-chat-set-status 'compaction nil))
   (pichat-chat--project-diagnostic-notices session))
 
 (defun pichat-chat--update-pending-ui-count ()
@@ -4524,7 +4544,7 @@ not run.  Other extensions' dialogs are untouched."
   (setq pichat-chat--queue-counts '(0 . 0))
   (pichat-chat--cancel-stats-request)
   (pichat-chat--cancel-pending-ui-requests)
-  (pichat-chat--set-status 'session "[session ended]"))
+  (pichat-chat-set-status 'session "[session ended]"))
 
 (defun pichat-chat--render-extension-widgets ()
   "Render extension widgets in a dedicated region before the prompt."
@@ -4815,9 +4835,9 @@ not run.  Other extensions' dialogs are untouched."
         (if (pichat-bridge-transport-request-p raw)
             (pichat-bridge-transport-handle session raw)
           (let* ((operation (pichat-session-restart-operation session))
-                 (pichat-rpc--operation-token
-                  (and operation pichat-rpc--dispatch-process
-                       (pichat-rpc--dispatch-current-p session)
+                 (pichat-rpc-operation-token
+                  (and operation (pichat-rpc-dispatching-p)
+                       (pichat-rpc-dispatch-current-p session)
                        (plist-get operation :token))))
             (pichat-rpc-extension-ui-cancel session (plist-get raw :id))))))
      ;; The RPC dispatcher answers every other bridge request, so a bridge
@@ -4869,7 +4889,7 @@ not run.  Other extensions' dialogs are untouched."
      ((string= method "set_editor_text")
       (pichat-chat--set-input-text (or (plist-get raw :text) "")))
      (t
-      (pichat-chat--set-status
+      (pichat-chat-set-status
        'extension-ui
        (format "[ui:%s]" (or method "unknown")))))))
 
@@ -4924,11 +4944,81 @@ and finally the prompt while Pi is running."
     (goto-char (plist-get target :position))
     (message "PiChat active item: %s" (plist-get target :kind))))
 
-(defun pichat-chat--source-token ()
-  "Return the current chat source identity."
+(defun pichat-chat-source-token ()
+  "Return the identity of the Pi session the current chat buffer shows.
+The value changes whenever the chat binds a Pi session, even the same
+one again, so a value captured earlier is `equal' to the current one
+only while the chat still shows what it showed then."
   (list pichat-chat--source-generation
         pichat-chat--source-session-id
         pichat-chat--source-session-file))
+
+(defun pichat-chat-source-generation (buffer)
+  "Return chat BUFFER's source generation, or nil if BUFFER is no chat.
+The generation is a number that grows whenever the chat binds a Pi
+session, even the same one again.  It is the first element of
+`pichat-chat-source-token'."
+  (and (buffer-live-p buffer)
+       (local-variable-p 'pichat-chat--source-generation buffer)
+       (buffer-local-value 'pichat-chat--source-generation buffer)))
+
+(defun pichat-chat-pending-work (buffer)
+  "Return the kinds of unfinished work in chat BUFFER, as a list.
+The elements are symbols, each present once at most:
+- `submission': a prompt was submitted and Pi has not accepted it, or
+  its images are still being sent;
+- `extension-ui': an extension waits for the user's answer;
+- `sync': a transcript synchronization is running or requested;
+- `source': the chat has not yet bound its Pi session, is binding
+  another one, or shows a snapshot kept during a restart;
+- `queue': steering or follow-up messages are queued in Pi.
+Return nil when BUFFER is idle in all these respects."
+  (with-current-buffer buffer
+    (let (work)
+      (when (or (and (hash-table-p pichat-chat--pending-submissions)
+                     (> (hash-table-count pichat-chat--pending-submissions) 0))
+                (and (hash-table-p pichat-chat--in-flight-attachments)
+                     (> (hash-table-count pichat-chat--in-flight-attachments) 0)))
+        (push 'submission work))
+      (when (> (or pichat-chat--pending-ui-count 0) 0)
+        (push 'extension-ui work))
+      (when (or pichat-chat--sync-in-flight pichat-chat--sync-pending)
+        (push 'sync work))
+      (when (or pichat-chat--restart-staging pichat-chat--source-rebinding-p
+                (not pichat-chat--source-bound-p))
+        (push 'source work))
+      (when (or (> (or (car pichat-chat--queue-counts) 0) 0)
+                (> (or (cdr pichat-chat--queue-counts) 0) 0))
+        (push 'queue work))
+      (nreverse work))))
+
+(defun pichat-chat-queue-counts (buffer)
+  "Return (STEERING . FOLLOW-UP), the messages queued in Pi for chat BUFFER.
+Both are counts from Pi's latest queue report."
+  (buffer-local-value 'pichat-chat--queue-counts buffer))
+
+(defun pichat-chat-settlement-sequence (buffer)
+  "Return how many times the agent settled while chat BUFFER showed it.
+The count grows by one when the agent settles, before the chat requests
+the transcript synchronization that follows.  The synchronization's
+`transcript-synchronized' or `transcript-sync-failed' event carries the
+count as `:settlement-sequence'."
+  (buffer-local-value 'pichat-chat--settlement-sequence buffer))
+
+(defun pichat-chat-canonical-bounds ()
+  "Return (START . END) of the settled transcript in the current chat.
+Return nil outside a chat buffer or before the chat has a transcript."
+  (let ((start (and (markerp pichat-chat--canonical-start)
+                    (marker-position pichat-chat--canonical-start)))
+        (end (and (markerp pichat-chat--canonical-end)
+                  (marker-position pichat-chat--canonical-end))))
+    (and start end (<= start end) (cons start end))))
+
+(defun pichat-chat-draft-start ()
+  "Return the position where the draft starts in the current chat buffer.
+Return nil outside a chat buffer or while the chat shows no prompt."
+  (and (markerp pichat-chat--input-start)
+       (marker-position pichat-chat--input-start)))
 
 (cl-defstruct (pichat-chat-draft-target
                (:constructor pichat-chat--make-draft-target))
@@ -4947,7 +5037,7 @@ compares it to the source currently bound to the exact owning runtime."
     (with-current-buffer buffer
       (pichat-chat--make-draft-target
        :buffer buffer :session pichat-chat-session
-       :source-token (or source-token (pichat-chat--source-token))))))
+       :source-token (or source-token (pichat-chat-source-token))))))
 
 (defun pichat-chat-draft-current-p (target)
   "Return non-nil if captured draft TARGET still owns the same chat source.
@@ -4959,7 +5049,7 @@ This is an edit-only guard; a stopped runtime is still a valid draft target."
                 (and (derived-mode-p 'pichat-chat-mode)
                      (eq pichat-chat-session
                          (pichat-chat-draft-target-session target))
-                     (equal (pichat-chat--source-token)
+                     (equal (pichat-chat-source-token)
                             (pichat-chat-draft-target-source-token target))))))))
 
 (defun pichat-chat-draft--require-current (target)
@@ -5093,7 +5183,7 @@ visible block start without changing the user's disclosure choices."
 
 (defun pichat-chat--response-view-refresh (response)
   "Return a refreshed canonical RESPONSE or reject stale source identity."
-  (let ((token (pichat-chat--source-token)))
+  (let ((token (pichat-chat-source-token)))
     (unless (pichat-chat-navigation-response-current-p
              response pichat-chat--canonical-transcript token)
       (user-error "PiChat response source changed; snapshot preserved"))
@@ -5104,7 +5194,7 @@ visible block start without changing the user's disclosure choices."
 
 (defun pichat-chat--response-view-adjacent (response direction)
   "Find an adjacent settled RESPONSE in DIRECTION, rejecting stale sources."
-  (let ((token (pichat-chat--source-token)))
+  (let ((token (pichat-chat-source-token)))
     (unless (pichat-chat-navigation-response-current-p
              response pichat-chat--canonical-transcript token)
       (user-error "PiChat response source changed; snapshot preserved"))
@@ -5114,7 +5204,7 @@ visible block start without changing the user's disclosure choices."
 
 (defun pichat-chat--response-view-origin-position (response)
   "Return RESPONSE's current canonical display position or reject it."
-  (let ((token (pichat-chat--source-token)))
+  (let ((token (pichat-chat-source-token)))
     (unless (pichat-chat-navigation-response-current-p
              response pichat-chat--canonical-transcript token)
       (user-error "PiChat response source changed; snapshot preserved"))
@@ -5142,7 +5232,7 @@ visible block start without changing the user's disclosure choices."
           (pichat-chat-navigation-select-response
            pichat-chat--canonical-transcript
            (get-text-property (point) 'pichat-node-key)
-           (pichat-chat--source-token))))
+           (pichat-chat-source-token))))
     (unless response (user-error "No settled assistant response to view"))
     (pichat-response-view-open
      response origin #'pichat-chat--response-view-refresh

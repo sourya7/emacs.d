@@ -16,11 +16,9 @@
 Only runs overlapping the half-open range FROM to TO are visited.  Omitted
 bounds mean the canonical region.  Never clip a run to the requested range:
 Markdown fences and tables need their complete contiguous prose context."
-  (let ((start (and (markerp pichat-chat--canonical-start)
-                    (marker-position pichat-chat--canonical-start)))
-        (end (and (markerp pichat-chat--canonical-end)
-                  (marker-position pichat-chat--canonical-end))) runs)
-    (when (and start end (<= start end))
+  (let* ((bounds (pichat-chat-canonical-bounds))
+         (start (car bounds)) (end (cdr bounds)) runs)
+    (when bounds
       (let ((pos (max start (or from start)))
             (limit (min end (or to end)))
             (initial t))
@@ -60,7 +58,7 @@ artifact start afterward."
              append (let ((source (buffer-substring-no-properties start end)))
                       (mapcar (lambda (artifact)
                                 (setf (pichat-artifact-identity artifact)
-                                      (list (current-buffer) (pichat-chat--source-token)
+                                      (list (current-buffer) (pichat-chat-source-token)
                                             node source
                                             (pichat-artifact-runner-capture-session pichat-chat-session)
                                             default-directory))
@@ -82,7 +80,7 @@ artifact start afterward."
   (pcase-let ((`(,buffer ,token ,node ,source . ,_) (pichat-artifact-identity artifact)))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
-        (when (equal token (pichat-chat--source-token))
+        (when (equal token (pichat-chat-source-token))
           (cl-loop for (start end key) in (pichat-chat-artifacts--runs)
                    when (and (equal node key)
                              (equal source (buffer-substring-no-properties start end))

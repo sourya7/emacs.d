@@ -55,7 +55,7 @@
           (should (equal before (buffer-string)))
           (should (= position (point)))
           (should (equal "alternate-user"
-                         (pichat-sessions--entry-id-at-point)))
+                         (pichat-sessions-entry-id-at-point)))
           (funcall failure '(:success nil :error "fork denied") session)
           (should-not state-requested)
           (should-not popped)

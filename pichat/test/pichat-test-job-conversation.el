@@ -313,7 +313,7 @@
     (pichat-test-with-conversation-job
       (pichat-test-with-conversation-rpc
         (let ((id (pichat-test-job-conversation-schedule executor session)))
-          (when cancelled (pichat-rpc--require-operation-ownership session "prompt"))
+          (when cancelled (pichat-rpc-require-operation-ownership session "prompt"))
           (pichat-test-job-report executor 'runs id)
           (cl-letf (((symbol-function 'pichat-job-conversation-capture)
                      (lambda (&rest _) (ert-fail "Menu captured conversation")))
@@ -376,7 +376,7 @@
   (pichat-test-with-conversation-job
     (pichat-test-with-conversation-rpc
       (let* ((id (pichat-test-job-conversation-schedule executor session)) scope)
-        (pichat-rpc--require-operation-ownership session "prompt")
+        (pichat-rpc-require-operation-ownership session "prompt")
         (cl-incf (pichat-session-input-generation session))
         (setf (pichat-session-model session) '(:provider "pichat-fake" :id "pichat-fake-reasoning"))
         (let ((before (pichat-job-record store 'runs id)))
@@ -401,7 +401,7 @@
     (pichat-test-with-conversation-job
       (pichat-test-with-conversation-rpc
         (let ((id (pichat-test-job-conversation-schedule executor session)))
-          (pichat-rpc--require-operation-ownership session "prompt")
+          (pichat-rpc-require-operation-ownership session "prompt")
           (pichat-test-job-report executor 'runs id)
           (should (member "Reschedule…" (pichat-test-job-actions)))
           (let ((scope pichat-jobs--actions))
@@ -776,7 +776,7 @@ types.  `transient-setup' records SCOPE, which `pichat-job--menu-composer' retur
         (let* ((id (pichat-test-job-conversation-schedule executor session))
                (selected (current-buffer)))
           ;; Even rejected/handled input invalidates at the outgoing-intent seam.
-          (pichat-rpc--require-operation-ownership session command)
+          (pichat-rpc-require-operation-ownership session command)
           (let* ((run (pichat-job-record store 'runs id))
                  (evidence (plist-get run :invalidation)))
             (should (equal "cancelled" (plist-get run :result)))
@@ -807,7 +807,7 @@ types.  `transient-setup' records SCOPE, which `pichat-job--menu-composer' retur
       (let* ((id (pichat-test-job-conversation-schedule executor session))
              (capture (gethash id (pichat-job-executor-conversations executor))))
         (cl-letf (((symbol-function 'rename-file) (lambda (&rest _) (error "Write failed"))))
-          (pichat-rpc--require-operation-ownership session "prompt"))
+          (pichat-rpc-require-operation-ownership session "prompt"))
         (should (plist-get capture :invalidated))
         (should-not (pichat-job-conversation-current-p capture))
         (should (pichat-job-executor-schedule-error executor))
@@ -818,8 +818,8 @@ types.  `transient-setup' records SCOPE, which `pichat-job--menu-composer' retur
     (pichat-test-with-conversation-job
       (pichat-test-with-conversation-rpc
         (let* ((id (pichat-test-job-conversation-schedule executor session))
-               (changed (symbol-function 'pichat-job-executor--changed)) injected)
-          (cl-letf (((symbol-function 'pichat-job-executor--changed)
+               (changed (symbol-function 'pichat-job-executor-notify-changed)) injected)
+          (cl-letf (((symbol-function 'pichat-job-executor-notify-changed)
                      (lambda (owner)
                        (when (and (not injected)
                                   (equal "running" (plist-get (pichat-job-record store 'runs id) :state)))
@@ -844,7 +844,7 @@ types.  `transient-setup' records SCOPE, which `pichat-job--menu-composer' retur
         (cl-letf (((symbol-function 'pichat-rpc-send)
                    (lambda (_session _type _payload success _failure) (setq callback success))))
           (pichat-test-job-conversation-due executor id))
-        (cl-letf (((symbol-function 'pichat-chat--set-status) (lambda (&rest _) (error "UI failed"))))
+        (cl-letf (((symbol-function 'pichat-chat-set-status) (lambda (&rest _) (error "UI failed"))))
           (funcall callback '(:success t :data (:entries nil :leafId "wrong")) session))
         (should (equal "cancelled" (plist-get (pichat-job-record store 'runs id) :result)))
         (should-not (pichat-session-input-guard session))

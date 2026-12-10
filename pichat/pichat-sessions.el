@@ -30,8 +30,7 @@
 (declare-function pichat-tool-runtime-verify "pichat-tool-runtime" (session callback))
 (declare-function pichat-start-session "pichat"
                   (&optional cwd scope launch-options))
-(declare-function pichat--scope-for-directory "pichat" (&optional directory force-global))
-(declare-function pichat--unregister-session "pichat" (session))
+(declare-function pichat-scope-for-directory "pichat" (&optional directory force-global))
 (declare-function pichat-stop-session "pichat" (&optional session))
 (declare-function pichat-forget-session "pichat" (session))
 (declare-function pichat-note-session-updated "pichat" (session))
@@ -41,7 +40,7 @@
 (declare-function pichat-chat-input-restore-fork-text
                   "pichat-chat-input" (text))
 (declare-function pichat-chat-repaint "pichat-chat")
-(declare-function pichat-chat--rename-buffer-maybe "pichat-chat" (&optional session))
+(declare-function pichat-chat-update-buffer-name "pichat-chat" (&optional session))
 (declare-function pichat-consult-available-p "pichat-consult")
 (declare-function pichat-consult-sessions
                   "pichat-consult"
@@ -54,8 +53,6 @@
 (defvar bookmark-make-record-function)
 (defvar pichat-current-session)
 (defvar pichat-chat-stop-session-on-kill)
-(defvar pichat-chat--editor-generation)
-(defvar pichat--sessions-by-scope)
 
 (defcustom pichat-sessions-default-root
   (expand-file-name "~/.pi/agent/sessions/")
@@ -244,7 +241,7 @@ of the same saved session file match.  Reading never starts Jobs execution."
                  (not pichat-sessions--stale-p)
                  (equal (cdr rendered) (pichat-sessions--session-source-token session)))
       (user-error "PiChat Session History is not synchronized; refresh before bookmarking"))
-    (let ((id (pichat-sessions--entry-id-at-point)))
+    (let ((id (pichat-sessions-entry-id-at-point)))
       (unless (and (stringp id) (gethash id pichat-sessions--nodes))
         (user-error "Move point to a Session History entry to bookmark it"))
       (let ((record (pichat-bookmark-make-record session id)))
@@ -297,7 +294,7 @@ selected-entry details, and q closes the preview."
         (concat (substring text 0 (max 0 (- width 1))) "…")
       text)))
 
-(defun pichat-sessions--truncate-display (text width)
+(defun pichat-sessions-truncate-display (text width)
   "Return one-line TEXT truncated to display WIDTH with an ellipsis."
   (let ((text (string-trim
                (replace-regexp-in-string "[\n\r\t ]+" " " (or text "")))))
@@ -305,16 +302,17 @@ selected-entry details, and q closes the preview."
         (truncate-string-to-width text width nil nil "…")
       text)))
 
-(defun pichat-sessions--completion-field (text width)
+(defun pichat-sessions-completion-field (text width)
   "Return TEXT truncated and right-padded to display WIDTH."
-  (let* ((text (pichat-sessions--truncate-display text width))
+  (let* ((text (pichat-sessions-truncate-display text width))
          (padding (max 0 (- width (string-width text)))))
     (concat text (make-string padding ?\s))))
 
-(defun pichat-sessions--completion-annotation-prefix (identity)
-  "Return padding and a separator after completion IDENTITY.
-The separator starts at one shared visual column for ordinary saved-session
-identities."
+(defun pichat-sessions-completion-annotation-prefix (identity)
+  "Return the padding and separator that follow candidate IDENTITY.
+IDENTITY is a value of `pichat-sessions-completion-identity'.  The
+separator starts at the same column for ordinary identities, so that
+annotations line up."
   (let* ((column (+ 12 (max 12 pichat-sessions-completion-title-width)))
          (padding (max 2 (- column (string-width identity)))))
     (concat (make-string padding ?\s)
@@ -899,9 +897,9 @@ EVIL-NORMAL-P selects contextual help text for history entries."
        (kill-buffer rendered)
        (signal (car error-data) (cdr error-data))))))
 
-(defun pichat-sessions--entry-id-at-point ()
-  "Return the stable history entry ID on point's logical line.
-This works at beginning of line, end of line, and on the terminating newline."
+(defun pichat-sessions-entry-id-at-point ()
+  "Return the ID of the Session History entry on point's line, or nil.
+Point may be anywhere on the line, including its newline."
   (or (get-text-property (point) 'pichat-session-entry-id)
       (get-text-property (line-beginning-position) 'pichat-session-entry-id)
       (and (> (line-end-position) (line-beginning-position))
@@ -910,7 +908,7 @@ This works at beginning of line, end of line, and on the terminating newline."
 
 (defun pichat-sessions--track-selection ()
   "Track the stable history row selected by point."
-  (when-let* ((id (pichat-sessions--entry-id-at-point)))
+  (when-let* ((id (pichat-sessions-entry-id-at-point)))
     (setq pichat-sessions--selected-id id)))
 
 (defun pichat-sessions--nearest-visible-id (model projection id)
@@ -1009,7 +1007,7 @@ Preserve the old history view if building the new view fails."
     (unless model (user-error "No session history is loaded"))
     (pichat-sessions--render-and-install
      model pichat-sessions-session
-     (or selected-id (pichat-sessions--entry-id-at-point)
+     (or selected-id (pichat-sessions-entry-id-at-point)
          pichat-sessions--selected-id)
      pichat-sessions--folded)))
 
@@ -1020,7 +1018,7 @@ Preserve the old history view if building the new view fails."
     (with-current-buffer buffer
       (unless (derived-mode-p 'pichat-sessions-mode)
         (pichat-sessions-mode))
-      (let ((selected-id (or (pichat-sessions--entry-id-at-point)
+      (let ((selected-id (or (pichat-sessions-entry-id-at-point)
                              pichat-sessions--selected-id))
             (folded (pichat-sessions--clean-folds
                      model pichat-sessions--folded))
@@ -1071,7 +1069,7 @@ Interactively, an empty query clears the current search."
 (defun pichat-sessions-toggle-fold-at-point ()
   "Toggle the branch segment rooted at the current visible entry."
   (interactive)
-  (let ((id (pichat-sessions--entry-id-at-point)))
+  (let ((id (pichat-sessions-entry-id-at-point)))
     (unless id (user-error "No history entry at point"))
     (unless (and (hash-table-p pichat-sessions--visible-foldable)
                  (gethash id pichat-sessions--visible-foldable))
@@ -1118,7 +1116,7 @@ Interactively, an empty query clears the current search."
   (setq pichat-sessions--stale-p t)
   (when (derived-mode-p 'pichat-sessions-mode)
     (let ((inhibit-read-only t)
-          (selected-id (or (pichat-sessions--entry-id-at-point)
+          (selected-id (or (pichat-sessions-entry-id-at-point)
                            pichat-sessions--selected-id)))
       (save-excursion
         (goto-char (point-min))
@@ -1305,8 +1303,9 @@ Optional ACCEPT-P controls whether the requested result may still be installed."
                  text text-width (- text-width (max 0 (1- width)))))
       text)))
 
-(defun pichat-sessions--short-cwd (cwd &optional width)
-  "Shorten CWD to WIDTH by truncating its prefix."
+(defun pichat-sessions-short-cwd (cwd &optional width)
+  "Return directory CWD abbreviated and shortened to WIDTH (default 32).
+Characters are dropped from the start, so the last directories stay."
   (pichat-sessions--truncate-prefix
    (abbreviate-file-name (directory-file-name (or cwd "")))
    (or width 32)))
@@ -1388,11 +1387,14 @@ Optional ACCEPT-P controls whether the requested result may still be installed."
                  pichat-sessions--summary-cache)
         summary))))
 
-(defun pichat-sessions--completion-identity (title id)
-  "Return a compact-ID-first saved-session identity from TITLE and ID."
+(defun pichat-sessions-completion-identity (title id)
+  "Return the candidate text naming the saved session TITLE with ID.
+It is the short form of ID followed by TITLE, truncated to
+`pichat-sessions-completion-title-width', as saved-session completion
+shows it."
   (let* ((title-width (max 12 pichat-sessions-completion-title-width))
-         (raw-title (pichat-sessions--truncate-display title most-positive-fixnum))
-         (title (pichat-sessions--truncate-display raw-title title-width))
+         (raw-title (pichat-sessions-truncate-display title most-positive-fixnum))
+         (title (pichat-sessions-truncate-display raw-title title-width))
          (id (string-trim (format "%s" (or id ""))))
          (short-id (and (not (string-empty-p id))
                         (pichat-sessions--file-short-id id))))
@@ -1415,11 +1417,11 @@ Optional ACCEPT-P controls whether the requested result may still be installed."
                      (file-attribute-modification-time attributes))
                   ""))
          (cwd (or (plist-get summary :cwd) (file-name-directory rel) ""))
-         (short-cwd (pichat-sessions--short-cwd cwd))
+         (short-cwd (pichat-sessions-short-cwd cwd))
          (title (or (plist-get summary :name)
                     (plist-get summary :first-user-prompt)
                     id rel))
-         (candidate (pichat-sessions--completion-identity title id)))
+         (candidate (pichat-sessions-completion-identity title id)))
     (list :candidate candidate :file file :cwd (plist-get summary :cwd)
           :title title :session-id id
           :short-id (pichat-sessions--file-short-id id)
@@ -1450,11 +1452,11 @@ Optional ACCEPT-P controls whether the requested result may still be installed."
     (let ((metadata
            (string-trim-right
             (concat
-             (pichat-sessions--completion-field
+             (pichat-sessions-completion-field
               (or (plist-get record :mtime) "") 16)
              "  " (or (plist-get record :display-cwd) "")))))
       (concat
-       (pichat-sessions--completion-annotation-prefix candidate)
+       (pichat-sessions-completion-annotation-prefix candidate)
        (propertize metadata 'face 'completions-annotations)))))
 
 (defun pichat-sessions--file-choices (files root)
@@ -1552,8 +1554,10 @@ affixation."
         (pichat-note-session-updated session))
       cwd)))
 
-(defun pichat-sessions--emacs-file (file &optional session)
-  "Return FILE in Emacs-visible form for optional SESSION."
+(defun pichat-sessions-emacs-file (file &optional session)
+  "Return the name under which Emacs reaches saved session FILE.
+FILE is as runtime SESSION names it; the path mappings of SESSION
+translate it.  Without SESSION, or for a remote FILE, return FILE."
   (if (or (null session) (file-remote-p file))
       file
     (let ((resolution
@@ -1561,10 +1565,11 @@ affixation."
             file (pichat-session-path-context session))))
       (or (plist-get resolution :path) file))))
 
-(defun pichat-sessions--runtime-file (file &optional session)
-  "Return the runtime path in SESSION for saved session FILE.
-Signal a user error for a host path not covered by configured mappings."
-  (let* ((file (pichat-sessions--emacs-file file session))
+(defun pichat-sessions-runtime-file (file &optional session)
+  "Return the name under which runtime SESSION reaches saved session FILE.
+This is the inverse of `pichat-sessions-emacs-file'.  Signal a
+`user-error' when FILE is a host path that no path mapping covers."
+  (let* ((file (pichat-sessions-emacs-file file session))
          (resolution
           (pichat-path-resolve-to-runtime
            file (and session (pichat-session-path-context session)))))
@@ -1589,7 +1594,7 @@ runtime instead of resolving one from the current buffer."
   (unless (and (stringp file) (not (string-empty-p (string-trim file))))
     (user-error "No saved Pi session file was selected"))
   (let* ((candidate (or target-session (pichat-session-current)))
-         (runtime-file (pichat-sessions--runtime-file file candidate))
+         (runtime-file (pichat-sessions-runtime-file file candidate))
          (cwd-resolution (pichat-sessions--host-cwd-resolution cwd candidate))
          (session (if target-session
                       (if (pichat-session-alive-p target-session)
@@ -1628,8 +1633,8 @@ runtime instead of resolving one from the current buffer."
                 (with-current-buffer buffer
                   (when session-cwd
                     (setq default-directory session-cwd))
-                  (when (fboundp 'pichat-chat--rename-buffer-maybe)
-                    (pichat-chat--rename-buffer-maybe s))
+                  (when (fboundp 'pichat-chat-update-buffer-name)
+                    (pichat-chat-update-buffer-name s))
                   (when (fboundp 'pichat-chat-repaint)
                     (pichat-chat-repaint)))))
             (when ready (funcall ready s))
@@ -1728,7 +1733,7 @@ runtime."
          (context (and transport (pichat-transport-path-context transport pichat-path-mappings)))
          (runtime-file
           (cond
-           ((not transport) (pichat-sessions--runtime-file file source-session))
+           ((not transport) (pichat-sessions-runtime-file file source-session))
            ((and (eq (pichat-transport-kind transport) 'ssh)
                  (equal (file-remote-p file) (pichat-transport-tramp-prefix transport)))
             (file-local-name file))
@@ -2136,7 +2141,7 @@ Loading a relation uses the ordinary saved-session switch transaction."
 (defun pichat-sessions--adjacent-visible-id (direction)
   "Return the adjacent visible row ID in DIRECTION, bounded at the ends."
   (let* ((ids pichat-sessions--visible-rows)
-         (current (pichat-sessions--entry-id-at-point))
+         (current (pichat-sessions-entry-id-at-point))
          (index (and current (cl-position current ids :test #'equal))))
     (cond
      ((null ids) nil)
@@ -2174,7 +2179,7 @@ Loading a relation uses the ordinary saved-session switch transaction."
 (defun pichat-sessions--adjacent-branch-segment-id (direction)
   "Return the next foldable branch-segment ID in DIRECTION."
   (let* ((ids pichat-sessions--visible-rows)
-         (current (pichat-sessions--entry-id-at-point))
+         (current (pichat-sessions-entry-id-at-point))
          (current-index (and current (cl-position current ids :test #'equal)))
          (candidates
           (cl-loop for id in ids
@@ -2226,7 +2231,7 @@ node's entire descendant subtree; ENTRY is printed separately by the caller."
 (defun pichat-sessions-show-details-at-point ()
   "Show bounded raw details for session entry at point."
   (interactive)
-  (let* ((id (pichat-sessions--entry-id-at-point))
+  (let* ((id (pichat-sessions-entry-id-at-point))
          (node (and id (gethash id pichat-sessions--nodes)))
          (entry (and node (pichat-sessions--node-entry node)))
          ;; Capture buffer-local session-view maps before switching buffers.
@@ -2259,7 +2264,7 @@ node's entire descendant subtree; ENTRY is printed separately by the caller."
 This unbound compatibility command follows the projected visible-model index;
 it does not depend on the raw tree or `tabulated-list-mode'."
   (interactive)
-  (let* ((id (pichat-sessions--entry-id-at-point))
+  (let* ((id (pichat-sessions-entry-id-at-point))
          (parent (and id (hash-table-p pichat-sessions--visible-parents)
                       (gethash id pichat-sessions--visible-parents))))
     (unless parent (user-error "Current entry has no visible parent"))
@@ -2271,7 +2276,7 @@ it does not depend on the raw tree or `tabulated-list-mode'."
 This unbound compatibility command follows the projected visible-model index;
 it does not depend on the raw tree or `tabulated-list-mode'."
   (interactive)
-  (let* ((id (pichat-sessions--entry-id-at-point))
+  (let* ((id (pichat-sessions-entry-id-at-point))
          (children (and id (hash-table-p pichat-sessions--visible-children)
                         (gethash id pichat-sessions--visible-children))))
     (unless children (user-error "Current entry has no visible children"))
@@ -2414,7 +2419,7 @@ normalization `:diagnostics'.  An empty session produces a nil path."
 (defun pichat-sessions-preview-branch-at-point ()
   "Preview the immutable root-to-selected branch without changing chat state."
   (interactive)
-  (let* ((id (pichat-sessions--entry-id-at-point))
+  (let* ((id (pichat-sessions-entry-id-at-point))
          (model (pichat-sessions--current-model))
          (path (and id model (pichat-sessions--preview-path model id)))
          (origin (current-buffer))
@@ -2494,11 +2499,7 @@ SOURCE-TOKEN identifies the pre-fork source and ORIGIN-BUFFER owns the command."
           :has-images
           (pichat-sessions--preview-message-has-images-p message)
           :origin-buffer origin-buffer
-          :chat-buffer (and (buffer-live-p chat-buffer) chat-buffer)
-          :editor-generation
-          (and (buffer-live-p chat-buffer)
-               (buffer-local-value 'pichat-chat--editor-generation
-                                   chat-buffer)))))
+          :chat-buffer (and (buffer-live-p chat-buffer) chat-buffer))))
 
 (defun pichat-sessions--transaction-error-text (response)
   "Return bounded user-facing error text from a transaction RESPONSE."
@@ -2719,7 +2720,7 @@ constructs or sends a source path.  Use `pichat-sessions-browse-files' instead."
 With a prefix argument INDEPENDENT, fork into a new chat instead of
 rebinding the current runtime."
   (interactive "P")
-  (let* ((id (pichat-sessions--entry-id-at-point))
+  (let* ((id (pichat-sessions-entry-id-at-point))
          (entry (and id (pichat-sessions--entry-for-id id))))
     (unless id (user-error "No entry at point"))
     (unless (pichat-sessions--user-message-entry-p entry)
@@ -2755,7 +2756,7 @@ rebinding the current runtime."
 (defun pichat-sessions-activate-at-point ()
   "Jump from the history entry at point to its active chat transcript node."
   (interactive)
-  (let* ((id (pichat-sessions--entry-id-at-point))
+  (let* ((id (pichat-sessions-entry-id-at-point))
          (session pichat-sessions-session)
          (origin (current-buffer))
          (chat-buffer (and session (pichat-session-buffer session))))
@@ -2787,11 +2788,7 @@ rebinding the current runtime."
           (copy-tree (pichat-sessions--session-source-token session))
           :source-file (pichat-session-session-file session)
           :origin-buffer origin-buffer
-          :chat-buffer (and (buffer-live-p chat-buffer) chat-buffer)
-          :editor-generation
-          (and (buffer-live-p chat-buffer)
-               (buffer-local-value 'pichat-chat--editor-generation
-                                   chat-buffer)))))
+          :chat-buffer (and (buffer-live-p chat-buffer) chat-buffer))))
 
 (defun pichat-sessions--clone-identity (session)
   "Return a bounded display identity for cloned SESSION."

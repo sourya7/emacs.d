@@ -38,7 +38,7 @@
   (setf (plist-get pichat-tool-picker--state :draft) selection)
   (pichat-tool-picker--redisplay))
 
-(defun pichat-tool-picker--mcp-source-p (tool)
+(defun pichat-tool-picker-mcp-source-p (tool)
   "Return non-nil when Pi reports TOOL as registered by its built-in MCP."
   (let ((source (plist-get tool :source)))
     (and (equal (plist-get source :source) "builtin")
@@ -58,8 +58,8 @@ an extension registers may consequently appear here, under that extension."
     (when-let* ((draft (plist-get pichat-tool-picker--state :discovery)))
       (cl-remove-if
        (lambda (tool) (or (member (plist-get tool :name)
-                                 (append pichat-presets--known-built-in-tools mcp-names))
-                         (pichat-tool-picker--mcp-source-p tool)))
+                                 (append pichat-presets-known-built-in-tools mcp-names))
+                         (pichat-tool-picker-mcp-source-p tool)))
        (pichat-tool-discovery-draft-tools draft)))))
 
 ;;; Extension tool groups
@@ -189,7 +189,7 @@ git-<host>/<hash>/<owner>/<repo>/ directory."
            (setq best spec best-length (length data))))))
     best))
 
-(defun pichat-tool-picker--extension-group-key (tool &optional attribution)
+(defun pichat-tool-picker-extension-group-key (tool &optional attribution)
   "Return the group identity of extension TOOL from its provenance.
 The identity is `:builtin' for tools shipped with Pi (\"Pi built-in\"),
 and otherwise:
@@ -220,7 +220,7 @@ and otherwise:
 (defun pichat-tool-picker-group-tool-names (source tools &optional attribution)
   "Return the names of the eligible extension TOOLS in the group SOURCE.
 SOURCE is a preset group source: a tool belongs to it when its group
-identity (`pichat-tool-picker--extension-group-key' with ATTRIBUTION)
+identity (`pichat-tool-picker-extension-group-key' with ATTRIBUTION)
 equals SOURCE, or, for a `builtin:' SOURCE, when Pi reports that path.
 Known built-ins and tools of Pi's built-in MCP are never extension tools.
 This expands a (SOURCE . :all) group to the tools discovered now."
@@ -228,9 +228,9 @@ This expands a (SOURCE . :all) group to the tools discovered now."
            for info = (plist-get tool :source)
            when (and (plist-get tool :eligible)
                      (not (member (plist-get tool :name)
-                                  pichat-presets--known-built-in-tools))
-                     (not (pichat-tool-picker--mcp-source-p tool))
-                     (or (equal source (pichat-tool-picker--extension-group-key
+                                  pichat-presets-known-built-in-tools))
+                     (not (pichat-tool-picker-mcp-source-p tool))
+                     (or (equal source (pichat-tool-picker-extension-group-key
                                         tool attribution))
                          (and (equal (plist-get info :source) "builtin")
                               (equal (plist-get info :path) source))))
@@ -250,7 +250,7 @@ DRAFT is not ready."
     (mapcar (lambda (name)
               (let* ((tool (cl-find name tools :key (lambda (tool) (plist-get tool :name))
                                     :test #'equal))
-                     (key (and tool (pichat-tool-picker--extension-group-key
+                     (key (and tool (pichat-tool-picker-extension-group-key
                                      tool attribution)))
                      (source (cond ((stringp key) key)
                                    ((eq key :builtin)
@@ -274,7 +274,7 @@ See `pichat-presets-expand-all'."
                              source tools attribution)))
              (pichat-presets-all-sources preset)))))
 
-(defun pichat-tool-picker--extension-group-label (key)
+(defun pichat-tool-picker-extension-group-label (key)
   "Return a short label for group KEY: package or file name."
   (pcase key
     (:builtin "Pi built-in")
@@ -316,7 +316,7 @@ keys."
                         (pichat-tool-discovery-draft-context draft))))
         groups)
     (dolist (tool (pichat-tool-picker--extension-tools))
-      (let* ((key (pichat-tool-picker--extension-group-key tool attribution))
+      (let* ((key (pichat-tool-picker-extension-group-key tool attribution))
              (entry (assoc key groups)))
         (if entry (setcdr entry (append (cdr entry) (list tool)))
           (push (list key tool) groups))))
@@ -324,7 +324,7 @@ keys."
     (setq groups (append (cl-remove-if (lambda (group) (keywordp (car group))) groups)
                          (cl-remove-if-not (lambda (group) (eq (car group) :unattributed)) groups)
                          (cl-remove-if-not (lambda (group) (eq (car group) :builtin)) groups)))
-    (let ((labels (mapcar (lambda (group) (pichat-tool-picker--extension-group-label (car group)))
+    (let ((labels (mapcar (lambda (group) (pichat-tool-picker-extension-group-label (car group)))
                           groups)))
       (cl-loop for (key . tools) in groups
                for label in labels
@@ -957,7 +957,7 @@ probe.  Signal when discovery is unavailable there.  Start nothing."
          (probe-context (pichat-tool-discovery-context
                          transport runtime-cwd
                          (or (pichat-transport-pi-executable transport) executable) model)))
-    (pichat-rpc--validate-preset-args preset (plist-get probe-context :args))
+    (pichat-rpc-validate-preset-args preset (plist-get probe-context :args))
     (setf (plist-get probe-context :args)
           (append (plist-get probe-context :args)
                   (pichat-rpc-extension-args extensions)

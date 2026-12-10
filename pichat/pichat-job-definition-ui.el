@@ -180,7 +180,7 @@ Default to the current project; a prefix prompts for another root.  This never
 opens the job store, resolves execution settings or initializes the executor."
   (interactive (list (if current-prefix-arg
                          (read-directory-name "Selected project root: ")
-                       (pichat--project-root))))
+                       (pichat-project-root))))
   (let ((buffer (pichat-job-definition-ui--buffer
                  (pichat-buffer-name "Job Files") #'pichat-job-definitions-mode)))
     (with-current-buffer buffer
@@ -395,7 +395,7 @@ STORE names after-run jobs; without it the field shows the saved job ID."
   (let ((session (pichat-job-definition-ui--current)))
     (condition-case err
         (let ((review (pichat-job-import-prepare
-                       (pichat-jobs--owning-store) (plist-get session :record) refresh)))
+                       (pichat-jobs-store) (plist-get session :record) refresh)))
           (unless (pichat-job-definition-ui--current-p session)
             (user-error "Import context changed; reopen the file row"))
           (setf (plist-get session :review) review)
@@ -430,7 +430,7 @@ STORE names after-run jobs; without it the field shows the saved job ID."
     (condition-case err
         (progn
           (unless review (user-error "Review the job first"))
-          (unless (eq (pichat-job-import-review-store review) (pichat-jobs--owning-store))
+          (unless (eq (pichat-job-import-review-store review) (pichat-jobs-store))
             (user-error "Owning store changed; discover and review again"))
           (let ((replace (pichat-job-import-review-diverged review)))
             (when (and replace
@@ -438,11 +438,12 @@ STORE names after-run jobs; without it the field shows the saved job ID."
               (user-error "Import cancelled; nothing saved"))
             (unless (and (pichat-job-definition-ui--current-p session)
                          (eq (current-buffer) origin) (eq review (plist-get session :review))
-                         (eq (pichat-job-import-review-store review) (pichat-jobs--owning-store)))
+                         (eq (pichat-job-import-review-store review) (pichat-jobs-store)))
               (user-error "Import context changed; discover and review again"))
             (pichat-job-import-commit review replace)
             (pichat-job-definition-ui--close session)
-            (when pichat-jobs--executor (pichat-jobs--changed pichat-jobs--executor))
+            (when-let* ((executor (pichat-jobs-executor)))
+              (pichat-job-executor-notify-changed executor))
             (message (if (equal (pichat-job-import-review-action review) "unchanged")
                          "Already up to date" "Imported job"))))
       ((error quit)

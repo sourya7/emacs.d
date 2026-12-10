@@ -131,7 +131,7 @@ Unlike subprocess runners, this is synchronous and has no timeout."
          (token (and (buffer-live-p origin)
                      (with-current-buffer origin
                        (when (derived-mode-p 'pichat-chat-mode)
-                         (pichat-chat--source-token)))))
+                         (pichat-chat-source-token)))))
          (result (pichat-artifact-elisp--evaluate code directory origin token))
          (buffer (generate-new-buffer (pichat-buffer-name "Elisp Run"))))
     (with-current-buffer buffer

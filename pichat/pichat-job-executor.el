@@ -214,9 +214,12 @@ Runs deleted since the last check are dropped from the record."
                            (pichat-job-error nil))))
           (pichat-hooks-run 'pichat-job-run-finished-functions run))))))
 
-(defun pichat-job-executor--changed (executor)
-  "Notify cached consumers of EXECUTOR.
-First report job runs and remembered run chains that finished."
+(defun pichat-job-executor-notify-changed (executor)
+  "Tell observers that EXECUTOR's jobs, job runs or their execution changed.
+Call it after changing EXECUTOR's store other than through EXECUTOR.  Job
+runs and remembered run chains that have finished since the last call are
+reported first, through `pichat-job-run-finished-functions' and the chain
+hooks; then `pichat-job-executor-changed-functions' runs."
   (condition-case err (pichat-job-executor--finished-check executor)
     (error (message "PiChat job run check failed: %s" (error-message-string err))))
   (condition-case err (pichat-job-executor--chains-check executor)
@@ -273,7 +276,7 @@ Retain identical timers: refreshing a late timer must not skip its due work."
                                    (float-time) pichat-jobs-queue-limit))
                                 ;; Rearm before runtime startup can process nested events.
                                 (pichat-job-executor-schedule-refresh executor)
-                                (pichat-job-executor--changed executor)
+                                (pichat-job-executor-notify-changed executor)
                                 (pichat-job-executor-pump executor))
                             (error
                              ;; Storage failure must not create an unrecorded attempt
@@ -282,7 +285,7 @@ Retain identical timers: refreshing a late timer must not skip its due work."
                              (setf (pichat-job-executor-schedule-error executor)
                                    (format "Scheduling stopped (%s); inspect storage and restart Emacs"
                                            (car err)))
-                             (pichat-job-executor--changed executor)
+                             (pichat-job-executor-notify-changed executor)
                              (message "%s" (pichat-job-executor-schedule-error executor))))))))
              (puthash id entry timers)))) wanted))))
 
@@ -290,7 +293,7 @@ Retain identical timers: refreshing a late timer must not skip its due work."
   "Save ID's RULE disabled, then update EXECUTOR's timer ownership."
   (pichat-job-schedule-set (pichat-job-executor-store executor) id rule)
   (pichat-job-executor-schedule-refresh executor)
-  (pichat-job-executor--changed executor))
+  (pichat-job-executor-notify-changed executor))
 
 (defun pichat-job-executor-schedule-enable (executor id enabled)
   "Explicitly ENABLED or disable ID's future submissions in EXECUTOR."
@@ -298,7 +301,7 @@ Retain identical timers: refreshing a late timer must not skip its due work."
     (user-error "%s" (pichat-job-executor-schedule-error executor)))
   (pichat-job-schedule-enable (pichat-job-executor-store executor) id enabled)
   (pichat-job-executor-schedule-refresh executor)
-  (pichat-job-executor--changed executor))
+  (pichat-job-executor-notify-changed executor))
 
 (defun pichat-job-executor-schedule-run-now (executor id expected)
   "Explicitly consume ID's authorized one-shot owned by EXPECTED in EXECUTOR.
@@ -320,10 +323,10 @@ Retire its original timer before hooks or startup can process nested events."
             (pichat-job-executor-schedule-stop executor)
             (setf (pichat-job-executor-schedule-error executor)
                   (format "Scheduling stopped (%s); inspect storage and restart Emacs" (car err)))
-            (pichat-job-executor--changed executor)
+            (pichat-job-executor-notify-changed executor)
             (signal (car err) (cdr err))))))
     (pichat-job-executor-schedule-refresh executor)
-    (pichat-job-executor--changed executor)
+    (pichat-job-executor-notify-changed executor)
     (when run (pichat-job-executor-pump executor))
     (unless run (user-error "Not submitted; inspect the schedule's current reason"))
     run))
@@ -364,11 +367,11 @@ queue limits and fresh pre-submission verification remain mandatory."
             (pichat-job-executor-schedule-stop executor)
             (setf (pichat-job-executor-schedule-error executor)
                   (format "Scheduling stopped (%s); inspect storage and restart Emacs" (car err)))
-            (pichat-job-executor--changed executor)
+            (pichat-job-executor-notify-changed executor)
             (signal (car err) (cdr err))))))
     ;; Remove the original callback before hooks or startup can process events.
     (pichat-job-executor-schedule-refresh executor)
-    (pichat-job-executor--changed executor)
+    (pichat-job-executor-notify-changed executor)
     (when run (pichat-job-executor-pump executor))
     (unless run (user-error "Not sent; inspect the continuation's current reason"))
     run))
@@ -446,7 +449,7 @@ inspection."
       (when run
         (when (member state '("finished" "uncertain"))
           (pichat-job-executor--retire execution))
-        (pichat-job-executor--changed (pichat-job-execution-executor execution))
+        (pichat-job-executor-notify-changed (pichat-job-execution-executor execution))
         (when (member state '("finished" "uncertain"))
           (pichat-job-executor-pump (pichat-job-execution-executor execution))))
       run)))
@@ -627,7 +630,7 @@ shown in a window is kept; its runtime is forgotten when it is killed."
 (defun pichat-job-executor--guard (execution command)
   "Permit owned input or read-only COMMAND for EXECUTION's inspection chat."
   (unless (or (eq pichat-job-executor--input-owner execution)
-              pichat-rpc--internal-request
+              pichat-rpc-internal-request
               (and (stringp command) (string-prefix-p "get_" command))
               (equal command "extension_ui_response"))
     (user-error "This is a job-owned chat; use Jobs to run, repeat or cancel work")))
@@ -803,8 +806,7 @@ last response stays empty.  No domain success is inferred from prose."
                     (pichat-job-executor--uncertain execution "Job conversation source changed")
                   (setf (pichat-job-execution-settled execution) t
                         (pichat-job-execution-settlement execution)
-                        (1+ (buffer-local-value
-                             'pichat-chat--settlement-sequence
+                        (1+ (pichat-chat-settlement-sequence
                              (pichat-session-buffer (pichat-job-execution-session execution)))))
                   (pichat-job-executor--advance execution "settling")
                   (pichat-job-executor--deadline execution "Result not synchronized after settlement"))))))
@@ -817,7 +819,7 @@ last response stays empty.  No domain success is inferred from prose."
           ('session-rebinding
            (pichat-job-executor--uncertain execution "Job conversation cannot be rebound"))
           ('user-input-pending-changed
-           (pichat-job-executor--changed (pichat-job-execution-executor execution)))
+           (pichat-job-executor-notify-changed (pichat-job-execution-executor execution)))
           ('session-ended
            (unless (pichat-job-execution-cancelling execution)
              (pichat-job-executor--failed execution "Job runtime ended before verified completion"))))
@@ -840,8 +842,7 @@ last response stays empty.  No domain success is inferred from prose."
 (defun pichat-job-executor--conversation-clear-notice ()
   "Discard source-qualified feedback and actions in the current chat."
   (setq pichat-job-executor--continuation-notice nil)
-  (condition-case nil (pichat-chat--set-status 'scheduled-continuation nil)
-    (error (pichat-chat--set-status-state 'scheduled-continuation nil))))
+  (pichat-chat-clear-status 'scheduled-continuation))
 
 (defun pichat-job-executor--conversation-notice (executor id capture)
   "Show EXECUTOR's notice for ID in CAPTURE's chat without selecting it."
@@ -854,7 +855,7 @@ last response stays empty.  No domain success is inferred from prose."
           (with-current-buffer (plist-get capture :buffer)
             (setq pichat-job-executor--continuation-notice (list executor id capture))
             (add-hook 'pichat-chat-source-reset-hook #'pichat-job-executor--conversation-clear-notice nil t)
-            (pichat-chat--set-status
+            (pichat-chat-set-status
              'scheduled-continuation
              (format "Scheduled continuation · Pi session %s: %s. M-x pichat-job-review-continuation / pichat-job-reschedule-continuation"
                      (plist-get (plist-get capture :destination) :session-id)
@@ -887,14 +888,14 @@ REASON is the explanation and EVIDENCE describes what changed."
             (if execution (pichat-job-executor--retire execution)
               (pichat-job-executor--conversation-forget executor id))
             (pichat-job-executor-schedule-refresh executor)
-            (pichat-job-executor--changed executor)
+            (pichat-job-executor-notify-changed executor)
             (pichat-job-executor-pump executor))
         (error
          ;; In-memory invalidation is final even if storage cannot record it.
          (pichat-job-executor-schedule-stop executor)
          (setf (pichat-job-executor-schedule-error executor)
                (format "Conversation scheduling stopped (%s); inspect storage" (car err)))
-         (pichat-job-executor--changed executor))))))
+         (pichat-job-executor-notify-changed executor))))))
 
 (defun pichat-job-executor--conversation-observe (executor id capture)
   "Watch CAPTURE for changes while continuation ID waits in EXECUTOR."
@@ -988,7 +989,7 @@ error only reaches FAILURE as a report; a quit propagates."
                      (progn
                        (pichat-job-executor--conversation-observe executor id capture)
                        (pichat-job-executor-schedule-refresh executor)
-                       (pichat-job-executor--changed executor))
+                       (pichat-job-executor-notify-changed executor))
                    (pichat-job-executor--conversation-invalidated
                     executor id "Conversation changed after authorization; scheduled prompt not sent")))
              (error (funcall failure (pichat-chat-diagnostics-safe-summary-text (error-message-string err))))))))
@@ -1207,7 +1208,7 @@ Return the new run ID without selecting its runtime or displaying a chat."
              (pichat-job-executor-store executor)
              (plist-put (copy-sequence options) :queue-limit pichat-jobs-queue-limit))))
     (when accepted (funcall accepted id))
-    (pichat-job-executor--changed executor)
+    (pichat-job-executor-notify-changed executor)
     (pichat-job-executor-pump executor)
     id))
 
@@ -1217,7 +1218,7 @@ Return the new run ID without selecting its runtime or displaying a chat."
   (when-let* ((execution (gethash id (pichat-job-executor-contexts executor))))
     (pichat-job-executor--retire execution)
     (remhash id (pichat-job-executor-contexts executor)))
-  (pichat-job-executor--changed executor))
+  (pichat-job-executor-notify-changed executor))
 
 (defun pichat-job-executor-delete-chain (executor id expected)
   "Delete the finished run chain of ID, confirmed as EXPECTED, from EXECUTOR.
@@ -1226,7 +1227,7 @@ Retire the members' executions only after the store commits."
     (when-let* ((execution (gethash member (pichat-job-executor-contexts executor))))
       (pichat-job-executor--retire execution)
       (remhash member (pichat-job-executor-contexts executor))))
-  (pichat-job-executor--changed executor))
+  (pichat-job-executor-notify-changed executor))
 
 (defun pichat-job-executor-delete-runs (executor ids)
   "Delete finished runs IDS from EXECUTOR in one store transaction; return IDS.
@@ -1236,7 +1237,7 @@ Retire the runs' executions only after the store commits."
       (when-let* ((execution (gethash member (pichat-job-executor-contexts executor))))
         (pichat-job-executor--retire execution)
         (remhash member (pichat-job-executor-contexts executor))))
-    (pichat-job-executor--changed executor)
+    (pichat-job-executor-notify-changed executor)
     deleted))
 
 (defun pichat-job-executor-cancel (executor id)
@@ -1249,7 +1250,7 @@ Retire the runs' executions only after the store commits."
       (pichat-job-executor--cancel-launch-wait executor id)
       (pichat-job-executor--conversation-forget executor id)
       (pichat-job-executor-schedule-refresh executor)
-      (pichat-job-executor--changed executor)
+      (pichat-job-executor-notify-changed executor)
       (pichat-job-executor-pump executor))
      ((and execution (pichat-job-execution-cleanup execution)
            (pichat-job-executor--owned-p execution))
@@ -1269,7 +1270,7 @@ Retire the runs' executions only after the store commits."
         (setf (pichat-job-execution-cancelling execution) t)
         (pichat-job-executor--deadline execution "Cancellation did not establish settled execution")
         (pichat-job-executor--call execution "abort" nil (lambda (_ack) nil))
-        (pichat-job-executor--changed executor))))
+        (pichat-job-executor-notify-changed executor))))
      (t (user-error "This run is not cancellable; inspect its recorded state")))))
 
 (defun pichat-job-executor-session-run (executor session)
@@ -1345,7 +1346,7 @@ resume remote work or confirm that it has stopped."
   (pichat-job-resolve-uncertain (pichat-job-executor-store executor) id acknowledgement)
   (when-let* ((execution (gethash id (pichat-job-executor-contexts executor))))
     (pichat-job-executor--retire execution t))
-  (pichat-job-executor--changed executor)
+  (pichat-job-executor-notify-changed executor)
   (pichat-job-executor-pump executor))
 
 (provide 'pichat-job-executor)

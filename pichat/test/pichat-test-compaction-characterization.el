@@ -253,7 +253,7 @@
                (starts (pichat-test-count-raw-events session "agent_start"))
                (settled (pichat-test-count-raw-events session "agent_settled")))
           (unwind-protect
-              (cl-letf (((symbol-function 'pichat-job-executor--changed) #'ignore))
+              (cl-letf (((symbol-function 'pichat-job-executor-notify-changed) #'ignore))
                 (puthash "probe" entry (pichat-job-executor-chains executor))
                 (pichat-rpc-compact session nil #'ignore)
                 (pichat-test-wait-for-raw-event session "compaction_start")

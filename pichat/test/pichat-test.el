@@ -47,6 +47,7 @@
 (require 'pichat-test-chat-completion)
 (require 'pichat-test-completion)
 (require 'pichat-test-hooks)
+(require 'pichat-test-api-boundary)
 (require 'pichat-test-commands)
 (require 'pichat-test-chat-tools)
 (require 'pichat-test-chat-activity)

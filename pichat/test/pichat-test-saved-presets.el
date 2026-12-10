@@ -120,20 +120,20 @@ The saved preset collection, its Custom properties and FILE are restored."
 (ert-deftest pichat-saved-presets-named-preset-model-applies-to-launch-profile ()
   (pichat-test-with-presets
     (pichat-make-preset 'pinned :tools '("read") :model "provider/model")
-    (let ((profile (pichat--normalize-launch-profile '(:preset pinned))))
+    (let ((profile (pichat-normalize-launch-profile '(:preset pinned))))
       (should (equal "provider/model" (plist-get profile :model)))
       (should (eq 'new (plist-get profile :reuse))))
     ;; A run-local choice overrides the preset, including Pi's default.
     (should (equal "other/model"
-                   (plist-get (pichat--normalize-launch-profile
+                   (plist-get (pichat-normalize-launch-profile
                                '(:preset pinned :model "other/model"))
                               :model)))
-    (should (eq 'default (plist-get (pichat--normalize-launch-profile
+    (should (eq 'default (plist-get (pichat-normalize-launch-profile
                                      '(:preset pinned :model default))
                                     :model)))
     ;; The default choice keeps Pi's model so it can reuse the preferred runtime.
     (let ((pichat-default-preset 'pinned))
-      (let ((profile (pichat--normalize-launch-profile '(:preset default))))
+      (let ((profile (pichat-normalize-launch-profile '(:preset default))))
         (should (eq 'default (plist-get profile :model)))
         (should (eq 'preferred (plist-get profile :reuse)))))))
 
@@ -380,7 +380,7 @@ Reopening the launcher records its (ARGS . SCOPE) in `staged'."
   (let ((context (list :directory "/tmp/"))
         (pichat-rpc-command nil)
         callbacks)
-    (cl-letf (((symbol-function 'pichat--list-models-async)
+    (cl-letf (((symbol-function 'pichat-list-models-async)
                (lambda (_search callback &rest _) (push callback callbacks)))
               ((symbol-function 'run-at-time)
                (lambda (_time _repeat function &rest args) (apply function args))))

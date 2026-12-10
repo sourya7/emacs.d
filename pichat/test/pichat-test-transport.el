@@ -33,11 +33,11 @@
                  (if (equal name "/ssh:devbox:~/")
                      "/ssh:devbox:/home/dev/"
                    (funcall expand name directory))))
-              ((symbol-function 'pichat--project-root)
+              ((symbol-function 'pichat-project-root)
                (lambda (&optional _directory) nil)))
       (let* ((directory "/ssh:devbox:~/projects/")
              (transport (pichat-transport-resolve directory))
-             (scope (pichat--scope-for-directory directory)))
+             (scope (pichat-scope-for-directory directory)))
         (should (equal "/home/dev/"
                        (pichat-transport-runtime-home transport)))
         (should (string-prefix-p "global|" (car scope)))
@@ -101,10 +101,10 @@
                    :runtime-home "/home/dev"
                    :path-mappings (("/projects" . "/projects")))))
         (pichat-project-target-alist nil))
-    (cl-letf (((symbol-function 'pichat--project-root)
+    (cl-letf (((symbol-function 'pichat-project-root)
                (lambda (&optional _directory) "/projects/app/")))
-      (let ((local (pichat--scope-for-directory "/projects/app/" nil 'local))
-            (remote (pichat--scope-for-directory "/projects/app/" nil 'devbox)))
+      (let ((local (pichat-scope-for-directory "/projects/app/" nil 'local))
+            (remote (pichat-scope-for-directory "/projects/app/" nil 'devbox)))
         (should-not (equal (car local) (car remote)))
         (should (string-prefix-p "project|local|" (car local)))
         (should (string-prefix-p "project|devbox|" (car remote)))))))

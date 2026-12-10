@@ -91,13 +91,12 @@ A tool call runs here, prompting first when it needs approval; use
          ;; Only the current process's bridge definitions request may send
          ;; operation-owned UI replies.  Never accept a previous process's
          ;; delayed event or execute a tool against a staged old snapshot.
-         (pichat-rpc--operation-token
-          (if (and restarting pichat-rpc--dispatch-process
-                   (pichat-rpc--dispatch-current-p session))
+         (pichat-rpc-operation-token
+          (if (and restarting (pichat-rpc-dispatching-p)
+                   (pichat-rpc-dispatch-current-p session))
               (plist-get operation :token)
-            pichat-rpc--operation-token)))
-    (when (and operation pichat-rpc--dispatch-process
-               (not (pichat-rpc--dispatch-current-p session)))
+            pichat-rpc-operation-token)))
+    (when (and operation (not (pichat-rpc-dispatch-current-p session)))
       (user-error "Obsolete bridge process cannot rebind this runtime"))
     (cond
      (startup-reply

@@ -83,7 +83,7 @@
               (setq operation 'live)
               (pichat-chat--project-live-tail)
               (setq operation 'status)
-              (pichat-chat--set-status 'phase-1 "[phase one status]")
+              (pichat-chat-set-status 'phase-1 "[phase one status]")
               (let ((block (gethash "phase-1-tool"
                                     pichat-chat--canonical-tool-blocks)))
                 (should block)

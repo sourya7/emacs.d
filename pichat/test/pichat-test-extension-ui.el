@@ -236,7 +236,7 @@
               (should (string-match-p "Step one" (pichat-test-buffer-text buffer)))
               (should (equal "prefilled prompt" (pichat-chat--input-text)))
               (should (string-match-p "Pi plan mode" (pichat-chat--mode-line-status)))
-              (pichat-chat--set-status 'test "[status] keep")
+              (pichat-chat-set-status 'test "[status] keep")
               (let* ((transcript (pichat-transcript-create
                                   :nodes nil :diagnostics nil :metadata nil))
                      (context (pichat-chat--canonical-render-context))

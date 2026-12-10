@@ -12,7 +12,7 @@
   (pichat-test-sessions-fork--with-origin
     (let (clone-session selected-row-read)
       (pichat-sessions--goto-id "alternate-user")
-      (cl-letf (((symbol-function 'pichat-sessions--entry-id-at-point)
+      (cl-letf (((symbol-function 'pichat-sessions-entry-id-at-point)
                  (lambda () (setq selected-row-read t) "wrong-row"))
                 ((symbol-function 'yes-or-no-p)
                  (lambda (&rest _) (ert-fail "Clone needs no confirmation")))

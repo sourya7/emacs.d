@@ -66,7 +66,7 @@ READER is `read-string' or `read-number'."
   (let (calls)
     (pichat-test-completion-capture calls (lambda (choices) (caar choices))
       (should (equal "test/model"
-                     (pichat--read-model-table-choice
+                     (pichat-read-model-table-choice
                       "Default model: " '(("test" . "model")))))
       (should (equal "test/model"
                      (car (pichat--read-model-choice
@@ -83,7 +83,7 @@ READER is `read-string' or `read-number'."
         calls)
     (pichat-test-completion-capture calls "default"
       (should (equal "default"
-                     (pichat--read-configuration-preset "Preset: " "default" nil t))))
+                     (pichat-read-configuration-preset "Preset: " "default" nil t))))
     (let ((call (car calls)))
       (should (eq 'pichat-preset (plist-get call :category)))
       (should (eq 'pichat-preset-history (plist-get call :history)))
@@ -92,7 +92,7 @@ READER is `read-string' or `read-number'."
                      (funcall (plist-get call :annotation) "default"))))
     ;; The launcher's preset infix keeps the history Transient passes.
     (pichat-test-completion-capture calls "default"
-      (pichat--read-configuration-preset "Preset: " nil nil t 'transient-test-history))
+      (pichat-read-configuration-preset "Preset: " nil nil t 'transient-test-history))
     (should (eq 'transient-test-history (plist-get (car calls) :history)))))
 
 (ert-deftest pichat-target-reader-offers-the-target-category-and-history ()

@@ -212,9 +212,9 @@
        (pichat-test-sessions-tree--response (list node) "labeled")
        (pichat-session-make) (current-buffer))
       (pichat-sessions--goto-id "labeled")
-      (should (equal "labeled" (pichat-sessions--entry-id-at-point)))
+      (should (equal "labeled" (pichat-sessions-entry-id-at-point)))
       (end-of-line)
-      (should (equal "labeled" (pichat-sessions--entry-id-at-point)))
+      (should (equal "labeled" (pichat-sessions-entry-id-at-point)))
       (should (string-match-p "\\[checkpoint\\]"
                               (pichat-test-sessions-tree--line-for-id "labeled")))
       (should-not (string-match-p "labeled"
@@ -251,7 +251,7 @@
       (should (eq 'all pichat-sessions--filter))
       (should (equal "first" pichat-sessions--query))
       (should (gethash "second" pichat-sessions--folded))
-      (should (equal "first" (pichat-sessions--entry-id-at-point)))
+      (should (equal "first" (pichat-sessions-entry-id-at-point)))
       (should (equal "first" pichat-sessions--selected-id)))))
 
 (ert-deftest pichat-sessions-tree-rerender-is-transactional-on-render-error ()

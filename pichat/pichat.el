@@ -116,27 +116,31 @@ an explicit display function instead of using this default."
   "Return a display basename for DIRECTORY."
   (file-name-nondirectory (directory-file-name (file-name-as-directory directory))))
 
-(defun pichat--project-root (&optional directory)
-  "Return project root for DIRECTORY, or nil outside projects."
+(defun pichat-project-root (&optional directory)
+  "Return the root of DIRECTORY's project, or nil outside projects.
+DIRECTORY defaults to `default-directory'; `project-current' decides."
   (let ((default-directory (file-name-as-directory (or directory default-directory))))
     (when-let* ((project (project-current nil)))
       (file-name-as-directory (expand-file-name (project-root project))))))
 
-(defun pichat--scope-for-directory (&optional directory force-global target-id)
+(defun pichat-scope-for-directory (&optional directory force-global target-id)
   "Return the owner scope (KEY CWD LABEL) for DIRECTORY and TARGET-ID.
-DIRECTORY defaults to `default-directory'.  TARGET-ID can be a target
-identifier or a transport.  FORCE-GLOBAL skips project scope lookup."
+The scope is DIRECTORY's project on the target, or the target's global
+scope outside projects or with FORCE-GLOBAL non-nil.  KEY identifies it,
+CWD is its directory and LABEL names it for display.  DIRECTORY defaults
+to `default-directory'.  TARGET-ID is a target ID or a transport; nil
+infers the target from DIRECTORY."
   (let* ((directory (or directory default-directory))
          (transport (if (pichat-transport-p target-id)
                         target-id
                       (pichat-transport-resolve directory target-id)))
          (transport-id (format "%s" (pichat-transport-id transport))))
     (if (not force-global)
-        (if-let* ((root (pichat--project-root directory)))
+        (if-let* ((root (pichat-project-root directory)))
             (let ((label (format "%s@%s" (pichat--directory-basename root)
                                  (substring (md5 root) 0 8))))
               (list (format "project|%s|%s" transport-id root) root label))
-          (pichat--scope-for-directory directory t target-id))
+          (pichat-scope-for-directory directory t target-id))
       (let* ((local-p (eq (pichat-transport-kind transport) 'local))
              (context (pichat-transport-path-context transport pichat-path-mappings))
              (runtime-home (if local-p
@@ -159,11 +163,11 @@ identifier or a transport.  FORCE-GLOBAL skips project scope lookup."
 (defun pichat-register-session (session &optional scope)
   "Retain runtime SESSION in the all-session registry.
 SCOPE, when non-nil, is a (KEY CWD LABEL) value from
-`pichat--scope-for-directory'.  A session's owner scope is assigned only once."
+`pichat-scope-for-directory'.  A session's owner scope is assigned only once."
   (unless (pichat-session-p session)
     (error "Not a PiChat session: %S" session))
   (let* ((scope (or scope
-                    (pichat--scope-for-directory
+                    (pichat-scope-for-directory
                      (or (pichat-session-emacs-cwd session) default-directory)
                      nil (pichat-session-transport session))))
          (key (nth 0 scope))
@@ -245,19 +249,22 @@ SCOPE, when non-nil, is a (KEY CWD LABEL) value from
     (pichat--notify-registry-change 'default-changed session)
     session))
 
-(defun pichat--suspend-default-for-restart (session)
-  "Suspend SESSION's preferred designation and return its revision ticket.
-Do this only after restart preflight succeeds, never when opening a menu."
+(defun pichat-suspend-preferred-for-restart (session)
+  "Stop SESSION being the preferred runtime while it restarts.
+Return a ticket for `pichat-restore-preferred-after-restart', or nil if
+SESSION was not preferred.  Call it only once a restart is certain."
   (when (pichat-session-default-p session)
     (let ((key (pichat-backend-scope-key
                 session (pichat-session-owner-scope-key session))))
       (pichat-clear-default-session session)
       (list :key key :revision (pichat--preference-revision key)))))
 
-(defun pichat--restore-default-after-restart (session ticket)
-  "Restore SESSION's preferred designation if TICKET has not been superseded.
-Return non-nil only when SESSION was restored.  A choice in another scope
-never prevents restoration, but a later choice in SESSION's scope does."
+(defun pichat-restore-preferred-after-restart (session ticket)
+  "Make SESSION preferred again, unless another choice superseded TICKET.
+TICKET is the value of `pichat-suspend-preferred-for-restart'.  A choice
+of preferred runtime in another scope never prevents this, but a later
+choice in SESSION's scope does, and so does a stopped or forgotten
+SESSION.  Return non-nil if SESSION is preferred again."
   (when-let* ((key (plist-get ticket :key)))
     (when (and (eq (pichat-session-by-runtime-id
                     (pichat-session-runtime-id session))
@@ -292,10 +299,6 @@ never prevents restoration, but a later choice in SESSION's scope does."
         (pichat-hooks-run 'pichat-runtime-forgotten-functions session)
         t))))
 
-(defun pichat--unregister-session (session)
-  "Compatibility wrapper that fully forgets runtime SESSION."
-  (pichat-forget-session session))
-
 (defun pichat--restarting-runtime-for-scope (key)
   "Return the retained runtime actively restarting in owner scope KEY."
   (cl-find-if
@@ -318,7 +321,7 @@ never prevents restoration, but a later choice in SESSION's scope does."
 This does not create a new session.  It is used by `pichat-session-current'
 so commands run from ordinary project buffers prefer that project's live
 session over the global `pichat-current-session'."
-  (pcase-let ((`(,key ,_cwd ,_label) (pichat--scope-for-directory directory)))
+  (pcase-let ((`(,key ,_cwd ,_label) (pichat-scope-for-directory directory)))
     (pichat--reject-restarting-preferred-scope key)
     (let ((session (gethash key pichat--sessions-by-scope)))
       (when session
@@ -353,11 +356,14 @@ If none exists, start it with LAUNCH-OPTIONS."
        (stringp (nth 1 scope))
        (stringp (nth 2 scope))))
 
-(defun pichat--normalize-launch-profile (&optional profile)
-  "Return validated high-level launch PROFILE with explicit defaults.
-An omitted model follows an explicitly named preset's model policy; the
-`default' preset choice keeps Pi's default model so it can reuse the
-preferred runtime."
+(defun pichat-normalize-launch-profile (&optional profile)
+  "Return launch PROFILE checked and with every default filled in.
+PROFILE is a plist with `:scope', `:target', `:reuse', `:persistence',
+`:preset', `:tools', `:extensions', `:model', `:conversation' and
+`:display-function', as the launcher builds it.  An omitted model
+follows the model of an explicitly named preset; the `default' preset
+keeps Pi's default model, so that the preferred runtime can be reused.
+Signal a `user-error' for an invalid or contradictory PROFILE."
   (let* ((backend (or (plist-get profile :backend) 'pi))
          (scope (or (plist-get profile :scope) 'current))
          (target (or (plist-get profile :target) 'inferred))
@@ -388,7 +394,7 @@ preferred runtime."
                 (pichat--exact-scope-p scope))
       (user-error "Invalid PiChat launch scope: %S" scope))
     (unless (or (eq target 'inferred) (eq target 'local)
-                (pichat-transport--target-entry target))
+                (pichat-transport-target-entry target))
       (user-error "Invalid PiChat target: %S" target))
     (unless (memq reuse '(preferred new))
       (user-error "Invalid PiChat runtime policy: %S" reuse))
@@ -447,9 +453,9 @@ preferred runtime."
   "Resolve launch SCOPE and TARGET using optional invocation DIRECTORY."
   (let ((target-id (unless (eq target 'inferred) target)))
     (pcase scope
-      ('current (pichat--scope-for-directory
+      ('current (pichat-scope-for-directory
                  (or directory default-directory) nil target-id))
-      ('global (pichat--scope-for-directory
+      ('global (pichat-scope-for-directory
                 (or directory default-directory) t target-id))
       ((pred pichat--exact-scope-p) scope)
       (_ (user-error "Invalid PiChat launch scope: %S" scope)))))
@@ -471,9 +477,12 @@ working directory and PROFILE's explicit target, if any."
     (pichat-backend-get-state session (lambda (_response _session) nil)))
   session)
 
-(defun pichat--selected-file-key (transport runtime-file &optional context)
-  "Return the canonical writer key for RUNTIME-FILE on TRANSPORT.
-For a mapped local runtime, canonicalize the host path using CONTEXT."
+(defun pichat-saved-session-file-key (transport runtime-file &optional context)
+  "Return the key identifying saved session RUNTIME-FILE on TRANSPORT.
+Two runtimes that would write the same file get `equal' keys, whatever
+names they use for it.  RUNTIME-FILE is the runtime's name of the file;
+for a local runtime with path mappings, path CONTEXT (by default
+TRANSPORT's) translates it."
   (let* ((host-file
           (or (and (eq (pichat-transport-kind transport) 'local)
                    (plist-get
@@ -488,8 +497,11 @@ For a mapped local runtime, canonicalize the host path using CONTEXT."
             'local)
           (or (file-remote-p canonical 'localname) canonical))))
 
-(defun pichat--selected-file-conflict (key)
-  "Return a managed runtime claiming KEY, including uncertain restart writers."
+(defun pichat-saved-session-file-writer (key)
+  "Return a runtime that writes or may still write the saved session KEY.
+KEY is a value of `pichat-saved-session-file-key'.  A live runtime that
+hosts the file counts, and so does a restarting runtime whose earlier Pi
+process may not have exited.  Return nil if no runtime claims KEY."
   (cl-find-if
    (lambda (session)
      (let ((claim (pichat-reconfigure-source-claim session)))
@@ -498,28 +510,33 @@ For a mapped local runtime, canonicalize the host path using CONTEXT."
          (and (pichat-session-alive-p session)
               (pichat-session-session-file session)
               (condition-case nil
-                  (equal key (pichat--selected-file-key
+                  (equal key (pichat-saved-session-file-key
                               (pichat-session-transport session)
                               (pichat-session-session-file session)
                               (pichat-session-path-context session)))
                 (error nil))))))
    (pichat-session-list)))
 
-(defun pichat--selected-file-reserved-p (key)
-  "Return the current in-progress independent launch claim for KEY."
+(defun pichat-saved-session-file-reserved-p (key)
+  "Return the token of a launch that is loading saved session KEY, or nil.
+See `pichat-reserve-saved-session-file'."
   (gethash key pichat--source-reservations))
 
-(defun pichat--claim-selected-file (key)
-  "Acquire KEY for one independent launch and return its ownership token."
-  (when (pichat--selected-file-reserved-p key)
+(defun pichat-reserve-saved-session-file (key)
+  "Reserve saved session KEY for a launch that loads it; return a token.
+While reserved, other launches of KEY are refused.  Signal a
+`user-error' if KEY is reserved already.  Release the reservation with
+`pichat-release-saved-session-file' once the launch succeeds or fails."
+  (when (pichat-saved-session-file-reserved-p key)
     (user-error "A PiChat launch is already loading this saved conversation"))
   (let ((token (make-symbol "pichat-saved-launch")))
     (puthash key token pichat--source-reservations)
     token))
 
-(defun pichat--release-selected-file (key token)
-  "Release KEY only if TOKEN still owns the independent-launch claim."
-  (when (eq token (pichat--selected-file-reserved-p key))
+(defun pichat-release-saved-session-file (key token)
+  "End the reservation of saved session KEY made with TOKEN.
+Do nothing if a later reservation replaced it."
+  (when (eq token (pichat-saved-session-file-reserved-p key))
     (remhash key pichat--source-reservations)))
 
 (defun pichat--open-selected-conversation-profile (profile directory)
@@ -542,14 +559,14 @@ Prevent a second writer for the same saved session file."
                 (eq (pichat-session-transport source)
                     (plist-get selection :transport)))
       (user-error "Selected conversation provenance has changed"))
-    (let* ((runtime-file (pichat-sessions--runtime-file file source))
+    (let* ((runtime-file (pichat-sessions-runtime-file file source))
            (host-file (pichat-transport-runtime-file-name
                        transport runtime-file)))
       (unless (and (file-regular-p host-file) (file-readable-p host-file))
         (user-error "Selected saved conversation is no longer readable"))
-      (let* ((key (pichat--selected-file-key transport runtime-file))
-             (conflict (pichat--selected-file-conflict key))
-             (reservation (pichat--selected-file-reserved-p key)))
+      (let* ((key (pichat-saved-session-file-key transport runtime-file))
+             (conflict (pichat-saved-session-file-writer key))
+             (reservation (pichat-saved-session-file-reserved-p key)))
         (when conflict
           (pcase (car (read-multiple-choice
                        (format "Open in runtime %s: " (pichat-session-runtime-id conflict))
@@ -560,9 +577,9 @@ Prevent a second writer for the same saved session file."
             (_ (user-error "Selected saved conversation launch cancelled"))))
         (when reservation
           (user-error "A PiChat launch is already loading this saved conversation"))
-        (let ((token (pichat--claim-selected-file key))
+        (let ((token (pichat-reserve-saved-session-file key))
               (previous pichat-current-session))
-          (cl-labels ((release () (pichat--release-selected-file key token)))
+          (cl-labels ((release () (pichat-release-saved-session-file key token)))
             (condition-case error-data
                 (pichat-sessions-open-file-independently
                  file :cwd (plist-get selection :cwd)
@@ -612,7 +629,7 @@ See `pichat--expand-launch-all'.")
 After `pichat--expand-launch-all', the expanded snapshot is passed as
 :preset-spec, so the runtime records the tools discovered for it."
   (if pichat--launch-expanded-preset
-      (list :preset-spec (pichat-presets--copy pichat--launch-expanded-preset))
+      (list :preset-spec (pichat-presets-copy pichat--launch-expanded-preset))
     (list :preset (plist-get profile :preset))))
 
 (defun pichat--launch-baseline-mcp (profile directory)
@@ -746,7 +763,7 @@ On success call CONTINUE with no arguments."
 Return the exact runtime synchronously when its model is already known.
 Prompted-model profiles first select a model asynchronously and return nil,
 as do presets whose MCP baseline is first checked at the destination."
-  (let* ((profile (pichat--normalize-launch-profile profile))
+  (let* ((profile (pichat-normalize-launch-profile profile))
          (model (plist-get profile :model))
          (pending (and (not (eq model 'prompt))
                        (pichat--launch-pending-all profile directory))))
@@ -837,7 +854,7 @@ not become current/preferred and no RPC process or chat is created."
                           (if (or (null choice) (eq choice 'default))
                               pichat-default-preset choice))))
          (preset-spec (if captured
-                          (pichat-presets--copy captured)
+                          (pichat-presets-copy captured)
                         (pichat-presets-resolve preset-name)))
          (tool-selection (pichat-tool-selection-check-expanded
                           (pichat-tool-selection-resolve preset-spec
@@ -869,7 +886,7 @@ not become current/preferred and no RPC process or chat is created."
               (user-error "Project path is unavailable to target %s: %s"
                           (pichat-transport-label transport) cwd)))
          (scope (or scope
-                    (pichat--scope-for-directory
+                    (pichat-scope-for-directory
                      cwd nil transport)))
          (session (pichat-session-make
                    :cwd cwd
@@ -1010,10 +1027,11 @@ provider/model syntax with a provider present in MODELS."
              "Unlisted model IDs cannot include a thinking-level suffix; use models.json"))
           (format "%s/%s" provider model-id))))))
 
-(defun pichat--read-model-table-choice (prompt models &optional allow-unlisted)
-  "Read PROMPT over parsed MODELS and return a provider/model string.
-When ALLOW-UNLISTED is non-nil, accept and validate a manual model ID for a
-provider represented in MODELS."
+(defun pichat-read-model-table-choice (prompt models &optional allow-unlisted)
+  "Read a model with PROMPT from MODELS; return \"PROVIDER/MODEL\".
+MODELS is a list of (PROVIDER . MODEL) strings, as
+`pichat-list-models-async' delivers it.  With ALLOW-UNLISTED non-nil,
+also accept a model ID that MODELS lacks, of one of its providers."
   (let* ((choices (pichat--model-table-choices models))
          (choice (pichat-completing-read
                   prompt choices 'pichat-model
@@ -1039,9 +1057,14 @@ provider represented in MODELS."
             (list "--list-models")
             (and pattern (list pattern)))))
 
-(defun pichat--list-models-async (search callback &optional directory target)
-  "List Pi models matching SEARCH through TARGET from DIRECTORY.
-Call CALLBACK with the resulting model list."
+(defun pichat-list-models-async (search callback &optional directory target)
+  "List the Pi models matching SEARCH that TARGET offers in DIRECTORY.
+Run Pi's model listing in the background and call CALLBACK with a list
+of (PROVIDER . MODEL) strings when it ends.  SEARCH nil lists all.
+TARGET is a target ID or a transport; nil infers it from DIRECTORY.
+Nil DIRECTORY and TARGET mean those of the model choice in progress,
+else `default-directory'.  Report failure, or an empty result, in the
+echo area without calling CALLBACK."
   (let* ((directory (or directory pichat--model-list-directory))
          (target (or target pichat--model-list-target))
          (emacs-cwd (file-name-as-directory
@@ -1117,7 +1140,7 @@ Call CALLBACK with the resulting model list."
   "Prompt over parsed MODELS and set `pichat-default-model'."
   (condition-case nil
       (let ((choice
-             (pichat--read-model-table-choice "Default Pi model: " models)))
+             (pichat-read-model-table-choice "Default Pi model: " models)))
         (setq pichat-default-model choice)
         (customize-mark-as-set 'pichat-default-model)
         (message "PiChat default model set: %s" choice))
@@ -1148,7 +1171,7 @@ complete wrapper command may use a different Pi installation and also ignores
     (when pichat-rpc-command
       (user-error
        "Default model selection is unavailable with a complete RPC command"))
-    (pichat--list-models-async
+    (pichat-list-models-async
      search
      (lambda (models)
        (run-at-time 0 nil #'pichat--prompt-and-set-default-model models))
@@ -1265,7 +1288,7 @@ in `pichat-launch' when the selection must apply only to a new runtime."
   "Prompt over parsed MODELS, then open PROFILE relative to DIRECTORY."
   (condition-case error-data
       (let* ((model
-              (pichat--read-model-table-choice
+              (pichat-read-model-table-choice
                "Model for this runtime (select or enter provider/model): "
                models t))
              (selected-profile
@@ -1290,7 +1313,7 @@ in `pichat-launch' when the selection must apply only to a new runtime."
     (let* ((origin-directory (or directory default-directory))
            (pichat--model-list-directory origin-directory)
            (pichat--model-list-target transport))
-      (pichat--list-models-async
+      (pichat-list-models-async
        nil
        (lambda (models)
          (if (eq (pichat-transport-kind transport) 'ssh)
@@ -1493,11 +1516,13 @@ INITIAL is the initial input and HISTORY the history variable, by default
   "Return default policy and registered preset names for the launcher."
   (cons "default" (mapcar #'symbol-name (pichat-presets-names))))
 
-(defun pichat--read-configuration-preset (prompt initial tools &optional defaults history)
-  "Read a preset for PROMPT, confirming reset of customized TOOLS.
-INITIAL is its current name.  DEFAULTS allows the launcher's default policy.
+(defun pichat-read-configuration-preset (prompt initial tools &optional defaults history)
+  "Read a preset name with PROMPT, starting from the name INITIAL.
+TOOLS non-nil means the caller customized Tools, which the new preset
+discards: confirm that before a different preset is returned.  DEFAULTS
+non-nil also offers \"default\", the launcher's configured default.
 HISTORY is the history variable, by default `pichat-preset-history'.
-Return a name without changing state."
+Return the name read, without changing anything."
   (let* ((choices (if defaults (pichat--launch-preset-choices)
                     (mapcar #'symbol-name (pichat-presets-names))))
          (chosen (pichat-completing-read
@@ -1520,7 +1545,7 @@ Return a name without changing state."
 Use PROMPT, start from INITIAL and record choices in HISTORY.  If the
 choice changes, clear Tools customization and the model override."
   (let* ((scope (pichat--launch-menu-context))
-         (chosen (pichat--read-configuration-preset
+         (chosen (pichat-read-configuration-preset
                   prompt initial (plist-get scope :tool-selection) t history)))
     (when (and scope (not (equal chosen initial)))
       ;; A newly selected preset brings its own baseline and model policy.
@@ -1570,7 +1595,7 @@ choice changes, clear Tools customization and the model override."
                             ephemeral-p prompt-p tools extensions
                             (memq model '(prompt)) (stringp model)
                             (not (eq preset 'default)))))
-    (pichat--normalize-launch-profile
+    (pichat-normalize-launch-profile
      (list :backend 'pi
            :scope (if global-p 'global 'current)
            :target (pichat--launch-target-argument arguments)
@@ -1856,7 +1881,7 @@ Prompt with PROMPT.  Cancellation returns nil; a stale listing is ignored."
       (user-error
        "Run-local PiChat models are not supported with a local `pichat-rpc-command'"))
     (setq pichat--launch-model-request token)
-    (pichat--list-models-async
+    (pichat-list-models-async
      nil
      (lambda (models)
        (run-at-time
@@ -1866,7 +1891,7 @@ Prompt with PROMPT.  Cancellation returns nil; a stale listing is ignored."
             (setq pichat--launch-model-request nil)
             (let ((model
                    (condition-case err
-                       (pichat--read-model-table-choice prompt models t)
+                       (pichat-read-model-table-choice prompt models t)
                      (quit nil)
                      (error (message "PiChat model choice rejected: %s"
                                      (error-message-string err))
@@ -2053,7 +2078,7 @@ in the launcher (and stay listed under Added)."
                profile :scope
                (if (eq (plist-get profile :target) 'inferred)
                    selected-scope
-                 (pichat--scope-for-directory
+                 (pichat-scope-for-directory
                   (nth 1 selected-scope) nil
                   (plist-get profile :target)))))))
     (let ((current-chat (pichat--launch-current-chat profile context)))
@@ -2321,7 +2346,7 @@ or a changed runtime ignores the result."
          (_ (pichat--reconfigure-check-origin origin))
          (draft (plist-get scope :draft))
          (name (intern
-                (pichat--read-configuration-preset
+                (pichat-read-configuration-preset
                  "Restart preset: "
                  ;; Reconfiguration explicitly selects a current definition,
                  ;; even when its name matches the captured preset.

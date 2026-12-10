@@ -51,7 +51,7 @@ precedence over a programmatic definition with the same name."
   '("read" "grep" "find" "ls" "edit" "write" "bash")
   "Built-in Pi tools supported by PiChat presets.")
 
-(defconst pichat-presets--known-built-in-tools
+(defconst pichat-presets-known-built-in-tools
   (append pichat-presets--built-in-tools '("powershell"))
   "Known Pi built-ins, including those not offered by PiChat presets.
 Keep catalogue partitioning and extension opt-in from bypassing the preset
@@ -64,7 +64,7 @@ Built-ins cannot be opted into through the extension policy."
        (cl-every (lambda (name)
                    (and (stringp name) (<= 1 (length name) 256)
                         (string-match-p "\\`[A-Za-z0-9_-]+\\'" name)
-                        (not (member name pichat-presets--known-built-in-tools)))) names)
+                        (not (member name pichat-presets-known-built-in-tools)))) names)
        (= (length names) (length (delete-dups (copy-sequence names))))))
 
 (defun pichat-presets-extension-spec-p (spec)
@@ -119,13 +119,13 @@ Signal when a source is missing or a name is invalid or conflicts."
                                (unless entry
                                  (user-error "No tools discovered for preset group %s" source))
                                (cons (copy-sequence source)
-                                     (pichat-presets--copy (cdr entry)))))
+                                     (pichat-presets-copy (cdr entry)))))
                            sources))
          (names (cl-remove-duplicates
                  (append (plist-get snapshot :extensions)
                          (apply #'append (mapcar #'cdr expanded)))
                  :test #'equal :from-end t))
-         (result (pichat-presets--copy snapshot)))
+         (result (pichat-presets-copy snapshot)))
     (unless (pichat-presets-extension-names-p names)
       (user-error "Invalid extension tools discovered for preset %s: %S"
                   (plist-get snapshot :name) names))
@@ -230,11 +230,11 @@ Thinking-level suffixes are rejected, as for authored job definitions."
            (eq (car value) :file)
            (stringp (cadr value)) (file-name-absolute-p (cadr value)))))
 
-(defun pichat-presets--copy (value)
+(defun pichat-presets-copy (value)
   "Copy preset VALUE, including mutable strings."
   (cond ((stringp value) (copy-sequence value))
-        ((consp value) (cons (pichat-presets--copy (car value))
-                             (pichat-presets--copy (cdr value))))
+        ((consp value) (cons (pichat-presets-copy (car value))
+                             (pichat-presets-copy (cdr value))))
         (t value)))
 
 (defun pichat-presets--validate (name spec)
@@ -353,16 +353,16 @@ see `pichat-saved-presets'."
   (declare (indent 1))
   (pichat-presets--validate name keys)
   (let ((entry (assq name pichat-presets)))
-    (if entry (setcdr entry (pichat-presets--copy keys))
+    (if entry (setcdr entry (pichat-presets-copy keys))
       (setq pichat-presets (append pichat-presets
-                                   (list (cons name (pichat-presets--copy keys)))))))
+                                   (list (cons name (pichat-presets-copy keys)))))))
   name)
 
 (defun pichat-get-preset (name)
   "Return a copy of effective preset NAME's definition, or nil if unknown."
   (when-let* ((entry (and (symbolp name) name
                           (assq name (pichat-presets-entries)))))
-    (pichat-presets--copy (cdr entry))))
+    (pichat-presets-copy (cdr entry))))
 
 (defun pichat-presets-model (name)
   "Return effective preset NAME's model policy: a provider/model or `default'."
@@ -403,12 +403,12 @@ see `pichat-saved-presets'."
                      (let ((tools (plist-get spec :tools)))
                        (if (eq tools :default) :default
                          (cl-remove-duplicates
-                          (pichat-presets--copy (pichat-presets-tool-builtins tools))
+                          (pichat-presets-copy (pichat-presets-tool-builtins tools))
                           :test #'equal :from-end t)))
                    :default)
           ;; The snapshot keeps exact extension tool names, as before groups;
           ;; those of (SOURCE . :all) groups are added when expanded.
-          :extensions (pichat-presets--copy
+          :extensions (pichat-presets-copy
                        (pichat-presets-group-names
                         (pichat-presets-tool-groups (plist-get spec :tools))))
           :system-prompt (pichat-presets--prompt (plist-get spec :system-prompt))
@@ -421,13 +421,13 @@ see `pichat-saved-presets'."
                              source))))
      ;; Omitted when empty so existing snapshots remain unchanged.
      (when-let* ((groups (pichat-presets-tool-groups (plist-get spec :tools))))
-       (list :tool-groups (pichat-presets--copy groups)))
+       (list :tool-groups (pichat-presets-copy groups)))
      (when-let* ((specs (plist-get spec :extensions)))
-       (list :load-extensions (pichat-presets--copy specs)))
+       (list :load-extensions (pichat-presets-copy specs)))
      (when-let* ((names (plist-get spec :emacs-tools)))
-       (list :emacs-tools (pichat-presets--copy names)))
+       (list :emacs-tools (pichat-presets-copy names)))
      (when-let* ((pairs (plist-get spec :mcp)))
-       (list :mcp (pichat-presets--copy pairs)))
+       (list :mcp (pichat-presets-copy pairs)))
      ;; Informational only: launch selects a model from the profile, and
      ;; reconfiguration keeps the runtime's active model.
      (when (stringp (plist-get spec :model))
@@ -542,7 +542,7 @@ WHAT names the value in refusals.  Only SYMBOL is newly saved; other
 unsaved Custom changes are not written.  On any failure SYMBOL's value
 and Custom state are left unchanged."
   (let* ((file (pichat-presets--check-custom-file what))
-         (old-value (pichat-presets--copy (default-value symbol)))
+         (old-value (pichat-presets-copy (default-value symbol)))
          (properties '(saved-value theme-value customized-value variable-comment
                        saved-variable-comment customized-variable-comment))
          (old-properties (mapcar (lambda (property)
@@ -567,11 +567,11 @@ file written.  Callers confirm replacing an existing name."
     (user-error "Invalid PiChat preset name: %S" name))
   (pichat-presets--validate name spec)
   (let* ((old-value pichat-saved-presets)
-         (entry (cons name (pichat-presets--copy spec)))
+         (entry (cons name (pichat-presets-copy spec)))
          (value (if (assq name old-value)
                     (mapcar (lambda (item) (if (eq (car item) name) entry item))
                             old-value)
-                  (append (pichat-presets--copy old-value) (list entry)))))
+                  (append (pichat-presets-copy old-value) (list entry)))))
     (pichat-presets--save-variable 'pichat-saved-presets value "a preset")))
 
 ;;; Recently added extensions

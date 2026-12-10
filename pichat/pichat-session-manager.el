@@ -41,14 +41,13 @@
 (declare-function pichat-start-session "pichat"
                   (&optional cwd scope launch-options))
 (declare-function pichat-launch "pichat" (&optional context))
-(declare-function pichat--open-launch-profile "pichat" (profile &optional directory))
 (declare-function pichat-stop-session "pichat" (&optional session))
 (declare-function pichat-forget-session "pichat" (session))
 (declare-function pichat-set-default-session "pichat" (session))
 (declare-function pichat-session-list "pichat" ())
 (declare-function pichat-session-by-runtime-id "pichat" (runtime-id))
 (declare-function pichat-session-default-p "pichat" (session))
-(declare-function pichat--scope-for-directory "pichat"
+(declare-function pichat-scope-for-directory "pichat"
                   (&optional directory force-global target-id))
 
 (defvar pichat-runtime-registry-changed-functions)
@@ -620,7 +619,7 @@ Construction rejection is presented by the shared view, never a runtime notice."
 
 (defun pichat-session-manager--preview-selected (&optional force session)
   "Preview SESSION or the selected runtime; FORCE requests fresh Pi data."
-  (let* ((session (or session (pichat-session-manager--session-at-point)))
+  (let* ((session (or session (pichat-session-manager-runtime-at-point)))
          (runtime-id (pichat-session-runtime-id session))
          (snapshot (pichat-session-manager--cached-preview session force))
          (active-p (memq (pichat-session-state session)
@@ -873,8 +872,10 @@ Press e to toggle expansion, g to refresh, or q to quit the window."
   (when-let* ((preview (get-buffer pichat-session-manager-preview-buffer-name)))
     (kill-buffer preview)))
 
-(defun pichat-session-manager--session-at-point ()
-  "Return the exact retained runtime session represented at point."
+(defun pichat-session-manager-runtime-at-point ()
+  "Return the runtime on the runtime manager row at point.
+Signal a `user-error' on a row without a runtime, or for a runtime that
+was forgotten since the rows were drawn."
   (let* ((runtime-id (tabulated-list-get-id))
          (session (pichat-session-by-runtime-id runtime-id)))
     (unless runtime-id (user-error "No PiChat runtime on this row"))
@@ -889,7 +890,7 @@ Press e to toggle expansion, g to refresh, or q to quit the window."
   "Open the chat for runtime SESSION, defaulting to the row at point."
   (interactive (pichat-session-manager--action-args 'open))
   (pichat-session-manager--display
-   (or session (pichat-session-manager--session-at-point))))
+   (or session (pichat-session-manager-runtime-at-point))))
 
 (defun pichat-session-manager--start-in-directory
     (directory &optional scope transport)
@@ -959,25 +960,38 @@ of the persistent project list."
   "Start an independent runtime in SESSION's owner scope.
 SESSION defaults to the runtime at point."
   (interactive (pichat-session-manager--action-args 'new-in-scope))
-  (let* ((session (or session (pichat-session-manager--session-at-point)))
+  (let* ((session (or session (pichat-session-manager-runtime-at-point)))
          (directory (pichat-session-manager--owner-directory session)))
     (unless directory (user-error "Selected runtime has no owner directory"))
     (pichat-session-manager--start-in-directory
      directory (pichat-session-manager--owner-scope session)
      (pichat-session-transport session))))
 
-(defun pichat-session-manager-name (&optional session revalidate)
-  "Name SESSION's active source through its backend.
-SESSION defaults to the runtime at point.  Call optional REVALIDATE after
-reading the name, before sending it."
-  (interactive (pichat-session-manager--action-args 'name))
-  (let* ((session (or session (pichat-session-manager--session-at-point)))
-         (source (pichat-session-manager--preview-source-token session))
-         (name (read-string "Session name: " (pichat-session-name session)
-                            'pichat-session-name-history)))
-    (when revalidate (funcall revalidate))
-    (unless (equal source (pichat-session-manager--preview-source-token session))
-      (user-error "Selected runtime changed source while naming"))
+(defun pichat-session-manager--name-arguments ()
+  "Read the arguments of `pichat-session-manager-name'.
+The revalidation function also refuses a runtime that loaded another Pi
+session while the name was read."
+  (pcase-let* ((`(,session ,validate)
+                (or (pichat-session-manager--action-args 'name)
+                    (list (pichat-session-manager-runtime-at-point))))
+               (source (pichat-session-manager--preview-source-token session))
+               (name (read-string "Session name: " (pichat-session-name session)
+                                  'pichat-session-name-history)))
+    (list session name
+          (lambda ()
+            (when validate (funcall validate))
+            (unless (equal source (pichat-session-manager--preview-source-token
+                                   session))
+              (user-error "Selected runtime changed source while naming"))))))
+
+(defun pichat-session-manager-name (session name &optional revalidate)
+  "Set the name of runtime SESSION's Pi session to NAME, via its backend.
+Interactively, SESSION is the runtime at point (or the one Actions opened
+for) and NAME is read.  Call REVALIDATE, if non-nil, before sending; it
+signals an error to cancel."
+  (interactive (pichat-session-manager--name-arguments))
+  (when revalidate (funcall revalidate))
+  (let ((source (pichat-session-manager--preview-source-token session)))
     (pichat-backend-name-session
      session name
      (lambda (_response s)
@@ -987,7 +1001,7 @@ reading the name, before sending it."
          (pichat-backend-get-state s (lambda (&rest _ignored) nil)))))))
 
 (cl-defun pichat-session-manager-browse-saved
-    (&optional (session (ignore-errors (pichat-session-manager--session-at-point))))
+    (&optional (session (ignore-errors (pichat-session-manager-runtime-at-point))))
   "Load a selected saved source in a new independent runtime.
 Use SESSION only for archive discovery.  With no argument, use the row at
 point, if any; an explicit nil browses without a row.  The saved source's
@@ -1011,24 +1025,39 @@ recorded working directory determines the new runtime's project and display."
         ((pichat-session-streaming-p session)
          "Abort running turn? ")))
 
-(defun pichat-session-manager-stop (&optional session revalidate)
-  "Stop only runtime SESSION, defaulting to the row at point.
-Call optional REVALIDATE before dispatch, after any confirmation."
-  (interactive (pichat-session-manager--action-args 'stop))
-  (let ((session (or session (pichat-session-manager--session-at-point))))
+(defun pichat-session-manager--stop-arguments ()
+  "Read the arguments of `pichat-session-manager-stop'.
+Ask for confirmation when stopping discards a conversation or aborts a
+turn; when the user declines, return a nil runtime."
+  (pcase-let ((`(,session ,validate)
+               (or (pichat-session-manager--action-args 'stop)
+                   (list (pichat-session-manager-runtime-at-point)))))
     (unless (pichat-session-alive-p session)
       (user-error "Selected PiChat runtime is not live"))
     (let ((prompt (pichat-session-manager--stop-prompt session)))
-      (when (or (not prompt) (yes-or-no-p prompt))
-        (when revalidate (funcall revalidate))
-        (pichat-stop-session session)
-        (pichat-session-manager-refresh)))))
+      (if (or (not prompt) (yes-or-no-p prompt))
+          (list session validate)
+        (list nil)))))
+
+(defun pichat-session-manager-stop (session &optional revalidate)
+  "Stop only runtime SESSION and refresh the runtime manager rows.
+Interactively, SESSION is the runtime at point (or the one Actions opened
+for), after confirmation if stopping discards an ephemeral conversation
+or aborts a running turn; declining does nothing.  Call REVALIDATE, if
+non-nil, before stopping; it signals an error to cancel."
+  (interactive (pichat-session-manager--stop-arguments))
+  (when session
+    (unless (pichat-session-alive-p session)
+      (user-error "Selected PiChat runtime is not live"))
+    (when revalidate (funcall revalidate))
+    (pichat-stop-session session)
+    (pichat-session-manager-refresh)))
 
 (defun pichat-session-manager-forget (&optional session)
   "Forget and clean up stopped or failed runtime SESSION.
 SESSION defaults to the runtime at point."
   (interactive (pichat-session-manager--action-args 'forget))
-  (let ((session (or session (pichat-session-manager--session-at-point))))
+  (let ((session (or session (pichat-session-manager-runtime-at-point))))
     (when (pichat-session-alive-p session)
       (user-error "Stop the PiChat runtime before forgetting it"))
     ;; Refuse uncertain restart claims before dismantling their recovery chat.
@@ -1045,14 +1074,14 @@ SESSION defaults to the runtime at point."
 SESSION defaults to the runtime at point."
   (interactive (pichat-session-manager--action-args 'prefer))
   (pichat-set-default-session
-   (or session (pichat-session-manager--session-at-point)))
+   (or session (pichat-session-manager-runtime-at-point)))
   (pichat-session-manager-refresh))
 
 (defun pichat-session-manager-diagnostics (&optional session)
   "Open unified cached diagnostics for runtime SESSION.
 SESSION defaults to the runtime at point."
   (interactive (pichat-session-manager--action-args 'diagnostics))
-  (let ((session (or session (pichat-session-manager--session-at-point))))
+  (let ((session (or session (pichat-session-manager-runtime-at-point))))
     (pichat-backend-require-capability
      session 'diagnostics "Cached diagnostics")
     (pichat-show-diagnostics session)))

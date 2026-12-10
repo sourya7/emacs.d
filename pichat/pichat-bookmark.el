@@ -107,9 +107,9 @@ ENTRY-ID must come from a synchronized history row, not chat point."
                           ,@(when (stringp owner) `((pichat-owner-directory . ,owner)))
                           ,@(when entry-id `((pichat-entry-id . ,entry-id)))))))))))
 
-(declare-function pichat--selected-file-key "pichat" (transport runtime-file &optional context))
-(declare-function pichat--claim-selected-file "pichat" (key))
-(declare-function pichat--release-selected-file "pichat" (key token))
+(declare-function pichat-saved-session-file-key "pichat" (transport runtime-file &optional context))
+(declare-function pichat-reserve-saved-session-file "pichat" (key))
+(declare-function pichat-release-saved-session-file "pichat" (key token))
 (declare-function pichat-session-list "pichat" ())
 (declare-function pichat-reconfigure-source-claim "pichat-reconfigure" (session))
 (declare-function pichat-process-lifetime-confirmed-p "pichat-process-lifetime" (process))
@@ -187,7 +187,7 @@ TRANSPORT, RUNTIME-FILE and ID describe the bookmarked source."
                    (eq (pichat-transport-kind transport) (pichat-transport-kind candidate))
                    (equal (pichat-transport-tramp-prefix transport)
                           (pichat-transport-tramp-prefix candidate))
-                   (equal key (pichat--selected-file-key
+                   (equal key (pichat-saved-session-file-key
                                candidate candidate-file (pichat-session-path-context session))))
           (unless (and (not host)
                        (not (pichat-session-restart-operation session))
@@ -221,8 +221,8 @@ TRANSPORT selects the target, and CONTEXT maps host and runtime paths.
 FILE and RUNTIME-FILE name the saved session file in Emacs and Pi,
 respectively.  ID is the Pi session ID; CWD and HOST-CWD are the runtime
 and host working directories."
-  (let* ((key (pichat--selected-file-key transport runtime-file context))
-         (token (pichat--claim-selected-file key))
+  (let* ((key (pichat-saved-session-file-key transport runtime-file context))
+         (token (pichat-reserve-saved-session-file key))
          handed-off)
     (unwind-protect
         (or (pichat-bookmark--live-host transport key runtime-file id)
@@ -236,14 +236,14 @@ and host working directories."
                   :launch-options (list :transport transport :persistence 'persistent :background t)
                   :readiness 'transcript-ready :expected-session-id id :display-function nil
                   :ready (lambda (session)
-                           (pichat--release-selected-file key token)
+                           (pichat-release-saved-session-file key token)
                            (funcall complete session nil))
                   :error-callback
                   (lambda (response session)
                     (let* ((process (and session (pichat-session-process session)))
                            (uncertain (and process (eq (pichat-transport-kind transport) 'ssh)
                                            (not (pichat-process-lifetime-confirmed-p process)))))
-                      (unless uncertain (pichat--release-selected-file key token))
+                      (unless uncertain (pichat-release-saved-session-file key token))
                       (funcall complete nil
                                (if uncertain
                                    "PiChat SSH writer exit is unverified; confirm it before reopening from a fresh Emacs"
@@ -251,7 +251,7 @@ and host working directories."
                  ;; Keep the claim through outstanding RPCs even if the user quits waiting.
                  (setq handed-off t))
                (* 4 pichat-sessions-selection-timeout))))
-      (unless handed-off (pichat--release-selected-file key token)))))
+      (unless handed-off (pichat-release-saved-session-file key token)))))
 
 (defun pichat-bookmark--destination (session transport runtime-file id entry)
   "Return the chat for SESSION or the Session History location for ENTRY.

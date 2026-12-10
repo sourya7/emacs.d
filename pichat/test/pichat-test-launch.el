@@ -61,7 +61,7 @@
                  (should (equal default "standard"))
                  (should (equal choices '("standard" "review")))
                  "review")))
-      (should (equal (pichat--read-configuration-preset "Preset: " "standard" nil)
+      (should (equal (pichat-read-configuration-preset "Preset: " "standard" nil)
                      "review")))))
 
 (ert-deftest pichat-start-session-copies-normalized-persistence ()
@@ -139,22 +139,22 @@
   (should (equal '(:backend pi :scope current :target inferred :reuse preferred
                    :persistence persistent :preset default :tools nil :model default
                    :display-function pichat-chat-open)
-                 (pichat--normalize-launch-profile nil)))
+                 (pichat-normalize-launch-profile nil)))
   (should (eq 'new
               (plist-get
-               (pichat--normalize-launch-profile '(:persistence ephemeral))
+               (pichat-normalize-launch-profile '(:persistence ephemeral))
                :reuse)))
   (should (eq 'new
               (plist-get
-               (pichat--normalize-launch-profile '(:model prompt))
+               (pichat-normalize-launch-profile '(:model prompt))
                :reuse)))
   (should (eq 'new
               (plist-get
-               (pichat--normalize-launch-profile '(:model "run/model"))
+               (pichat-normalize-launch-profile '(:model "run/model"))
                :reuse)))
   (should (eq 'new
               (plist-get
-               (pichat--normalize-launch-profile '(:preset manual))
+               (pichat-normalize-launch-profile '(:preset manual))
                :reuse))))
 
 (ert-deftest pichat-launch-profile-rejects-incompatible-preferred-policy ()
@@ -162,7 +162,7 @@
                      (:reuse preferred :model prompt)
                      (:reuse preferred :model "run/model")
                      (:reuse preferred :preset manual)))
-    (should-error (pichat--normalize-launch-profile profile)
+    (should-error (pichat-normalize-launch-profile profile)
                   :type 'user-error)))
 
 (ert-deftest pichat-launch-profile-current-preferred-reuses-exact-runtime ()
@@ -171,7 +171,7 @@
           opened synchronized starts)
       (setf (pichat-session-owner-scope-key preferred) "project:/tmp/project/")
       (puthash "project:/tmp/project/" preferred pichat--sessions-by-scope)
-      (cl-letf (((symbol-function 'pichat--scope-for-directory)
+      (cl-letf (((symbol-function 'pichat-scope-for-directory)
                  (lambda (&rest _args)
                    '("project:/tmp/project/" "/tmp/project/" "project@test")))
                 ((symbol-function 'pichat-session-alive-p) (lambda (_session) t))
@@ -222,7 +222,7 @@
                         (global persistent)
                         (global ephemeral)))
           (pcase-let ((`(,scope ,persistence) case))
-            (cl-letf (((symbol-function 'pichat--project-root)
+            (cl-letf (((symbol-function 'pichat-project-root)
                        (lambda (&optional _directory) "/tmp/project/")))
               (let ((session
                      (pichat--open-launch-profile
@@ -250,7 +250,7 @@
           (pichat-rpc-command nil))
       (setf (pichat-session-owner-scope-key preferred) "project:/tmp/project/")
       (puthash "project:/tmp/project/" preferred pichat--sessions-by-scope)
-      (cl-letf (((symbol-function 'pichat--project-root)
+      (cl-letf (((symbol-function 'pichat-project-root)
                  (lambda (&optional _directory) "/tmp/project/"))
                 ((symbol-function 'pichat-rpc-start) #'identity)
                 ((symbol-function 'pichat-chat-open) #'ignore)
@@ -271,7 +271,7 @@
           (pichat-rpc-command nil))
       (setf (pichat-session-owner-scope-key preferred) "project:/tmp/project/")
       (puthash "project:/tmp/project/" preferred pichat--sessions-by-scope)
-      (cl-letf (((symbol-function 'pichat--project-root)
+      (cl-letf (((symbol-function 'pichat-project-root)
                  (lambda (&optional _directory) "/tmp/project/"))
                 ((symbol-function 'pichat-rpc-start) #'identity)
                 ((symbol-function 'pichat-chat-open) #'ignore)
@@ -287,7 +287,7 @@
 
 (ert-deftest pichat-launch-profile-current-outside-project-resolves-global ()
   (let ((pichat-global-directory "/tmp/global/"))
-    (cl-letf (((symbol-function 'pichat--project-root)
+    (cl-letf (((symbol-function 'pichat-project-root)
                (lambda (&optional _directory) nil)))
       (should (equal '("global|local" "/tmp/global/" "global")
                      (pichat--resolve-launch-scope 'current "/tmp/outside/"))))))
@@ -298,7 +298,7 @@
           (pichat-global-directory "/tmp/global/")
           (pichat-default-model "unchanged/default")
           displayed)
-      (cl-letf (((symbol-function 'pichat--project-root)
+      (cl-letf (((symbol-function 'pichat-project-root)
                  (lambda (&optional _directory) "/tmp/project/"))
                 ((symbol-function 'pichat-rpc-start) #'identity)
                 ((symbol-function 'pichat-session-alive-p) (lambda (_session) t))
@@ -344,9 +344,9 @@
                  (push require-match require-match-values)
                  (pop answers))))
       (should (equal "TestProvider/listed"
-                     (pichat--read-model-table-choice "Model: " models t)))
+                     (pichat-read-model-table-choice "Model: " models t)))
       (should (equal "TestProvider/vendor/new/model"
-                     (pichat--read-model-table-choice "Model: " models t))))
+                     (pichat-read-model-table-choice "Model: " models t))))
     (should (equal '(nil nil) (nreverse require-match-values)))))
 
 (ert-deftest pichat-launch-model-prompt-rejects-invalid-manual-references ()
@@ -365,7 +365,7 @@
                      :model prompt))
           opened-profile opened-directory)
       (setq pichat-current-session previous)
-      (cl-letf (((symbol-function 'pichat--list-models-async)
+      (cl-letf (((symbol-function 'pichat-list-models-async)
                  (lambda (_search callback)
                    (funcall callback '(("test" . "chosen")))))
                 ((symbol-function 'run-at-time)
@@ -391,7 +391,7 @@
     (let ((previous (pichat-session-make :cwd "/tmp/previous/"))
           readiness session displayed)
       (setq pichat-current-session previous)
-      (cl-letf (((symbol-function 'pichat--project-root)
+      (cl-letf (((symbol-function 'pichat-project-root)
                  (lambda (&optional _directory) "/tmp/project/"))
                 ((symbol-function 'pichat-rpc-start) #'identity)
                 ((symbol-function 'pichat-session-alive-p) (lambda (_session) t))
@@ -420,7 +420,7 @@
       (let ((profile (list :scope 'current :reuse 'new
                            :persistence persistence :model 'prompt))
             opened)
-        (cl-letf (((symbol-function 'pichat--list-models-async)
+        (cl-letf (((symbol-function 'pichat-list-models-async)
                    (lambda (_search callback)
                      (funcall callback '(("test" . "chosen")))))
                   ((symbol-function 'run-at-time)
@@ -438,7 +438,7 @@
   (dolist (stage '(readiness mismatch display))
     (pichat-test-with-clean-state
       (let (session stopped displayed)
-        (cl-letf (((symbol-function 'pichat--project-root)
+        (cl-letf (((symbol-function 'pichat-project-root)
                    (lambda (&optional _directory) "/tmp/project/"))
                   ((symbol-function 'pichat-rpc-start) #'identity)
                   ((symbol-function 'pichat-session-alive-p) (lambda (_session) t))
@@ -472,7 +472,7 @@
 (ert-deftest pichat-selected-model-stale-callback-cannot-display-forgotten-runtime ()
   (pichat-test-with-clean-state
     (let (session readiness displayed)
-      (cl-letf (((symbol-function 'pichat--project-root)
+      (cl-letf (((symbol-function 'pichat-project-root)
                  (lambda (&optional _directory) "/tmp/project/"))
                 ((symbol-function 'pichat-rpc-start) #'identity)
                 ((symbol-function 'pichat-session-alive-p) (lambda (_session) t))
@@ -525,7 +525,7 @@
                            buffers (list (plist-get args :buffer)
                                          (plist-get args :stderr)))
                      'fake-process)))
-          (pichat--list-models-async nil #'ignore temporary-file-directory 'local)
+          (pichat-list-models-async nil #'ignore temporary-file-directory 'local)
           (should (equal "models" captured)))
       (dolist (buffer buffers)
         (when (buffer-live-p buffer) (kill-buffer buffer))))))
@@ -533,7 +533,7 @@
 (ert-deftest pichat-selected-model-rejects-complete-wrapper-before-listing ()
   (let ((pichat-rpc-command '("docker" "run" "pi"))
         listed)
-    (cl-letf (((symbol-function 'pichat--list-models-async)
+    (cl-letf (((symbol-function 'pichat-list-models-async)
                (lambda (&rest _args) (setq listed t))))
       (should-error
        (pichat--select-model-before-launch
@@ -578,7 +578,7 @@
             '("--target=lima-devbox"))))
       (should (eq 'lima-devbox (plist-get profile :target)))
       (should (equal 'lima-devbox
-                     (plist-get (pichat--normalize-launch-profile profile)
+                     (plist-get (pichat-normalize-launch-profile profile)
                                 :target))))))
 
 (ert-deftest pichat-launch-transient-description-shows-normalized-profile ()
@@ -720,7 +720,7 @@ checks a saved session's target against its resolved owner scope."
       (should-not started))))
 
 (ert-deftest pichat-launch-removed-native-backend-is-rejected ()
-  (should-error (pichat--normalize-launch-profile '(:backend llm))
+  (should-error (pichat-normalize-launch-profile '(:backend llm))
                 :type 'user-error)
   (should-error (pichat--launch-profile-from-arguments '("--native"))
                 :type 'user-error))
@@ -736,7 +736,7 @@ checks a saved session's target against its resolved owner scope."
     (should (eq 'review (plist-get profile :preset))))
   (should-not (plist-get (pichat--launch-profile-from-arguments '("--new"))
                          :conversation))
-  (should-error (pichat--normalize-launch-profile
+  (should-error (pichat-normalize-launch-profile
                  '(:reuse new :conversation (:kind unsupported)))
                 :type 'user-error))
 
@@ -764,7 +764,7 @@ checks a saved session's target against its resolved owner scope."
         (puthash key preferred pichat--sessions-by-scope)
         (setq-local major-mode 'pichat-chat-mode
                     pichat-chat-session origin)
-        (cl-letf (((symbol-function 'pichat--project-root) (lambda (_) default-directory))
+        (cl-letf (((symbol-function 'pichat-project-root) (lambda (_) default-directory))
                   ((symbol-function 'pichat-session-alive-p) (lambda (_) t))
                   ((symbol-function 'pichat-start-session)
                    (lambda (&rest _) (ert-fail "Started a runtime")))
@@ -800,7 +800,7 @@ checks a saved session's target against its resolved owner scope."
            launched)
       (setq-local major-mode 'pichat-chat-mode
                   pichat-chat-session origin)
-      (cl-letf (((symbol-function 'pichat--project-root) (lambda (_) default-directory))
+      (cl-letf (((symbol-function 'pichat-project-root) (lambda (_) default-directory))
                 ((symbol-function 'pichat-session-alive-p) (lambda (_) t))
                 ((symbol-function 'pichat--open-launch-profile)
                  (lambda (profile directory)
@@ -845,7 +845,7 @@ checks a saved session's target against its resolved owner scope."
         (puthash (car scope) preferred pichat--sessions-by-scope)
         (setq-local major-mode 'pichat-chat-mode
                     pichat-chat-session origin)
-        (cl-letf (((symbol-function 'pichat--project-root) (lambda (_) default-directory))
+        (cl-letf (((symbol-function 'pichat-project-root) (lambda (_) default-directory))
                   ((symbol-function 'pichat-session-alive-p)
                    (lambda (session) (or (eq session preferred) alive)))
                   ((symbol-function 'pichat-start-session)
@@ -976,19 +976,19 @@ checks a saved session's target against its resolved owner scope."
           (alias (expand-file-name "alias.jsonl" dir)))
       (write-region "{}\n" nil file nil 'silent)
       (make-symbolic-link file alias)
-      (should (equal (pichat--selected-file-key pichat-transport-local file)
-                     (pichat--selected-file-key pichat-transport-local alias))))))
+      (should (equal (pichat-saved-session-file-key pichat-transport-local file)
+                     (pichat-saved-session-file-key pichat-transport-local alias))))))
 
 (ert-deftest pichat-launch-selected-file-claim-release-requires-owner-token ()
   (let* ((pichat--source-reservations (make-hash-table :test #'equal))
          (key '(local . "/tmp/selected.jsonl"))
-         (token (pichat--claim-selected-file key)))
-    (should (eq token (pichat--selected-file-reserved-p key)))
-    (should-error (pichat--claim-selected-file key) :type 'user-error)
-    (pichat--release-selected-file key (make-symbol "stale"))
-    (should (eq token (pichat--selected-file-reserved-p key)))
-    (pichat--release-selected-file key token)
-    (should-not (pichat--selected-file-reserved-p key))))
+         (token (pichat-reserve-saved-session-file key)))
+    (should (eq token (pichat-saved-session-file-reserved-p key)))
+    (should-error (pichat-reserve-saved-session-file key) :type 'user-error)
+    (pichat-release-saved-session-file key (make-symbol "stale"))
+    (should (eq token (pichat-saved-session-file-reserved-p key)))
+    (pichat-release-saved-session-file key token)
+    (should-not (pichat-saved-session-file-reserved-p key))))
 
 (ert-deftest pichat-launch-hosted-saved-session-offers-only-open-or-cancel ()
   (pichat-test-with-temp-dir dir
@@ -1001,7 +1001,7 @@ checks a saved session's target against its resolved owner scope."
       (write-region "{}\n" nil file nil 'silent)
       (dolist (choice '(?c ?o))
         (let (opened)
-          (cl-letf (((symbol-function 'pichat--selected-file-conflict) (lambda (_) host))
+          (cl-letf (((symbol-function 'pichat-saved-session-file-writer) (lambda (_) host))
                     ((symbol-function 'read-multiple-choice)
                      (lambda (prompt choices &rest _)
                        (should (equal prompt (format "Open in runtime %s: "
@@ -1028,7 +1028,7 @@ checks a saved session's target against its resolved owner scope."
            (starts 0)
            failure)
       (write-region "{}\n" nil file nil 'silent)
-      (cl-letf (((symbol-function 'pichat--selected-file-conflict)
+      (cl-letf (((symbol-function 'pichat-saved-session-file-writer)
                  (lambda (_key) nil))
                 ((symbol-function 'pichat-sessions-open-file-independently)
                  (lambda (_file &rest keys)
@@ -1316,7 +1316,7 @@ checks a saved session's target against its resolved owner scope."
                                                    (plist-get scope :extensions))))
                 (should (equal "test/active" (plist-get (plist-get scope :base) :model)))
                 (should (equal "Back to launch" (pichat--launch-reconfigure-description)))
-                (cl-letf (((symbol-function 'pichat--read-configuration-preset)
+                (cl-letf (((symbol-function 'pichat-read-configuration-preset)
                            (lambda (&rest _) "coding"))
                           ((symbol-function 'pichat-tool-picker-open)
                            (lambda (_spec _tools _cwd _transport _exec callback
@@ -1373,7 +1373,7 @@ checks a saved session's target against its resolved owner scope."
                 ((symbol-function 'pichat--launch-read-model-async)
                  (lambda (_cwd _transport _prompt callback)
                    (funcall callback "test/override")))
-                ((symbol-function 'pichat--read-configuration-preset)
+                ((symbol-function 'pichat-read-configuration-preset)
                  (lambda (&rest _) "pinned")))
         (should (equal "No changes · keep runtime" (pichat--reconfigure-action-description)))
         (pichat-reconfigure-model)
@@ -1382,7 +1382,7 @@ checks a saved session's target against its resolved owner scope."
         (should (equal "Model test/override" (pichat--reconfigure-launch-model-description)))
         (pichat-reconfigure-model)
         (should (equal "Model test/pinned" (pichat--reconfigure-launch-model-description)))
-        (cl-letf (((symbol-function 'pichat--read-configuration-preset)
+        (cl-letf (((symbol-function 'pichat-read-configuration-preset)
                    (lambda (&rest _) "manual")))
           (pichat-reconfigure-preset))
         (should (equal "Model test/active" (pichat--reconfigure-launch-model-description)))))))

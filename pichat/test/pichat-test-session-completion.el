@@ -45,21 +45,21 @@
 
 (ert-deftest pichat-session-completion-identity-bounds-titles-and-falls-back-to-id ()
   (should (equal "12345678"
-                 (pichat-sessions--completion-identity "" "12345678-abcd")))
+                 (pichat-sessions-completion-identity "" "12345678-abcd")))
   (should (equal "id  short"
-                 (pichat-sessions--completion-identity "short" "id")))
+                 (pichat-sessions-completion-identity "short" "id")))
   (let ((identity
-         (pichat-sessions--completion-identity (make-string 200 ?x)
+         (pichat-sessions-completion-identity (make-string 200 ?x)
                                                "12345678-abcd")))
     (should (string-prefix-p "12345678  " identity))
     (should (string-suffix-p "…" identity))
     (should (<= (string-width identity)
                 (+ 10 pichat-sessions-completion-title-width))))
   (let* ((pichat-sessions-completion-title-width 12)
-         (identity (pichat-sessions--completion-identity
+         (identity (pichat-sessions-completion-identity
                     (make-string 20 ?界) "12345678-abcd"))
          (row (concat identity
-                      (pichat-sessions--completion-annotation-prefix identity)))
+                      (pichat-sessions-completion-annotation-prefix identity)))
          (separator (string-match "│" row)))
     (should (<= (string-width identity) 22))
     (should (= 24 (string-width (substring row 0 separator))))))

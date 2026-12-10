@@ -20,7 +20,7 @@
               (puthash "phase-2" "persistent extension status"
                        pichat-chat--extension-statuses)
               (pichat-chat--project-extension-statuses)
-              (pichat-chat--set-status 'phase-2 "[stable transient status]")
+              (pichat-chat-set-status 'phase-2 "[stable transient status]")
               (puthash "phase-2"
                        '(:lines ["stable widget text"]
                          :placement "aboveEditor")
@@ -87,7 +87,7 @@
               (should (= (point-min)
                          (marker-position pichat-chat--prompt-start)))
               (should-not (string-match-p "Keys: RET send" (buffer-string)))
-              (pichat-chat--set-status 'phase-2 "[stable status]")
+              (pichat-chat-set-status 'phase-2 "[stable status]")
               (buffer-enable-undo)
               (setq buffer-undo-list nil)
               (goto-char (point-max))
@@ -569,10 +569,10 @@
           (progn
             (setq buffer (pichat-chat-open session))
             (with-current-buffer buffer
-              (pichat-chat--set-status 'test "same")
+              (pichat-chat-set-status 'test "same")
               (cl-letf (((symbol-function 'pichat-chat--render-status-region)
                          (lambda () (cl-incf projections))))
-                (pichat-chat--set-status 'test "same")
+                (pichat-chat-set-status 'test "same")
                 (should (= 0 projections)))))
         (when (buffer-live-p buffer) (kill-buffer buffer))))))
 
@@ -616,7 +616,7 @@
           (progn
             (setq buffer (pichat-chat-open session))
             (with-current-buffer buffer
-              (pichat-chat--set-status 'test "[existing status]")
+              (pichat-chat-set-status 'test "[existing status]")
               (setq before (buffer-substring (point-min) (point-max)))
               (let* ((pichat-chat-markdown-mode t)
                      (transcript (pichat-transcript-create
@@ -635,7 +635,7 @@
                              pichat-chat--status-lines))
               (cl-letf (((symbol-function 'pichat-chat--protect-region)
                          (lambda (&rest _args) (error "status failed"))))
-                (should-error (pichat-chat--set-status 'new "new")))
+                (should-error (pichat-chat-set-status 'new "new")))
               (should (equal before
                              (buffer-substring (point-min) (point-max))))
               (should (equal '((test . "[existing status]"))
@@ -670,7 +670,7 @@
                            :content ((:type "text"
                                       :text "live before invalid")))))
               (pichat-chat--project-live-tail)
-              (pichat-chat--set-status 'test "[status before invalid]")
+              (pichat-chat-set-status 'test "[status before invalid]")
               (puthash "fold-before-invalid" 'summary
                        pichat-chat--tool-view-states)
               (goto-char (point-max))

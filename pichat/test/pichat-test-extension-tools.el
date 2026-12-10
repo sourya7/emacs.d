@@ -385,9 +385,9 @@ EXTRA-TOOLS are appended to the catalogue."
                   ("builtin" "builtin:codemode" nil :builtin "Pi built-in")))
     (pcase-let* ((`(,source ,path ,base-dir ,key ,label) case)
                  (tool (list :name "t" :source (pichat-test-extension-tools-source source path base-dir))))
-      (should (equal key (pichat-tool-picker--extension-group-key tool)))
-      (should (equal label (pichat-tool-picker--extension-group-label key)))))
-  (should (eq :unattributed (pichat-tool-picker--extension-group-key '(:name "t"))))
+      (should (equal key (pichat-tool-picker-extension-group-key tool)))
+      (should (equal label (pichat-tool-picker-extension-group-label key)))))
+  (should (eq :unattributed (pichat-tool-picker-extension-group-key '(:name "t"))))
   ;; Many groups are listed whole, without pages.
   (pichat-test-with-tool-picker
       (pichat-test-extension-tools-grouped-state
@@ -462,8 +462,8 @@ EXTRA-TOOLS are appended to the catalogue."
           ;; Without added extensions: paths group as before, and package
           ;; cache paths, which name no stable extension, are unattributed.
           (should (equal (expand-file-name "guard.ts" dir)
-                         (pichat-tool-picker--extension-group-key (car tools))))
-          (should (eq :unattributed (pichat-tool-picker--extension-group-key (nth 2 tools))))
+                         (pichat-tool-picker-extension-group-key (car tools))))
+          (should (eq :unattributed (pichat-tool-picker-extension-group-key (nth 2 tools))))
           (should-not (pichat-tool-picker-added-attribution (list :cwd cwd))))
       (delete-directory dir t)))
   ;; The most specific path spec wins; other git spec forms.
@@ -489,7 +489,7 @@ EXTRA-TOOLS are appended to the catalogue."
                   ("git:git@github.com:o/r@v1" . "r")
                   ("github:o2/r2#main" . "r2")
                   ("ssh://git@example.com:22/team/tool.git" . "tool")))
-    (should (equal (cdr case) (pichat-tool-picker--extension-group-label (car case)))))
+    (should (equal (cdr case) (pichat-tool-picker-extension-group-label (car case)))))
   ;; Over SSH, paths are the target's: no symbolic links, never `~'.
   (let ((attribution (pichat-tool-picker-added-attribution
                       (list :cwd "/srv/" :extensions '("ext/x.ts" "~/y.ts")
@@ -497,7 +497,7 @@ EXTRA-TOOLS are appended to the catalogue."
     (should (equal "ext/x.ts" (pichat-tool-picker--added-extension "/srv/ext/x.ts" attribution)))
     (should-not (pichat-tool-picker--added-extension "/home/u/y.ts" attribution))
     (should (equal "/home/u/y.ts"
-                   (pichat-tool-picker--extension-group-key
+                   (pichat-tool-picker-extension-group-key
                     '(:name "y" :source (:path "/home/u/y.ts" :source "cli")) attribution)))))
 
 (ert-deftest pichat-extension-tools-picker-fails-closed-on-stale-or-hidden-selection ()

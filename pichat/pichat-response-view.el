@@ -123,7 +123,7 @@
             (buffer-substring-no-properties (point-min) (point-max))))
       (when (buffer-live-p output) (kill-buffer output)))))
 
-(defun pichat-response-view--safe-url-p (url)
+(defun pichat-response-view-safe-url-p (url)
   "Return non-nil when URL has an explicitly allowed scheme."
   (and (stringp url)
        (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:" url)
@@ -239,14 +239,14 @@
   "Render link DOM while retaining only explicitly safe open behavior."
   (let ((start (point))
         (url (dom-attr dom 'href)))
-    (if (pichat-response-view--safe-url-p url)
+    (if (pichat-response-view-safe-url-p url)
         (shr-tag-a dom)
       (shr-generic dom))
     (when (and (stringp url) (< start (point)))
       (add-text-properties
        start (point)
        `(pichat-response-view-url ,url
-         help-echo ,(if (pichat-response-view--safe-url-p url)
+         help-echo ,(if (pichat-response-view-safe-url-p url)
                         "RET: open; w/?: Vim motions (Evil) or copy/describe (Emacs)"
                       "Opening disabled; w/?: Vim motions (Evil) or copy/describe (Emacs)")
          mouse-face highlight))
@@ -257,7 +257,7 @@
        'action (lambda (button)
                  (goto-char (button-start button))
                  (pichat-response-view-open-link-at-point)))
-      (unless (pichat-response-view--safe-url-p url)
+      (unless (pichat-response-view-safe-url-p url)
         (remove-text-properties start (point) '(shr-url nil follow-link nil))
         (add-face-text-property
          start (point) 'pichat-response-view-unsafe-link-face t)))))
@@ -410,7 +410,7 @@ Leave the current snapshot untouched on a boundary or failure."
   (interactive)
   (let ((url (pichat-response-view--url-at-point)))
     (unless url (user-error "No rendered response link at point"))
-    (unless (pichat-response-view--safe-url-p url)
+    (unless (pichat-response-view-safe-url-p url)
       (user-error "PiChat will not open URL scheme: %s" url))
     (browse-url url)))
 

@@ -66,7 +66,7 @@ it does not authorize sending a prompt."
          (equal (plist-get destination :session-file) (pichat-session-session-file session))
          (buffer-live-p buffer) (eq buffer (pichat-chat-owned-buffer session))
          (eql (plist-get destination :source-generation)
-              (buffer-local-value 'pichat-chat--source-generation buffer))
+              (pichat-chat-source-generation buffer))
          (or (not (plist-get capture :execution-model))
              (equal (plist-get capture :execution-model) (pichat-job-conversation--model session))))))
 
@@ -83,7 +83,7 @@ The chat and active source must match, but the process may have stopped."
          (equal (plist-get destination :session-id) (pichat-session-id session))
          (equal (plist-get destination :session-file) (pichat-session-session-file session))
          (eql (plist-get destination :source-generation)
-              (buffer-local-value 'pichat-chat--source-generation buffer)))))
+              (pichat-chat-source-generation buffer)))))
 
 (defun pichat-job-conversation-address (session)
   "Return SESSION's exact live chat and source for later notices, or nil.
@@ -100,7 +100,7 @@ or a live runtime."
                   :session-id (pichat-session-id session)
                   :session-file (pichat-session-session-file session)
                   :process-generation (pichat-session-process-generation session)
-                  :source-generation (buffer-local-value 'pichat-chat--source-generation buffer))))))
+                  :source-generation (pichat-chat-source-generation buffer))))))
 
 (defun pichat-job-conversation-address-lost (address)
   "Return why ADDRESS can no longer receive a notice, or nil while it can.
@@ -151,7 +151,7 @@ stopped or restarted, or its Pi session source changed."
                 (not (equal (plist-get destination :session-file) (pichat-session-session-file session)))
                 (and (buffer-live-p buffer)
                      (not (eql (plist-get destination :source-generation)
-                               (buffer-local-value 'pichat-chat--source-generation buffer))))) "source")
+                               (pichat-chat-source-generation buffer))))) "source")
            ((or (not (buffer-live-p buffer))
                 (not (eq buffer (pichat-chat-owned-buffer session)))) "ownership")
            ((not (eql (plist-get destination :input-generation)
@@ -179,7 +179,7 @@ stopped or restarted, or its Pi session source changed."
                            (unless (equal (plist-get destination :session-file) (pichat-session-session-file session)) "session-file")
                            (when (and (buffer-live-p buffer)
                                       (not (eql (plist-get destination :source-generation)
-                                                (buffer-local-value 'pichat-chat--source-generation buffer))))
+                                                (pichat-chat-source-generation buffer))))
                              "source-generation"))))
             (vector (pcase code
                       ("process" "process-generation") ("input" "input-generation")
@@ -214,13 +214,8 @@ This lightweight availability check does not capture or verify history."
          (not (pichat-session-streaming-p session))
          (not (pichat-session-compacting-p session))
          (not (pichat-session-retrying-p session))
-         (with-current-buffer buffer
-           (and (not pichat-chat--sync-in-flight) (not pichat-chat--sync-pending)
-                (= 0 pichat-chat--pending-ui-count)
-                (= 0 (or (car pichat-chat--queue-counts) 0))
-                (= 0 (or (cdr pichat-chat--queue-counts) 0))
-                (= 0 (hash-table-count pichat-chat--pending-submissions))
-                (= 0 (hash-table-count pichat-chat--in-flight-attachments)))))))
+         (not (seq-intersection '(submission extension-ui sync queue)
+                                (pichat-chat-pending-work buffer))))))
 
 (defun pichat-job-conversation-capture (session)
   "Capture synchronized SESSION for review, with no RPC or runtime mutation."
@@ -239,7 +234,7 @@ This lightweight availability check does not capture or verify history."
                            :session-id (pichat-session-id session)
                            :session-file (pichat-session-session-file session)
                            :process-generation (pichat-session-process-generation session)
-                           :source-generation (buffer-local-value 'pichat-chat--source-generation buffer)
+                           :source-generation (pichat-chat-source-generation buffer)
                            :input-generation (pichat-session-input-generation session)
                            :model model :leaf (pichat-entry-cache-leaf-id cache)
                            :last-entry (pichat-entry-cache-last-seen-id cache)

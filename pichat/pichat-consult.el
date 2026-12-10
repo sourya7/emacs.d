@@ -115,6 +115,17 @@ This does not check whether the active runtime offers an archive capability."
        (fboundp 'consult--async-pipeline)
        (pichat-archive-node-executable)))
 
+(defun pichat-consult--nonblank-string-p (value)
+  "Return non-nil when VALUE is a nonblank string."
+  (and (stringp value) (not (string-empty-p (string-trim value)))))
+
+(defun pichat-consult--buffer-text (buffer)
+  "Return BUFFER contents without properties, or \"\" if BUFFER is dead."
+  (if (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (buffer-substring-no-properties (point-min) (point-max)))
+    ""))
+
 (defun pichat-consult--abort-current-minibuffer (buffer)
   "Abort archive minibuffer BUFFER when it still owns the active minibuffer."
   (when (and (buffer-live-p buffer)
@@ -195,7 +206,7 @@ owns its endpoints and timers, including cancellation and stale callbacks."
                           (when (current-p)
                             (let ((exit-status (if process
                                                    (process-exit-status process) 1))
-                                  (stderr (pichat-archive--buffer-text stderr-buffer)))
+                                  (stderr (pichat-consult--buffer-text stderr-buffer)))
                               ;; Retire all owned resources before calling the
                               ;; sink, which may reenter or replace this query.
                               (setq done t)
@@ -486,7 +497,7 @@ runtime never marks its own project as current."
   "Apply FACE to every case-insensitive occurrence of TERMS in STRING."
   (let ((case-fold-search t))
     (dolist (term terms string)
-      (when (pichat-archive--nonblank-string-p term)
+      (when (pichat-consult--nonblank-string-p term)
         (let ((start 0))
           (while (string-match (regexp-quote term) string start)
             (add-face-text-property (match-beginning 0) (match-end 0)
@@ -554,7 +565,7 @@ runtime never marks its own project as current."
 
 (defun pichat-consult--candidate-identity (record)
   "Return the primary completion identity for archive RECORD."
-  (pichat-sessions--completion-identity
+  (pichat-sessions-completion-identity
    (or (plist-get record :display-title)
        (plist-get record :title)
        (plist-get record :session-id))
@@ -568,11 +579,11 @@ runtime never marks its own project as current."
                   (plist-get record :latest-activity-at)))
            (kind (symbol-name (or (plist-get record :match-kind) 'recent)))
            (relation (pichat-consult--relation-indicator record))
-           (cwd (pichat-sessions--short-cwd (or (plist-get record :cwd) "")))
+           (cwd (pichat-sessions-short-cwd (or (plist-get record :cwd) "")))
            (hits (or (plist-get record :match-count) 0))
            (ordinary
             (lambda (value width)
-              (propertize (pichat-sessions--completion-field value width)
+              (propertize (pichat-sessions-completion-field value width)
                           'face 'completions-annotations)))
            (metadata
             (string-trim-right
@@ -588,7 +599,7 @@ runtime never marks its own project as current."
                                          (if (= hits 1) "" "s"))
                                  10))))))
            (annotation
-            (concat (pichat-sessions--completion-annotation-prefix identity)
+            (concat (pichat-sessions-completion-annotation-prefix identity)
                     metadata)))
       (pichat-consult--highlight-terms
        annotation (plist-get record :highlight-terms) 'consult-highlight-match))))
@@ -596,7 +607,7 @@ runtime never marks its own project as current."
 (defun pichat-consult--decode-candidate (line capability &optional browse-context)
   "Decode archive output LINE and attach CAPABILITY and BROWSE-CONTEXT."
   (condition-case nil
-      (let* ((object (pichat-archive--decode-json line))
+      (let* ((object (pichat-archive-decode-line line))
              (record (if (plist-member object :matchKind)
                          (pichat-archive-normalize-search object)
                        (pichat-archive-normalize-recent object)))
@@ -775,7 +786,7 @@ and SUBJECT describe a relation-picker target when present."
         (save-excursion
           (dolist (term terms)
             (goto-char (point-min))
-            (while (and (pichat-archive--nonblank-string-p term)
+            (while (and (pichat-consult--nonblank-string-p term)
                         (search-forward term nil t))
               (add-face-text-property (match-beginning 0) (match-end 0)
                                       'consult-preview-match nil)))))
@@ -903,7 +914,7 @@ and SUBJECT describe a relation-picker target when present."
                       (plist-get relation :parent-resolution))
         (user-error "No PiChat session candidate")))
     (unless (and (plist-get record :source-exists)
-                 (pichat-archive--nonblank-string-p
+                 (pichat-consult--nonblank-string-p
                   (plist-get record :session-file)))
       (user-error "This archived session source is unavailable"))
     record))
@@ -1015,18 +1026,18 @@ entry-loadability claim."
          (resolution (and relation (plist-get relation :parent-resolution)))
          (available (and record
                          (plist-get record :source-exists)
-                         (pichat-archive--nonblank-string-p
+                         (pichat-consult--nonblank-string-p
                           (plist-get record :session-file))))
          (ordinary
           (lambda (value width)
-            (propertize (pichat-sessions--completion-field value width)
+            (propertize (pichat-sessions-completion-field value width)
                         'face 'completions-annotations)))
          (indicator
           (pichat-consult--relation-indicator
            (or record (list :parent-resolution resolution :child-count 0))))
          (resolution-text
           (propertize
-           (pichat-sessions--completion-field
+           (pichat-sessions-completion-field
             (symbol-name (or resolution 'none)) 9)
            'face (if (memq resolution '(missing ambiguous))
                      'pichat-consult-relation-warning-face
@@ -1050,7 +1061,7 @@ entry-loadability claim."
                    (concat "  "
                            (propertize "[unavailable]" 'face 'warning))))))))
     (and relation
-         (concat (pichat-sessions--completion-annotation-prefix identity)
+         (concat (pichat-sessions-completion-annotation-prefix identity)
                  metadata))))
 
 (defun pichat-consult--relation-candidate
@@ -1075,10 +1086,10 @@ CAPABILITY supplies archive access and BROWSE-CONTEXT supplies actions."
       (plist-put target :session-record record))
     (let* ((identity
             (if record
-                (pichat-sessions--completion-identity
+                (pichat-sessions-completion-identity
                  title (plist-get record :session-id))
               (format "????????  %s"
-                      (pichat-sessions--truncate-display
+                      (pichat-sessions-truncate-display
                        title (max 12 pichat-sessions-completion-title-width)))))
            (_ (setq target (plist-put target :display-identity identity)))
            (uniqueness-key
@@ -1173,7 +1184,7 @@ Return to PARENT-CONTEXT on quit."
                 (consult--read
                  candidates
                  :prompt (format "Related sessions [%s] [RET %s, C-o preview]: "
-                                 (pichat-sessions--shorten
+                                 (pichat-sessions-truncate-display
                                   (or (plist-get subject :display-title)
                                       (plist-get subject :title)
                                       (plist-get subject :session-id)) 45)
@@ -1224,7 +1235,7 @@ picker receives the same normalized subject record as archive search actions."
          (cached (and cache (pichat-consult--cache-get cache session-id)))
          (cached-p (not (eq cached pichat-consult--cache-missing)))
          (token (cl-incf pichat-consult--relations-sequence)))
-    (unless (pichat-archive--nonblank-string-p session-id)
+    (unless (pichat-consult--nonblank-string-p session-id)
       (user-error "Current PiChat session has no archive session ID"))
     (unless (pichat-archive-capability-current-p capability)
       (user-error "PiChat archive capability is unavailable or stale"))

@@ -2315,7 +2315,7 @@ clears MCP stays empty; an ineligible baseline or missing model starts nothing."
           (revert-buffer nil t)
           (goto-char (point-min))
           (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Manager name")))
-            (pichat-session-manager-name))
+            (call-interactively #'pichat-session-manager-name))
           (pichat-test-wait-until
            (lambda () (equal "Manager name" (pichat-session-name session)))
            nil "manager naming authoritative readback")
@@ -2333,7 +2333,7 @@ clears MCP stays empty; an ineligible baseline or missing model starts nothing."
             (cl-letf (((symbol-function 'read-string) (lambda (&rest _) ""))
                       ((symbol-function 'pichat-backend-get-state)
                        (lambda (&rest _) (cl-incf readbacks))))
-              (pichat-session-manager-name)
+              (call-interactively #'pichat-session-manager-name)
               (pichat-test-wait-until
                (lambda () (= 0 (hash-table-count (pichat-session-pending-responses session))))
                nil "manager rejected naming response")
@@ -2779,7 +2779,7 @@ clears MCP stays empty; an ineligible baseline or missing model starts nothing."
                 ;; Canonical cache publication can precede READY/claim release.
                 (pichat-test-wait-until
                  (lambda ()
-                   (not (gethash (pichat--selected-file-key
+                   (not (gethash (pichat-saved-session-file-key
                                   pichat-transport-local file)
                                  pichat--source-reservations)))
                  5 "selected-launch completion releases the source claim")

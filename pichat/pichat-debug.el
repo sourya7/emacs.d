@@ -22,7 +22,7 @@
 (declare-function pichat-chat-owned-buffer "pichat-chat")
 (declare-function pichat-chat-pending-user-input-count "pichat-chat")
 (defvar pichat-chat-session)
-(defvar pichat-chat--queue-counts)
+(declare-function pichat-chat-queue-counts "pichat-chat" (buffer))
 
 (defconst pichat-debug-event-keys
   '(:type :command :id :success :error :method :name :reason :toolName :isError)
@@ -97,7 +97,7 @@ awaiting the user."
                                  (hash-table-count pending)
                                0)
           :queued (and buffer
-                       (buffer-local-value 'pichat-chat--queue-counts buffer))
+                       (pichat-chat-queue-counts buffer))
           :preset (pichat-session-preset-name session)
           :model (pichat-session-model-label session)
           :persistence (pichat-session-persistence session)

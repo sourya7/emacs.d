@@ -525,7 +525,7 @@ When RESUMED is non-nil, the first prompt edit has already been undone."
 (ert-deftest pichat-chat-prompt-property-undo-survives-prefix-shrink ()
   (let ((pending-undo-list t))
     (pichat-test-focused-rollback--with-buffer
-      (pichat-chat--set-status 'fixture "a long status prefix before prompt edits")
+      (pichat-chat-set-status 'fixture "a long status prefix before prompt edits")
       (goto-char (point-max))
       (insert "unsent draft")
       (undo-boundary)
@@ -534,7 +534,7 @@ When RESUMED is non-nil, the first prompt edit has already been undone."
       (pichat-test-focused-rollback--candidate
        pichat-chat--live-draft "message_update" "x" "old.el")
       (pichat-chat--project-live-tail)
-      (pichat-chat--set-status 'fixture "x")
+      (pichat-chat-set-status 'fixture "x")
       (let ((prefix (buffer-substring (point-min) pichat-chat--input-start)))
         (should (get-text-property pichat-chat--input-start 'pichat-test-property))
         (undo-more 1)

@@ -54,10 +54,19 @@ Persistent draft ownership belongs to an explicit composer scope, not a buffer."
 (defvar-local pichat-jobs--actions nil
   "Exact owning context of this buffer's most recent Actions menu.")
 
-(defun pichat-jobs--owning-store ()
-  "Return the shared store without executor initialization or reconciliation.
-Retain an initially opened store so later explicit executor entry adopts that
-same object, rather than reopening behind a definition import's back."
+(defun pichat-jobs-id-at-point ()
+  "Return the ID of the saved job or job run on the Jobs row at point.
+The row is a saved job in Jobs and a job run in Runs.  Signal a
+`user-error' when point is on no row."
+  (or (tabulated-list-get-id)
+      (user-error (if (eq pichat-jobs--kind 'runs) "No run selected"
+                    "No job selected"))))
+
+(defun pichat-jobs-store ()
+  "Return the job store of `pichat-jobs-file', without starting Jobs.
+Opening the store neither reconciles job runs nor starts timers.  The
+store is kept, and Jobs uses the same one when it starts, so changes
+made through it are never overwritten by a second copy."
   (let ((store (or (and pichat-jobs--executor
                         (pichat-job-executor-store pichat-jobs--executor))
                    pichat-jobs--owned-store)))
@@ -70,10 +79,16 @@ same object, rather than reopening behind a definition import's back."
 
 (defun pichat-jobs--engine ()
   "Return the owning executor, initializing/reconciling once on explicit entry."
-  (let ((store (pichat-jobs--owning-store)))
+  (let ((store (pichat-jobs-store)))
     (unless pichat-jobs--executor
       (setq pichat-jobs--executor (pichat-job-executor-open store))))
   pichat-jobs--executor)
+
+(defun pichat-jobs-executor (&optional start)
+  "Return the job executor of Jobs, or nil if Jobs has not started.
+With START non-nil, start Jobs first if needed, as `pichat-jobs' does:
+that reconciles job runs left by an earlier Emacs and arms timing."
+  (if start (pichat-jobs--engine) pichat-jobs--executor))
 
 (defun pichat-jobs-session-file-names ()
   "Return a hash table of saved-session file names recorded by job runs.
@@ -353,7 +368,7 @@ ends the filter instead of showing an empty list."
   (unless (and (derived-mode-p 'pichat-jobs-mode) (eq pichat-jobs--kind 'jobs))
     (user-error "Select a job in Jobs first"))
   (pichat-jobs--delete-job pichat-jobs--owner
-                           (or (tabulated-list-get-id) (user-error "No job selected"))))
+                           (pichat-jobs-id-at-point)))
 
 (defun pichat-jobs--delete-job (owner id)
   "Confirm deletion of exact saved job ID in OWNER, preserving run history."
@@ -375,7 +390,7 @@ files are retained."
   (interactive)
   (let ((id (cond
              ((and (derived-mode-p 'pichat-jobs-mode) (eq pichat-jobs--kind 'runs))
-              (or (tabulated-list-get-id) (user-error "No run selected")))
+              (pichat-jobs-id-at-point))
              ((and (derived-mode-p 'pichat-jobs-detail-mode)
                    (eq (car pichat-jobs--detail) 'runs) (null pichat-jobs--section))
               (cdr pichat-jobs--detail))
@@ -447,7 +462,7 @@ A chain with an unfinished run, or with a schedule's last occurrence,
 cannot be marked."
   (interactive)
   (pichat-jobs--marks-buffer)
-  (let* ((id (or (tabulated-list-get-id) (user-error "No run selected")))
+  (let* ((id (pichat-jobs-id-at-point))
          (chain (pichat-jobs--chain-deletable (pichat-jobs--store) id)))
     (pcase (cdr chain)
       ('unfinished (user-error "Run chain has unfinished runs; cannot mark it"))
@@ -461,7 +476,7 @@ cannot be marked."
   "Unmark the run at point together with its run chain."
   (interactive)
   (pichat-jobs--marks-buffer)
-  (let* ((id (or (tabulated-list-get-id) (user-error "No run selected")))
+  (let* ((id (pichat-jobs-id-at-point))
          (ids (car (pichat-jobs--chain-deletable (pichat-jobs--store) id))))
     (setq pichat-jobs--marks (seq-difference pichat-jobs--marks ids))
     (pichat-jobs--show-marks)
@@ -585,7 +600,7 @@ Keeps files not named by a digest and files modified in the last hour."
   (interactive (list (pichat-jobs--menu-target)))
   (if target (pichat-jobs--action target 'history)
     (unless (eq pichat-jobs--kind 'jobs) (user-error "Select a job in Jobs first"))
-    (setq pichat-jobs--selection (or (tabulated-list-get-id) (user-error "No job selected"))
+    (setq pichat-jobs--selection (pichat-jobs-id-at-point)
           pichat-jobs--filter pichat-jobs--selection
           pichat-jobs--attention-only nil pichat-jobs--chain nil pichat-jobs--kind 'runs)
     (pichat-jobs-refresh)))
@@ -673,7 +688,7 @@ Preserve the caller's directory for project-aware commands in the view."
   (interactive (list (pichat-jobs--menu-target)))
   (if target (pichat-jobs--action target 'run)
     (unless (eq pichat-jobs--kind 'jobs) (user-error "Use Repeat this run from run details"))
-    (let ((id (or (tabulated-list-get-id) (user-error "No job selected"))))
+    (let ((id (pichat-jobs-id-at-point)))
       (pichat-jobs--run-saved pichat-jobs--owner id)
       (message "PiChat job queued; your current chat is unchanged"))))
 
@@ -703,7 +718,7 @@ before anything is queued; the store checks it again."
   (if target (pichat-jobs--action target 'edit)
     (unless (eq pichat-jobs--kind 'jobs) (user-error "Select a saved job to edit"))
     (let ((job (pichat-job-record (pichat-jobs--store) 'jobs
-                                 (or (tabulated-list-get-id) (user-error "No job selected")))))
+                                 (pichat-jobs-id-at-point))))
       (pichat-job--edit-saved pichat-jobs--owner (plist-get job :id)))))
 
 (defun pichat-jobs--open-chat (owner id)
@@ -730,7 +745,7 @@ before anything is queued; the store checks it again."
     (unless (eq pichat-jobs--kind 'runs)
       (user-error "Select a run in Runs first"))
     (pichat-jobs--resolve pichat-jobs--owner
-                          (or (tabulated-list-get-id) (user-error "No run selected")))))
+                          (pichat-jobs-id-at-point))))
 
 (defun pichat-jobs--resolve (owner id)
   "Explicitly acknowledge manual inspection of uncertain OWNER/ID.
@@ -890,8 +905,8 @@ instead of opening a duplicate."
                  (pichat-jobs--open-saved owner id)
                (message "PiChat saved-session open cancelled: run changed")))))))
     (let* ((host-file (pichat-transport-runtime-file-name transport file))
-           (key (pichat--selected-file-key transport file))
-           (conflict (pichat--selected-file-conflict key))
+           (key (pichat-saved-session-file-key transport file))
+           (conflict (pichat-saved-session-file-writer key))
            (own (and conflict
                      (eq conflict (pichat-job-executor-run-session owner run))
                      (pichat-session-alive-p conflict)
@@ -907,26 +922,26 @@ instead of opening a duplicate."
                                     (pichat-session-runtime-id own))))
         (when own
           (pichat-stop-session own)
-          (when-let* ((other (pichat--selected-file-conflict key)))
+          (when-let* ((other (pichat-saved-session-file-writer key)))
             (user-error "Runtime %s still hosts this saved session; try again once it has stopped"
                         (pichat-jobs--runtime-label other))))
-        (let ((token (pichat--claim-selected-file key)) (previous pichat-current-session))
+        (let ((token (pichat-reserve-saved-session-file key)) (previous pichat-current-session))
           (condition-case err
               (pichat-sessions-open-file-independently
-               (pichat-sessions--emacs-file file source)
+               (pichat-sessions-emacs-file file source)
                :cwd (pichat-session-runtime-cwd source)
                :owner-directory (plist-get spec :directory) :source-session source
                :launch-options (list :persistence 'persistent :preset-spec preset
                                      :tools (pichat-session-tool-selection source)
                                      :restore-saved-model t)
                :readiness 'transcript-ready
-               :ready (lambda (_session) (pichat--release-selected-file key token))
+               :ready (lambda (_session) (pichat-release-saved-session-file key token))
                :error-callback (lambda (response _session)
-                                 (pichat--release-selected-file key token)
+                                 (pichat-release-saved-session-file key token)
                                  (setq pichat-current-session previous)
                                  (message "Saved session open failed: %s" (plist-get response :error))))
             ((error quit)
-             (pichat--release-selected-file key token)
+             (pichat-release-saved-session-file key token)
              (setq pichat-current-session previous)
              (signal (car err) (cdr err)))))))))
 
@@ -944,7 +959,7 @@ narrowest displaying window."
   (let* ((key (or key 'task))
          (refresh (or refresh #'pichat-jobs--render-detail))
          (start (point))
-         (prefix (pichat-chat--bar-prefix))
+         (prefix (pichat-chat-bar-prefix))
          (window (or (pichat-disclosure-window) (selected-window))))
     (insert instructions)
     (add-text-properties start (point)
@@ -1400,7 +1415,7 @@ A list scope opened without a row returns nil; it offers only list entries."
                                         (pichat-jobs--reschedule-source owner record)))
       ('dismiss
        (pichat-job-schedule-dismiss (pichat-job-executor-store owner) id (plist-get record :schedule))
-       (pichat-job-executor--changed owner))
+       (pichat-job-executor-notify-changed owner))
       ('continue (pichat-jobs--continue owner id))
       ('repeat (pichat-jobs--repeat owner id))
       ('delete-run (pichat-jobs--delete-run owner id))
@@ -1802,7 +1817,7 @@ When a row includes COMMAND after ACTION, use that command instead."
 (defun pichat-jobs-preview ()
   "Toggle a read-only details preview, preserving selection in Jobs/Runs."
   (interactive)
-  (let* ((id (or (tabulated-list-get-id) (user-error "No row selected")))
+  (let* ((id (pichat-jobs-id-at-point))
          (buffer (get-buffer (pichat-jobs--detail-buffer-name pichat-jobs--kind id)))
          (window (and buffer (get-buffer-window buffer t))))
     (if window (quit-window nil window)
@@ -1835,7 +1850,7 @@ With Evil Normal state, use g a."
   "Open details for the selected job or job run without starting work."
   (interactive)
   (pichat-jobs--show-detail pichat-jobs--owner pichat-jobs--kind
-                            (or (tabulated-list-get-id) (user-error "No row selected"))))
+                            (pichat-jobs-id-at-point)))
 
 ;;; The composer owns a detached draft, never a live runtime.  Captures survive
 ;;; instruction edits.  Explicit execution changes re-resolve after review.
@@ -2099,7 +2114,7 @@ SAVE creates a definition only.  Failures retain a recoverable detached draft."
   "Return detached editable work from SPEC/ID, defaulting to DIRECTORY."
   (list :spec (and spec (pichat-job--copy spec)) :id id
         :directory (or (plist-get spec :directory)
-                       (pichat--project-root directory) directory)
+                       (pichat-project-root directory) directory)
         :instructions (or (plist-get spec :instructions) "")
         :title (or (plist-get spec :title) "")
         :after-job-id (plist-get spec :after-job-id)
@@ -2357,8 +2372,8 @@ This stages the time only; Schedule remains a separate explicit action."
   (list pichat-jobs--detail pichat-jobs--section pichat-jobs--kind pichat-jobs--filter
         (when (derived-mode-p 'pichat-jobs-mode) (tabulated-list-get-id))
         (when (and (derived-mode-p 'pichat-chat-mode)
-                   (fboundp 'pichat-chat--source-token))
-          (list pichat-chat-session (pichat-chat--source-token)))))
+                   (fboundp 'pichat-chat-source-token))
+          (list pichat-chat-session (pichat-chat-source-token)))))
 
 (defun pichat-job--settings-current-p (scope)
   "Whether SCOPE still owns its exact live origin and captured records."
@@ -2444,11 +2459,11 @@ has become SCOPE's installed draft."
   (let* ((token (pichat-job--composer-pending scope))
          (target (plist-get (plist-get draft :profile) :target))
          (process
-          (pichat--list-models-async
+          (pichat-list-models-async
            nil (lambda (models)
                  (when (pichat-job--settings-picker-owner-p scope token)
                    (condition-case err
-                       (let ((model (pichat--read-model-table-choice "Job model: " models t)))
+                       (let ((model (pichat-read-model-table-choice "Job model: " models t)))
                          (setf (plist-get (plist-get draft :profile) :model) model)
                          (pichat-job--settings-finish-picker scope token draft))
                      ((error quit)
@@ -2510,7 +2525,7 @@ has become SCOPE's installed draft."
                    (setq draft pichat-job--draft)))
                 ("Preset"
                  (let* ((initial (symbol-name (plist-get profile :preset)))
-                        (name (pichat--read-configuration-preset
+                        (name (pichat-read-configuration-preset
                                "Preset: " initial (plist-get profile :tools))))
                    (unless (equal name initial)
                      (setf (plist-get profile :tools) nil))

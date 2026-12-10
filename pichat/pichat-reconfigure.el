@@ -54,10 +54,10 @@ Never re-resolve an unchanged named preset against the current registry."
   (let ((spec (pichat-session-preset-spec session)))
     (unless (and (listp spec) (symbolp (plist-get spec :name)))
       (user-error "This runtime has no captured resolved preset"))
-    (list :preset-spec (pichat-presets--copy spec)
+    (list :preset-spec (pichat-presets-copy spec)
           :tool-selection
-          (pichat-presets--copy (pichat-session-tool-selection session))
-          :extensions (pichat-presets--copy (pichat-session-extensions session))
+          (pichat-presets-copy (pichat-session-tool-selection session))
+          :extensions (pichat-presets-copy (pichat-session-extensions session))
           :model (pichat-reconfigure--model-reference (pichat-session-model session)))))
 
 (defun pichat-reconfigure-select-preset (configuration name)
@@ -67,7 +67,7 @@ a missing registry preset can only be retained, never selected anew."
   (unless (plist-get configuration :preset-spec)
     (user-error "No captured PiChat preset configuration"))
   (let* ((spec (pichat-presets-resolve name))
-         (next (pichat-presets--copy configuration))
+         (next (pichat-presets-copy configuration))
          (model (plist-get spec :model)))
     (setf (plist-get next :preset-spec) spec
           (plist-get next :tool-selection) (pichat-tool-selection-resolve spec)
@@ -81,15 +81,15 @@ accepted by the launch Tools picker.  Reuse the captured preset
 specification rather than looking up a mutable registry definition."
   (let ((spec (plist-get configuration :preset-spec)))
     (unless spec (user-error "No captured PiChat preset configuration"))
-    (plist-put (pichat-presets--copy configuration) :tool-selection
+    (plist-put (pichat-presets-copy configuration) :tool-selection
                (pichat-tool-selection-resolve spec selection))))
 
 (defun pichat-reconfigure-select-extensions (configuration extensions)
   "Return CONFIGURATION with validated added EXTENSIONS.
 Reprobe a preset's expanded :all baseline when the added list changes.
 Explicit Tools selections remain exact; startup still verifies them."
-  (let* ((extensions (pichat-rpc--validate-extensions extensions))
-         (next (pichat-presets--copy configuration))
+  (let* ((extensions (pichat-rpc-validate-extensions extensions))
+         (next (pichat-presets-copy configuration))
          (spec (plist-get next :preset-spec)))
     (when (and (not (equal extensions (plist-get next :extensions)))
                (plist-member spec :expanded-all)
@@ -101,7 +101,7 @@ Explicit Tools selections remain exact; startup still verifies them."
                  (pichat-presets-group-names (plist-get spec :tool-groups)))
       (plist-put next :preset-spec spec)
       (plist-put next :tool-selection (pichat-tool-selection-resolve spec)))
-    (plist-put next :extensions (pichat-presets--copy extensions))))
+    (plist-put next :extensions (pichat-presets-copy extensions))))
 
 (defun pichat-reconfigure-effective-change-p (previous requested &optional ignore-model)
   "Return non-nil if REQUESTED changes prompts, Tools, added extensions or model.
@@ -144,9 +144,7 @@ omits the model comparison when describing other changes."
           :session-id (pichat-session-id session)
           :session-file (pichat-session-session-file session)
           :chat buffer
-          :source-generation
-          (and (buffer-live-p buffer)
-               (buffer-local-value 'pichat-chat--source-generation buffer)))))
+          :source-generation (pichat-chat-source-generation buffer))))
 
 (defun pichat-reconfigure-origin-current-p (origin)
   "Return non-nil if ORIGIN still identifies the same runtime and source."
@@ -165,8 +163,7 @@ omits the model comparison when describing other changes."
              (and (buffer-live-p buffer)
                   (eq session (buffer-local-value 'pichat-chat-session buffer))
                   (eql (plist-get origin :source-generation)
-                       (buffer-local-value 'pichat-chat--source-generation
-                                           buffer)))))))
+                       (pichat-chat-source-generation buffer)))))))
 
 (defconst pichat-reconfigure--job-blocker
   "This runtime is owned by a job; use its job actions"
@@ -179,24 +176,18 @@ omits the model comparison when describing other changes."
         '("The runtime has no live chat buffer to retain")
       (with-current-buffer buffer
         (let ((cache (pichat-chat-canonical-entry-cache session))
+              (work (pichat-chat-pending-work buffer))
               blockers)
           (when (pichat-session-input-guard session)
             (push pichat-reconfigure--job-blocker blockers))
           (unless (and (derived-mode-p 'pichat-chat-mode)
                        (eq pichat-chat-session session))
             (push "The chat buffer is not owned by this runtime" blockers))
-          (when (or (and (hash-table-p pichat-chat--pending-submissions)
-                         (> (hash-table-count pichat-chat--pending-submissions) 0))
-                    (and (hash-table-p pichat-chat--in-flight-attachments)
-                         (> (hash-table-count pichat-chat--in-flight-attachments) 0)))
+          (when (memq 'submission work)
             (push "A prompt submission is pending or in flight" blockers))
-          (when (> (or pichat-chat--pending-ui-count 0) 0)
+          (when (memq 'extension-ui work)
             (push "An extension interaction is awaiting a response" blockers))
-          (when (or pichat-chat--sync-in-flight pichat-chat--sync-pending
-                    pichat-chat--restart-staging
-                    pichat-chat--source-rebinding-p
-                    (not pichat-chat--source-bound-p)
-                    (not cache))
+          (when (or (memq 'sync work) (memq 'source work) (not cache))
             (push "Canonical conversation synchronization is incomplete" blockers))
           ;; Pi's SessionManager.open reloads at the last appended entry; its
           ;; RPC contract does not expose setLeaf.  A historical active leaf
@@ -206,8 +197,7 @@ omits the model comparison when describing other changes."
                                  (pichat-entry-cache-last-seen-id cache))))
             (push "The active branch cannot be restored by Pi RPC after reload"
                   blockers))
-          (when (or (> (or (car pichat-chat--queue-counts) 0) 0)
-                    (> (or (cdr pichat-chat--queue-counts) 0) 0))
+          (when (memq 'queue work)
             (push "A steering or follow-up message is queued" blockers))
           (nreverse blockers))))))
 
@@ -535,13 +525,13 @@ CURRENT-P checks ownership while waiting for MCP discovery."
                  (stringp model) (string-match-p "\\`[^/[:space:]]+/[^[:space:]]+\\'" model))
       (user-error "Replacement command lacks a resolved preset or exact provider/model"))
     (let ((snapshot (copy-pichat-session session)))
-      (setf (pichat-session-preset-spec snapshot) (pichat-presets--copy preset)
+      (setf (pichat-session-preset-spec snapshot) (pichat-presets-copy preset)
             (pichat-session-tool-selection snapshot)
             (pichat-tool-selection-check-expanded
              (pichat-tool-selection-resolve preset tools) (plist-get preset :name))
             (pichat-session-startup-model snapshot) model
             (pichat-session-extensions snapshot)
-            (pichat-rpc--validate-extensions (plist-get configuration :extensions)))
+            (pichat-rpc-validate-extensions (plist-get configuration :extensions)))
       (let ((argv (pichat-rpc-build-command snapshot)))
         (unless (and (consp argv) (cl-every #'stringp argv))
           (user-error "Replacement Pi command is invalid"))
@@ -703,11 +693,10 @@ An operation must recheck the origin and state before stopping the process."
              (funcall callback blockers state)))
          (resume (continuation)
            (unless finished
-             (let* ((transport (plist-get origin :transport))
-                    (connection (pichat-transport--connection transport)))
-               (if (and connection
-                        (or pichat-rpc--dispatch-process
-                            (pichat-transport--busy-p connection)))
+             (let ((transport (plist-get origin :transport)))
+               (if (and transport (eq (pichat-transport-kind transport) 'ssh)
+                        (or (pichat-rpc-dispatching-p)
+                            (pichat-transport-busy-p transport)))
                    (progn
                      (when deferred (funcall deferred))
                      (setq deferred
@@ -740,7 +729,7 @@ An operation must recheck the origin and state before stopping the process."
                       (result (list :state state :source-kind kind)))
                  (if blockers
                      (finish blockers result)
-                   (let ((pichat-rpc--operation-token
+                   (let ((pichat-rpc-operation-token
                           (plist-get origin :restart-token)))
                      (setq request-id
                            (pichat-rpc-get-entries
@@ -789,12 +778,12 @@ An operation must recheck the origin and state before stopping the process."
   :type 'positive-integer
   :group 'pichat)
 
-(declare-function pichat--suspend-default-for-restart "pichat" (session))
-(declare-function pichat--restore-default-after-restart "pichat" (session ticket))
+(declare-function pichat-suspend-preferred-for-restart "pichat" (session))
+(declare-function pichat-restore-preferred-after-restart "pichat" (session ticket))
 (declare-function pichat-note-session-updated "pichat" (session))
-(declare-function pichat--selected-file-key "pichat" (transport file))
-(declare-function pichat--selected-file-conflict "pichat" (key))
-(declare-function pichat--selected-file-reserved-p "pichat" (key))
+(declare-function pichat-saved-session-file-key "pichat" (transport file))
+(declare-function pichat-saved-session-file-writer "pichat" (key))
+(declare-function pichat-saved-session-file-reserved-p "pichat" (key))
 
 (defun pichat-reconfigure--owned-p (operation &optional phase)
   "Return non-nil if OPERATION still owns its runtime, target and process.
@@ -840,7 +829,7 @@ process generation to check."
         ;; can neither undo it nor withhold its single completion.
         (unwind-protect
             (progn
-              (pichat--restore-default-after-restart
+              (pichat-restore-preferred-after-restart
                session (plist-get operation :preferred-ticket))
               (pichat-note-session-updated session))
           (when callback (funcall callback t reason))))
@@ -867,7 +856,7 @@ process generation to check."
               (when-let* ((buffer (plist-get operation :chat)))
                 (when (buffer-live-p buffer)
                   (with-current-buffer buffer
-                    (pichat-chat--set-status
+                    (pichat-chat-set-status
                      'restart (format "[restart failed: %s; snapshot retained]"
                                       (truncate-string-to-width reason 140 nil nil t)))))))
           (when callback (funcall callback nil reason))))))))
@@ -877,7 +866,7 @@ process generation to check."
 CONTINUATION receives the authoritative response data on success."
   (when (pichat-reconfigure--owned-p operation phase)
     (let* ((session (plist-get operation :session))
-           (pichat-rpc--operation-token (plist-get operation :token))
+           (pichat-rpc-operation-token (plist-get operation :token))
            (pichat-rpc-request-timeout pichat-reconfigure-phase-timeout))
       (pichat-reconfigure--retiring operation
           (format "Could not send Pi %s: %%s" type)
@@ -950,12 +939,12 @@ STATE is the replacement's `get_state' response after settings are restored."
            (progn
              (pichat-session-set-configuration
               session
-              (pichat-presets--copy (plist-get requested :preset-spec))
-              (pichat-presets--copy (plist-get requested :tool-selection)))
+              (pichat-presets-copy (plist-get requested :preset-spec))
+              (pichat-presets-copy (plist-get requested :tool-selection)))
              (setf (pichat-session-startup-model session)
                    (pichat-reconfigure--model-reference (plist-get state :model))
                    (pichat-session-extensions session)
-                   (pichat-presets--copy (plist-get requested :extensions)))
+                   (pichat-presets-copy (plist-get requested :extensions)))
              (with-current-buffer buffer
                (if (plist-get operation :empty-unwritten)
                    (pichat-chat-commit-staged-empty-restart session cache)
@@ -1113,7 +1102,7 @@ Only recovery may pass ALLOW-STOPPED for an already-confirmed stopped runtime."
                                 :model active-model))
            ;; A passive draft keeps the authoritative preflight model, even
            ;; if Pi's cached model was stale when the launcher opened.
-           (requested (plist-put (pichat-presets--copy requested) :model active-model))
+           (requested (plist-put (pichat-presets-copy requested) :model active-model))
            (command (pichat-reconfigure-validated-command
                      session requested state
                      (lambda () (pichat-reconfigure--owned-p operation 'preflight))))
@@ -1124,9 +1113,9 @@ Only recovery may pass ALLOW-STOPPED for an already-confirmed stopped runtime."
           (pichat-reconfigure--finish
            operation t "No effective configuration changes")
         (plist-put operation :previous previous)
-        (plist-put operation :requested (pichat-presets--copy requested))
+        (plist-put operation :requested (pichat-presets-copy requested))
         (plist-put operation :active-configuration
-                   (pichat-presets--copy requested))
+                   (pichat-presets-copy requested))
         (plist-put operation :expected-state
                    (pichat-reconfigure--expected-state state requested))
         (plist-put operation :empty-unwritten unwritten)
@@ -1143,7 +1132,7 @@ Only recovery may pass ALLOW-STOPPED for an already-confirmed stopped runtime."
                          (user-error "%s" (string-join blockers "; ")))
                        (with-current-buffer buffer (pichat-chat-stage-restart session))
                        (plist-put operation :preferred-ticket
-                                  (pichat--suspend-default-for-restart session))
+                                  (pichat-suspend-preferred-for-restart session))
                        (plist-put operation :phase 'stopping)
                        (pichat-reconfigure--stop-then-start operation))
                    ((error quit)
@@ -1154,8 +1143,7 @@ Only recovery may pass ALLOW-STOPPED for an already-confirmed stopped runtime."
                     ;; original process (local or SSH) and its identity.
                     (when (and (pichat-reconfigure--owned-p operation 'preflight)
                                (eq session
-                                   (plist-get (buffer-local-value
-                                               'pichat-chat--restart-staging buffer)
+                                   (plist-get (pichat-chat-staged-restart buffer)
                                               :session)))
                       (plist-put operation :phase 'stopping))
                     (pichat-reconfigure--finish
@@ -1203,9 +1191,9 @@ The launcher enters this operation only after explicit confirmation."
     (when-let* ((transport (plist-get operation :transport))
                 (file (plist-get origin :session-file))
                 ((and (stringp file) (file-name-absolute-p file))))
-      (plist-put operation :source-key (pichat--selected-file-key transport file)))
+      (plist-put operation :source-key (pichat-saved-session-file-key transport file)))
     (setf (pichat-session-restart-operation session) operation)
-    (let ((pichat-rpc--operation-token token))
+    (let ((pichat-rpc-operation-token token))
       (pichat-reconfigure-request-preflight
        owned-origin
        (lambda (blockers result)
@@ -1231,7 +1219,7 @@ Copying retires any late callbacks owned by the previous attempt."
     (plist-put operation :failure nil)
     (plist-put operation :callback callback)
     (plist-put operation :active-configuration
-               (pichat-presets--copy configuration))
+               (pichat-presets-copy configuration))
     (plist-put operation :command command)
     (plist-put operation :expected-state
                (pichat-reconfigure--expected-state
@@ -1262,7 +1250,7 @@ Never load a second writer while the failed process remains live."
                  (buffer-live-p buffer)
                  (eq buffer (pichat-session-buffer session))
                  (eq session (buffer-local-value 'pichat-chat-session buffer))
-                 (with-current-buffer buffer pichat-chat--restart-staging)
+                 (pichat-chat-staged-restart buffer)
                  (memq (pichat-transport-kind (pichat-session-transport session))
                        '(local ssh))
                  (equal (pichat-session-owner-scope-key session)
@@ -1280,12 +1268,12 @@ Never load a second writer while the failed process remains live."
                      (and (file-regular-p host-file) (file-readable-p host-file)))))
       (user-error "Failed restart no longer has a safe saved source to recover"))
     (unless (plist-get failed :empty-unwritten)
-      (let* ((key (pichat--selected-file-key
+      (let* ((key (pichat-saved-session-file-key
                     (pichat-session-transport session) file))
-             (other (pichat--selected-file-conflict key)))
+             (other (pichat-saved-session-file-writer key)))
         (when (and other (not (eq other session)))
           (user-error "Another PiChat runtime is already writing this saved conversation"))
-        (when (pichat--selected-file-reserved-p key)
+        (when (pichat-saved-session-file-reserved-p key)
           (user-error "Another PiChat launch is loading this saved conversation"))))
     (let* ((command (pichat-reconfigure-validated-command
                      session requested (plist-get failed :expected-state)
@@ -1311,7 +1299,7 @@ never silently permit an unowned writer to remain active."
     (when-let* ((buffer (pichat-session-buffer session)))
       (when (buffer-live-p buffer)
         (with-current-buffer buffer
-          (pichat-chat--set-status
+          (pichat-chat-set-status
            'restart "[runtime stopped; last synchronized snapshot retained]"))))
     t))
 

@@ -211,7 +211,7 @@
       (forward-line 1)
       (should (looking-at "^$"))
       (pichat-sessions--goto-id "user")
-      (should (equal "user" (pichat-sessions--entry-id-at-point)))
+      (should (equal "user" (pichat-sessions-entry-id-at-point)))
       (should-not (string-match-p "RET jump" (buffer-string))))))
 
 (ert-deftest pichat-sessions-folding-retains-root-and-hides-descendants ()

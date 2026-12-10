@@ -12,6 +12,8 @@
 (require 'pichat-command-catalog)
 (require 'pichat-completion)
 
+(declare-function pichat-chat-source-generation "pichat-chat" (buffer))
+
 (defun pichat-command--capture-context (session)
   "Return a predicate validating SESSION's current discovery/action context.
 Submission requires the same process lifetime and Pi source.  If a chat owns
@@ -22,11 +24,12 @@ requiring the chat module for callers that have no chat."
          (id (pichat-session-id session))
          (file (pichat-session-session-file session))
          (buffer (pichat-session-buffer session))
-         (chat-p (and (buffer-live-p buffer)
-                      (local-variable-p 'pichat-chat-session buffer)
-                      (local-variable-p 'pichat-chat--source-generation buffer)))
          (source-generation
-          (and chat-p (buffer-local-value 'pichat-chat--source-generation buffer))))
+          (and (buffer-live-p buffer)
+               (local-variable-p 'pichat-chat-session buffer)
+               (fboundp 'pichat-chat-source-generation)
+               (pichat-chat-source-generation buffer)))
+         (chat-p (and source-generation t)))
     (lambda ()
       (and (pichat-session-alive-p session)
            (eq process (pichat-session-process session))
@@ -37,10 +40,9 @@ requiring the chat module for callers that have no chat."
            (or (null buffer) (buffer-live-p buffer))
            (or (not chat-p)
                (and (local-variable-p 'pichat-chat-session buffer)
-                    (local-variable-p 'pichat-chat--source-generation buffer)
                     (eq session (buffer-local-value 'pichat-chat-session buffer))
                     (equal source-generation
-                           (buffer-local-value 'pichat-chat--source-generation buffer))))))))
+                           (pichat-chat-source-generation buffer))))))))
 
 (defun pichat-command--current-p (current-p)
   "Check CURRENT-P and explain why stale command work was cancelled."

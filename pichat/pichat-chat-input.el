@@ -77,7 +77,7 @@
 (declare-function pichat-chat--insert-prompt "pichat-chat")
 (declare-function pichat-chat--input-text "pichat-chat")
 (declare-function pichat-chat--set-input-text "pichat-chat" (text))
-(declare-function pichat-chat--set-status "pichat-chat" (key text))
+(declare-function pichat-chat-set-status "pichat-chat" (key text))
 (declare-function pichat-chat--render-extension-widgets "pichat-chat" ())
 
 (defun pichat-chat-input-initialize ()
@@ -145,7 +145,7 @@
 
 (defun pichat-chat--refresh-attachment-status ()
   "Project compact pending and in-flight image state near the prompt."
-  (pichat-chat--set-status
+  (pichat-chat-set-status
    'attachments
    (pichat-attachments-summary
     pichat-chat--pending-attachments
@@ -217,7 +217,7 @@
 
 (defun pichat-chat--update-recovery-status ()
   "Display the current recoverable submission count."
-  (pichat-chat--set-status
+  (pichat-chat-set-status
    'recovery
    (when pichat-chat--recoverable-submissions
      (format "[%d submission%s available for recovery]"
@@ -471,7 +471,7 @@ During a run, ordinary input queues as a follow-up."
     (pichat-backend-check-submit
      pichat-chat-session message attachments behavior)
     (when (pichat-chat-input-hold-p)
-      (pichat-rpc--require-operation-ownership pichat-chat-session "prompt"))
+      (pichat-rpc-require-operation-ownership pichat-chat-session "prompt"))
     (pichat-chat--record-prompt-history message)
     (pichat-session-note-user-input pichat-chat-session)
     (let ((record (list :text text
@@ -641,7 +641,7 @@ Call SUCCESS or FAILURE, when supplied, with the corresponding response."
 
 (defun pichat-chat-input-hold-message (text behavior)
   "Hold minibuffer TEXT with BEHAVIOR, leaving the editor and images alone."
-  (pichat-rpc--require-operation-ownership pichat-chat-session
+  (pichat-rpc-require-operation-ownership pichat-chat-session
                                           (if (equal behavior "steer") "steer" "prompt"))
   (pichat-chat-input-hold
    (list :text (substring-no-properties text) :attachments nil
@@ -708,9 +708,7 @@ Call SUCCESS or FAILURE, when supplied, with the corresponding response."
 
 (defun pichat-chat-input-prompt-pending-p ()
   "Whether an external prompt still has an outstanding response."
-  (cl-loop for pending being the hash-values of
-           (pichat-session-pending-responses pichat-chat-session)
-           thereis (equal "prompt" (pichat-rpc--pending-command pending))))
+  (pichat-rpc-request-pending-p pichat-chat-session "prompt"))
 
 (defun pichat-chat-input-held-barrier ()
   "Serialize release behind any prompt issued by compaction-end listeners."

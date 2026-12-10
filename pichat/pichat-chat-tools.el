@@ -22,7 +22,7 @@
 (require 'pichat-pi)
 (require 'pichat-chat)
 
-(defvar pichat-jobs--executor)
+(declare-function pichat-jobs-executor "pichat-jobs" (&optional start))
 (declare-function pichat-session-list "pichat" ())
 (declare-function pichat-session-by-runtime-id "pichat" (runtime-id))
 (declare-function pichat-job-executor-session-last-run "pichat-job-executor" (executor session))
@@ -43,9 +43,9 @@
 (defun pichat-chat-tools--job-run (session)
   "Return the record of the latest job run executed in SESSION, or nil.
 Jobs is never started for this."
-  (when (bound-and-true-p pichat-jobs--executor)
-    (when-let* ((id (pichat-job-executor-session-last-run pichat-jobs--executor session)))
-      (pichat-job-record (pichat-job-executor-store pichat-jobs--executor) 'runs id))))
+  (when-let* ((executor (and (featurep 'pichat-jobs) (pichat-jobs-executor)))
+              (id (pichat-job-executor-session-last-run executor session)))
+    (pichat-job-record (pichat-job-executor-store executor) 'runs id)))
 
 (defun pichat-chat-tools--chat (session)
   "Return a compact description of runtime SESSION from cached state.

@@ -50,7 +50,7 @@
           (with-temp-buffer
             (setq-local pichat-sessions-session session
                         pichat-sessions--source-token '("session" "/one"))
-            (cl-letf (((symbol-function 'pichat-sessions--entry-id-at-point)
+            (cl-letf (((symbol-function 'pichat-sessions-entry-id-at-point)
                        (lambda () "selected"))
                       ((symbol-function 'pichat-view-complete)
                        (lambda (target source)
@@ -79,7 +79,7 @@
           (with-temp-buffer
             (setq-local pichat-sessions-session session
                         pichat-sessions--source-token '("session" "/one"))
-            (cl-letf (((symbol-function 'pichat-sessions--entry-id-at-point)
+            (cl-letf (((symbol-function 'pichat-sessions-entry-id-at-point)
                        (lambda () "alternate")))
               (let ((error (should-error
                             (pichat-sessions-activate-at-point)
@@ -94,7 +94,7 @@
     (with-temp-buffer
       (setq-local pichat-sessions-session session
                   pichat-sessions--source-token '("old" "/old"))
-      (cl-letf (((symbol-function 'pichat-sessions--entry-id-at-point)
+      (cl-letf (((symbol-function 'pichat-sessions-entry-id-at-point)
                  (lambda () "selected")))
         (let ((error (should-error (pichat-sessions-activate-at-point)
                                    :type 'user-error)))
@@ -102,7 +102,7 @@
     (with-temp-buffer
       (setq-local pichat-sessions-session session
                   pichat-sessions--source-token '("session" "/one"))
-      (cl-letf (((symbol-function 'pichat-sessions--entry-id-at-point)
+      (cl-letf (((symbol-function 'pichat-sessions-entry-id-at-point)
                  (lambda () "selected")))
         (let ((error (should-error (pichat-sessions-activate-at-point)
                                    :type 'user-error)))

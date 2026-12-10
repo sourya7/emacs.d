@@ -184,5 +184,28 @@ When PATHLESS, start with a known Pi session ID but no saved-file path."
           (should-not (string-match-p (regexp-quote dir) (pichat-chat--input-text)))
           (should (> pichat-chat--editor-generation generation)))))))
 
+(ert-deftest pichat-reference-explicit-chat-is-used-without-choosing ()
+  (pichat-test-with-temp-dir dir
+    (pichat-test-with-unit-session (session proc)
+      (setf (pichat-session-path-context session)
+            (pichat-transport-path-context
+             pichat-transport-local (list (cons dir "/workspace"))))
+      (pichat-test-with-chat-buffer (chat session)
+        (let ((transient-mark-mode t))
+          (cl-letf (((symbol-function 'pichat-reference--target-buffer)
+                     (lambda (&rest _) (ert-fail "Chose a chat despite CHAT")))
+                    ((symbol-function 'pop-to-buffer) #'ignore))
+            (with-temp-buffer
+              (setq-local buffer-file-name (expand-file-name "given.el" dir))
+              (insert "one\ntwo\n")
+              (goto-char (point-min))
+              (set-mark (line-end-position))
+              (setq mark-active t)
+              (pichat-add-reference chat)
+              (should-error (pichat-add-reference (current-buffer))
+                            :type 'user-error)))
+          (should (string-match-p (regexp-quote "`/workspace/given.el`:1")
+                                  (pichat-chat--input-text))))))))
+
 (provide 'pichat-test-reference)
 ;;; pichat-test-reference.el ends here

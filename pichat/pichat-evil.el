@@ -81,8 +81,7 @@ end of the hidden suffix instead, where the folded line visibly ends."
   "Return the draft boundary if the linewise range BEG to END is editable.
 TYPE is the Evil range type.  The range may include the prompt label."
   (when-let* (((eq type 'line))
-              (start (and (markerp pichat-chat--input-start)
-                          (marker-position pichat-chat--input-start)))
+              (start (pichat-chat-draft-start))
               ((>= end start))
               ((>= beg (save-excursion (goto-char start)
                                        (line-beginning-position)))))

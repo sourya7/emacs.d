@@ -804,7 +804,7 @@ EVIDENCE.  Report the change as the executor does."
       ("uncertain"
        (pichat-job-advance store run token "running" '(:runtime-id "pichat-runtime-gone"))
        (pichat-job-advance store run token "uncertain" '(:reason "Process lost"))))
-    (pichat-job-executor--changed executor)))
+    (pichat-job-executor-notify-changed executor)))
 
 (defun pichat-test-chain-followup (store run)
   "Return the run STORE queued after RUN as its after-run job."
@@ -830,9 +830,9 @@ EVIDENCE.  Report the change as the executor does."
         (pichat-test-chain-end executor review "completed")
         (should (equal (list (list root (list root review) nil)) finishes))
         ;; Later changes elsewhere do not report the same finish again.
-        (pichat-job-executor--changed executor)
+        (pichat-job-executor-notify-changed executor)
         (pichat-job-enqueue store (pichat-test-job-spec project-dir))
-        (pichat-job-executor--changed executor)
+        (pichat-job-executor-notify-changed executor)
         (should (= 1 (length finishes)))
         ;; Nothing is stored in the run records.
         (should-not (string-match-p "conversation-source"
@@ -862,7 +862,7 @@ EVIDENCE.  Report the change as the executor does."
         (pichat-job-advance store review token "finished"
                             '(:result "completed" :safe-to-release t :synchronized t))
         (remhash review (pichat-job-executor-contexts executor))
-        (pichat-job-executor--changed executor))
+        (pichat-job-executor-notify-changed executor))
       (should-not finishes)
       (pichat-test-chain-end executor restart "completed")
       (setq review-2 (pichat-test-chain-followup store restart))
@@ -915,7 +915,7 @@ EVIDENCE.  Report the change as the executor does."
       ;; A closed chat is dropped at the next change; the finish is still
       ;; reported, with the reason, so it can be shown as not notified.
       (kill-buffer (pichat-session-buffer session))
-      (pichat-job-executor--changed executor)
+      (pichat-job-executor-notify-changed executor)
       (let ((entry (pichat-job-executor-chain-entry executor closed)))
         (should-not (plist-get entry :chat))
         (should (equal "Chat closed" (plist-get entry :lost))))
@@ -958,7 +958,7 @@ chat's own synchronization) are left unanswered."
            (sent nil))
        (cl-letf (((symbol-function 'pichat-rpc-send)
                   (lambda (session type payload &optional success failure)
-                    (pichat-rpc--require-operation-ownership session type)
+                    (pichat-rpc-require-operation-ownership session type)
                     (when (equal type "prompt")
                       (push (list :session session :type type :payload payload
                                   :success success :failure failure)
@@ -1016,7 +1016,7 @@ chat's own synchronization) are left unanswered."
         (pichat-test-chain-answer call "started"))
       (should (equal "sent" (pichat-test-chain-delivery executor root)))
       ;; Later changes do not send the same finish again.
-      (pichat-job-executor--changed executor)
+      (pichat-job-executor-notify-changed executor)
       (should (= 1 (length sent)))
       ;; The chain's first run shows the delivery; other runs do not.
       (should (equal '(:state "sent" :description "Sent to the starting chat")
@@ -1063,7 +1063,7 @@ chat's own synchronization) are left unanswered."
       ;; A full queue: the reviewer cannot be dispatched.
       (pichat-job-advance store root token "running" '(:runtime-id "pichat-runtime-gone"))
       (pichat-job-advance store root token "uncertain" '(:reason "Process lost") 0)
-      (pichat-job-executor--changed executor)
+      (pichat-job-executor-notify-changed executor)
       (let ((text (plist-get (plist-get (car sent) :payload) :message)))
         (should (string-match-p "1 run · ended uncertain (Process lost)" text))
         (should (string-match-p (format "Follow-up not dispatched after %s .*: Job queue is full" root)
@@ -1107,7 +1107,7 @@ chat's own synchronization) are left unanswered."
                                         (list :result "failed" :safe-to-release t
                                               :reason (make-string 300 ?x))
                                         0)
-                    (pichat-job-executor--changed executor)))))
+                    (pichat-job-executor-notify-changed executor)))))
       (funcall end run)
       (dotimes (_ 11)
         (setq run (pichat-job-executor-submit-options executor (list :repeat-of run)))

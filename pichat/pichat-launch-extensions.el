@@ -32,7 +32,7 @@
 (defun pichat-launch-extensions-discovered (draft)
   "Return the extensions of discovery DRAFT that register tools or commands.
 Each element is (LABEL . DETAIL).  Extensions are grouped as in the Tools
-picker (see `pichat-tool-picker--extension-group-key'): DETAIL is the
+picker (see `pichat-tool-picker-extension-group-key'): DETAIL is the
 package source or path, or for \"Pi built-in\" the built-in paths, or for
 \"Unattributed\" the number of tools and commands without a known source.
 Items of extensions the probe added are grouped under their specs.  Core
@@ -44,11 +44,11 @@ skipped.  Order: discovery order, then Unattributed, then Pi built-in."
     (dolist (item (append
                    (cl-remove-if
                     (lambda (tool)
-                      (or (member (plist-get tool :name) pichat-presets--known-built-in-tools)
-                          (pichat-tool-picker--mcp-source-p tool)))
+                      (or (member (plist-get tool :name) pichat-presets-known-built-in-tools)
+                          (pichat-tool-picker-mcp-source-p tool)))
                     (pichat-tool-discovery-draft-tools draft))
                    (pichat-tool-discovery-draft-commands draft)))
-      (let* ((key (pichat-tool-picker--extension-group-key item attribution))
+      (let* ((key (pichat-tool-picker-extension-group-key item attribution))
              (entry (assoc key groups)))
         (if entry (setcdr entry (append (cdr entry) (list item)))
           (push (list key item) groups))))
@@ -56,7 +56,7 @@ skipped.  Order: discovery order, then Unattributed, then Pi built-in."
     (setq groups (append (cl-remove-if (lambda (group) (keywordp (car group))) groups)
                          (cl-remove-if-not (lambda (group) (eq (car group) :unattributed)) groups)
                          (cl-remove-if-not (lambda (group) (eq (car group) :builtin)) groups)))
-    (let ((labels (mapcar (lambda (group) (pichat-tool-picker--extension-group-label (car group)))
+    (let ((labels (mapcar (lambda (group) (pichat-tool-picker-extension-group-label (car group)))
                           groups)))
       (cl-loop for (key . items) in groups
                for label in labels

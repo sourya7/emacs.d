@@ -100,35 +100,67 @@
     (should-error (pichat-artifact-runner-run "graph TD" "mermaid" "/tmp/")
                   :type 'user-error)))
 
-(ert-deftest pichat-mermaid-missing-image-requires-consent-and-pulls-asynchronously ()
-  (dolist (consent '(nil t))
+(ert-deftest pichat-mermaid-missing-image-waits-for-download-action-in-result-view ()
+  (dolist (consent '(quit nil t))
     (with-temp-buffer
+      (pichat-artifact-runner-result-mode)
       (let* ((buffer (current-buffer))
              (job (pichat-artifact-mermaid--job-create
                    :stage 'inspect :image "image:1" :buffer buffer))
-             (status 1) stages prompted finished)
+             (status 1) stages prompts finished)
         (cl-letf (((symbol-function 'process-status) (lambda (_) 'exit))
                   ((symbol-function 'process-exit-status) (lambda (_) status))
                   ((symbol-function 'process-buffer) (lambda (_) buffer))
                   ((symbol-function 'pichat-artifact-mermaid--stage)
-                   (lambda (_job stage args) (push (cons stage args) stages)))
+                   (lambda (_job stage args)
+                     (setf (pichat-artifact-mermaid--job-stage job) stage)
+                     (push (cons stage args) stages)))
                   ((symbol-function 'yes-or-no-p)
                    (lambda (text)
-                     (should (equal "Pull image image:1? " text))
-                     (setq prompted t) consent))
+                     (push text prompts)
+                     (if (eq consent 'quit) (signal 'quit nil) consent)))
                   ((symbol-function 'pichat-artifact-runner--finish)
                    (lambda (&rest _) (setq finished t))))
           (pichat-artifact-mermaid--sentinel job 'fake "failed")
           (should (eq (caar stages) 'availability))
-          (should-not prompted)
-          (setf (pichat-artifact-mermaid--job-stage job) 'availability)
           (setq status 0)
+          ;; Docker's reply asks nothing; the view offers the download.
           (pichat-artifact-mermaid--sentinel job 'fake "done")
-          (should prompted)
-          (if consent
-              (should (equal (car stages) '(pull "pull" "image:1")))
-            (should finished)
-            (should (string-match-p "declined" pichat-artifact-runner--result-error))))))))
+          (should-not prompts)
+          (should-not finished)
+          (should (eq 'availability (caar stages)))
+          (should (string-match-p "Image image:1 is not on this machine"
+                                  (buffer-string)))
+          (should (eq #'pichat-artifact-mermaid-download-image
+                      (key-binding (kbd "P"))))
+          (goto-char (point-min))
+          (should (search-forward "Download image" nil t))
+          (should (button-at (match-beginning 0)))
+          ;; The question comes from the user's action in the view.
+          (if (eq consent 'quit)
+              (should (eq 'quit (condition-case nil
+                                    (pichat-artifact-mermaid-download-image)
+                                  (quit 'quit))))
+            (pichat-artifact-mermaid-download-image))
+          (should (equal '("Pull image image:1? ") prompts))
+          (pcase consent
+            ('t (should (equal (car stages) '(pull "pull" "image:1")))
+                (should-error (pichat-artifact-mermaid-download-image)
+                              :type 'user-error))
+            ('nil (should finished)
+                  (should (string-match-p "declined"
+                                          pichat-artifact-runner--result-error)))
+            ('quit (should-not finished)
+                   (should (eq 'availability (caar stages)))
+                   ;; The offer stays until the user answers.
+                   (should pichat-artifact-mermaid--download))))))))
+
+(ert-deftest pichat-mermaid-download-action-without-offer-is-refused ()
+  (with-temp-buffer
+    (pichat-artifact-runner-result-mode)
+    (cl-letf (((symbol-function 'yes-or-no-p)
+               (lambda (_) (ert-fail "Unexpected pull prompt"))))
+      (should-error (pichat-artifact-mermaid-download-image) :type 'user-error))))
 
 (ert-deftest pichat-mermaid-daemon-failure-does-not-offer-download ()
   (with-temp-buffer

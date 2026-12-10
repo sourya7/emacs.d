@@ -91,6 +91,7 @@
 (require 'pichat-test-response-view)
 (require 'pichat-test-artifacts)
 (require 'pichat-test-mermaid)
+(require 'pichat-test-delayed-results)
 (require 'pichat-test-view-modes)
 (require 'pichat-test-view-lifecycle)
 (require 'pichat-test-evil)

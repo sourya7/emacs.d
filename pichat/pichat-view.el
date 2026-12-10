@@ -7,7 +7,15 @@
 ;; commands name a destination because the window history need not show the
 ;; chat or view that owns the action.
 
+;; A result that arrives after the command that asked for it has returned
+;; (a Pi reply, a finished process) is shown only while the user is still
+;; where they asked: `pichat-view-request-current-p'.  Otherwise the result
+;; waits in its buffer and the echo area names it, and a question waits
+;; until the user returns (`pichat-view-when-current').
+
 ;;; Code:
+
+(require 'cl-lib)
 
 (defun pichat-view-evil-normal-p ()
   "Return non-nil if the current buffer uses Evil Normal state."
@@ -23,6 +31,95 @@
                    selected)))
     (when (window-live-p window)
       (window-buffer window))))
+
+(defvar pichat-view-request nil
+  "Buffer the user asked from, for a result being delivered later, or nil.
+Code that continues a request asynchronously binds this around the
+continuation, so that `pichat-view-capture-request' returns the place of
+the original command instead of wherever the user is now.")
+
+(defun pichat-view-capture-request ()
+  "Return the place the current request comes from.
+This is `pichat-view-request' when non-nil, else the selected buffer
+outside the minibuffer.  Pass the value to `pichat-view-request-current-p'
+or `pichat-view-when-current' when the result arrives."
+  (or pichat-view-request (pichat-view-origin-buffer)))
+
+(defun pichat-view-request-current-p (request)
+  "Return non-nil if the user is still at REQUEST.
+REQUEST is a value of `pichat-view-capture-request'.  The user is still
+there when the selected window shows REQUEST's buffer and no minibuffer
+is active.  A nil REQUEST, from a Lisp caller with no selected buffer,
+counts as current."
+  (or (null request)
+      (and (not (active-minibuffer-window))
+           (eq request (window-buffer (selected-window))))))
+
+(defun pichat-view-announce (buffer what)
+  "Say in the echo area that WHAT is ready in BUFFER, without showing it."
+  (message "%s is ready in buffer %s" what (buffer-name buffer)))
+
+(defvar pichat-view--pending nil
+  "Continuations waiting for the user to return, as (REQUEST . FUNCTION).")
+
+(defvar pichat-view--resume-timer nil
+  "Idle timer that runs continuations whose request became current.")
+
+(defun pichat-view--resume ()
+  "Run the oldest waiting continuation whose request is current again.
+Drop continuations whose request buffer was killed.  Run only one, so
+a second question cannot open while the first is being answered; the
+others wait for the next command."
+  (setq pichat-view--resume-timer nil)
+  (setq pichat-view--pending
+        (cl-remove-if-not (lambda (entry) (buffer-live-p (car entry)))
+                          pichat-view--pending))
+  (let ((entry (cl-find-if (lambda (entry)
+                             (pichat-view-request-current-p (car entry)))
+                           pichat-view--pending)))
+    (when entry
+      (setq pichat-view--pending (delq entry pichat-view--pending)))
+    (unless pichat-view--pending
+      (remove-hook 'post-command-hook #'pichat-view--check-pending))
+    (when entry
+      (let ((pichat-view-request nil))
+        (funcall (cdr entry))))))
+
+(defun pichat-view--check-pending ()
+  "After a command, resume waiting continuations once Emacs is idle."
+  (when (and pichat-view--pending
+             (not pichat-view--resume-timer)
+             (cl-some (lambda (entry)
+                        (or (not (buffer-live-p (car entry)))
+                            (pichat-view-request-current-p (car entry))))
+                      pichat-view--pending))
+    ;; An idle timer runs outside process output and other pending work,
+    ;; so a resumed prompt cannot start inside unrelated connection code.
+    (setq pichat-view--resume-timer
+          (run-with-idle-timer 0 nil #'pichat-view--resume))))
+
+(defun pichat-view--wait (request function)
+  "Keep FUNCTION until the user returns to REQUEST."
+  (setq pichat-view--pending
+        (append pichat-view--pending (list (cons request function))))
+  (add-hook 'post-command-hook #'pichat-view--check-pending))
+
+(defun pichat-view-when-current (request function what)
+  "Call FUNCTION now if the user is still at REQUEST, else when they return.
+REQUEST is a value of `pichat-view-capture-request'.  Use this for a
+continuation that prompts or changes windows, such as a picker that
+opens once its candidates have arrived.  If the user has moved, say in
+the echo area that WHAT is ready and call FUNCTION after the first command
+that leaves REQUEST's buffer selected with no active minibuffer.  Drop
+FUNCTION if that buffer is killed first.  FUNCTION is called with no
+arguments and with `pichat-view-request' bound to nil, so it starts from
+the user's place at that time."
+  (if (pichat-view-request-current-p request)
+      (let ((pichat-view-request nil))
+        (funcall function))
+    (pichat-view--wait request function)
+    (message "%s is ready; it continues when you return to buffer %s"
+             what (buffer-name request))))
 
 (defvar-local pichat-view-display-category nil
   "Category to use when PiChat redisplays this buffer.")

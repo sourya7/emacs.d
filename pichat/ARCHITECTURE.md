@@ -54,6 +54,13 @@ Rules the code keeps everywhere; a change that breaks one needs a decision.
   Optional integrations start with their option or setup function. Tool
   modules define their tools in the registry; a runtime exposes only the
   tools its selection names. `test/pichat-test-inert-load.el` checks this.
+- **Delayed results stay in their owner.** A result that arrives after the
+  command that asked for it (a Pi reply, a model list, a finished process)
+  changes windows or prompts only while the user is still in the buffer
+  they asked from, with no minibuffer active (`pichat-view.el`). Otherwise
+  it waits in its buffer, named in the echo area, and a prompt waits for the
+  user's return. A question a process raises, such as Mermaid's image
+  download, is an action in its result view.
 - **Durable before visible.** Job evidence is written before the job store
   references it, and a job transition is committed with its successor before
   any process starts.

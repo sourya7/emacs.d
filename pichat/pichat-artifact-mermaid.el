@@ -2,6 +2,9 @@
 ;;; Commentary:
 ;; Rendering is local even for an SSH Pi runtime.  Publication is separate.
 ;; Docker is defense in depth, not a sandbox or a Pi permission boundary.
+;; A missing image is downloaded only after the user asks for it in the
+;; result view (`pichat-artifact-mermaid-download-image'), never from a
+;; prompt that opens when Docker replies.
 ;;; Code:
 (require 'cl-lib)
 (require 'subr-x)
@@ -12,7 +15,7 @@
 (defcustom pichat-artifact-mermaid-image
   "ghcr.io/mermaid-js/mermaid-cli/mermaid-cli:11.12.0"
   "Container image used to render Mermaid diagrams.
-If the image is missing, ask before downloading it."
+If the image is missing, the result view offers to download it."
   :type 'string :group 'pichat-artifact-mermaid)
 (defcustom pichat-artifact-mermaid-max-bytes (* 4 1024 1024)
   "Maximum rendered PNG bytes accepted for preview and retention."
@@ -67,6 +70,11 @@ Do not publish a local temporary filename as a remote file reference."
                                   (pichat-session-rpc-command session)))))
            (stringp path) (file-name-absolute-p path)
            (not (file-remote-p path)) path))))
+
+(defvar-local pichat-artifact-mermaid--download nil
+  "The run waiting for the user to allow an image download, or nil.
+A list (JOB PROCESS EVENT) of the Mermaid job and the finished Docker
+availability check, whose outcome the waiting run reports.")
 
 (defun pichat-artifact-mermaid--note (job text)
   "Show TEXT in JOB's view, or Messages if the view has closed."
@@ -254,11 +262,7 @@ create from racing a successful removal of a not-yet-existing container."
                                                  '("info" "--format" "{{.ID}}"))))
                 ('availability
                  (unless success (error "Docker daemon unavailable; see diagnostics"))
-                 (if (yes-or-no-p
-                      (format "Pull image %s? " (pichat-artifact-mermaid--job-image job)))
-                     (pichat-artifact-mermaid--stage job 'pull
-                                                   (list "pull" (pichat-artifact-mermaid--job-image job)))
-                   (error "Image download declined; nothing rendered")))
+                 (pichat-artifact-mermaid--offer-download job process event))
                 ('pull
                  (unless success (error "Image download failed; see diagnostics"))
                  (pichat-artifact-mermaid--create job))
@@ -270,11 +274,55 @@ create from racing a successful removal of a not-yet-existing container."
                                                      (pichat-artifact-mermaid--job-container job))))
                 ('render (pichat-artifact-runner--finish process event)))
             ((error quit)
-             (setq pichat-artifact-runner--result-error (error-message-string err))
-             ;; Prevent a successful preflight from collecting a nonexistent PNG.
-             (setq pichat-artifact-runner--plan
-                   (plist-put pichat-artifact-runner--plan :finish nil))
-             (pichat-artifact-runner--finish process event))))))))
+             (pichat-artifact-mermaid--fail
+              job process event (error-message-string err)))))))))
+
+(defun pichat-artifact-mermaid--offer-download (job process event)
+  "Wait in JOB's view for the user to allow downloading the missing image.
+PROCESS and EVENT are the finished availability check.  Nothing runs and
+no timeout applies while the run waits."
+  (setq pichat-artifact-mermaid--download (list job process event))
+  (let ((inhibit-read-only t))
+    (goto-char (point-max))
+    (insert (format "\nImage %s is not on this machine.\n"
+                    (pichat-artifact-mermaid--job-image job))
+            (substitute-command-keys
+             "Press \\<pichat-artifact-runner-result-mode-map>\
+\\[pichat-artifact-mermaid-download-image] or "))
+    (insert-text-button "Download image"
+                        'action (lambda (_button)
+                                  (pichat-artifact-mermaid-download-image))
+                        'follow-link t
+                        'help-echo "Download the Mermaid image and render")
+    (insert " to download it and render; quit to discard the run.\n")))
+
+(defun pichat-artifact-mermaid-download-image ()
+  "Download the missing Mermaid image for this result view, then render.
+Ask first; declining ends the run without rendering."
+  (interactive)
+  (pcase-let ((`(,job ,process ,event) pichat-artifact-mermaid--download))
+    (unless (and job (eq (pichat-artifact-mermaid--job-stage job) 'availability)
+                 (not (pichat-artifact-mermaid--job-cancelled job)))
+      (user-error "No Mermaid image download is waiting in this view"))
+    ;; Quitting the question keeps the offer, so the user can answer later.
+    (let ((consent (yes-or-no-p
+                    (format "Pull image %s? "
+                            (pichat-artifact-mermaid--job-image job)))))
+      (setq pichat-artifact-mermaid--download nil)
+      (if consent
+          (pichat-artifact-mermaid--stage
+           job 'pull (list "pull" (pichat-artifact-mermaid--job-image job)))
+        (pichat-artifact-mermaid--fail
+         job process event "Image download declined; nothing rendered")))))
+
+(defun pichat-artifact-mermaid--fail (job process event message)
+  "End JOB with error MESSAGE after its finished PROCESS and EVENT."
+  (with-current-buffer (pichat-artifact-mermaid--job-buffer job)
+    (setq pichat-artifact-runner--result-error message)
+    ;; Prevent a successful preflight from collecting a nonexistent PNG.
+    (setq pichat-artifact-runner--plan
+          (plist-put pichat-artifact-runner--plan :finish nil))
+    (pichat-artifact-runner--finish process event)))
 
 (defun pichat-artifact-mermaid--run (code _directory session _spec)
   "Render CODE locally, independently of SESSION's execution host."

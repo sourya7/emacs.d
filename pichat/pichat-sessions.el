@@ -1169,7 +1169,9 @@ GENERATION and SOURCE-TOKEN must match that request and source."
 (defun pichat-sessions--request-tree
     (session buffer &optional show target-id completion accept-p)
   "Request SESSION's tree for BUFFER with stale-callback protection.
-SHOW displays an accepted result and TARGET-ID selects an exact visible row.
+SHOW non-nil displays an accepted result: t always, a request from
+`pichat-view-capture-request' only while the user is still there.
+TARGET-ID selects an exact visible row.
 Optionally call COMPLETION with (BUFFER ERROR), either of which may be nil.
 If ACCEPT-P is supplied, install nothing once it returns nil."
   (pichat-backend-require-capability
@@ -1212,7 +1214,10 @@ If ACCEPT-P is supplied, install nothing once it returns nil."
                            (with-current-buffer buffer
                              (pichat-sessions--goto-id target-id)))
                          (when show
-                           (pichat-view-display buffer 'pichat-details))
+                           (if (pichat-view-request-current-p
+                                (unless (eq show t) show))
+                               (pichat-view-display buffer 'pichat-details)
+                             (pichat-view-announce buffer "Session History")))
                          (report buffer nil))
                      (error (report nil (error-message-string error-data)))))))
                 (completion (report nil "Session History request became stale")))))
@@ -1243,6 +1248,8 @@ This view previews entries or forks user prompts into new sessions; it does not
 change the active leaf within the current file.  When ENTRY-ID is non-nil, move
 to that visible entry after the tree is synchronized.  With COMPLETION, return
 the accepted buffer or error to that callback instead of displaying it.
+Without it, show the history only if the user is still in the buffer they
+asked from when the tree arrives; otherwise the echo area names the view.
 Optional ACCEPT-P controls whether the requested result may still be installed."
   (interactive)
   (let ((session (pichat-session-current session)))
@@ -1254,7 +1261,8 @@ Optional ACCEPT-P controls whether the requested result may still be installed."
         (unless (derived-mode-p 'pichat-sessions-mode)
           (pichat-sessions-mode)))
       (pichat-sessions--request-tree
-       session buffer (not completion)
+       session buffer
+       (unless completion (or (pichat-view-capture-request) t))
        entry-id completion accept-p))))
 
 (defun pichat-sessions--root-dir (&optional session)
@@ -1590,7 +1598,9 @@ FILE is host-visible and is translated to a Pi runtime path.  Call READY with
 the synchronized session after a successful switch.  SOURCE is the buffer
 whose auxiliary-view chain should close on success; it defaults to the invoking
 non-minibuffer buffer.  TARGET-SESSION, when provided, selects the exact live
-runtime instead of resolving one from the current buffer."
+runtime instead of resolving one from the current buffer.
+If the user has left the buffer they asked from by the time the switch
+completes, leave the views and windows alone and do not show the chat."
   (unless (and (stringp file) (not (string-empty-p (string-trim file))))
     (user-error "No saved Pi session file was selected"))
   (let* ((candidate (or target-session (pichat-session-current)))
@@ -1612,7 +1622,8 @@ runtime instead of resolving one from the current buffer."
                (eq 'unavailable (plist-get cwd-resolution :status))))
          (source (or source
                      (pichat-view-origin-buffer)
-                     (current-buffer))))
+                     (current-buffer)))
+         (request (pichat-view-capture-request)))
     (pichat-rpc-switch-session
      session runtime-file
      (lambda (response s)
@@ -1624,20 +1635,28 @@ runtime instead of resolving one from the current buffer."
           (lambda (_r _s)
             (when session-cwd
               (pichat-sessions--apply-session-cwd s session-cwd cwd))
-            (let ((buffer (or (pichat-session-buffer s)
-                              (and (fboundp 'pichat-chat-open)
-                                   (pichat-chat-open s)
-                                   (pichat-session-buffer s)))))
+            (let* ((here (pichat-view-request-current-p request))
+                   (buffer (or (pichat-session-buffer s)
+                               (and here (fboundp 'pichat-chat-open)
+                                    (pichat-chat-open s)
+                                    (pichat-session-buffer s))
+                               (and (not here) (fboundp 'pichat-chat-ensure)
+                                    (pichat-chat-ensure s)))))
               (when (buffer-live-p buffer)
-                (pichat-view-complete buffer source)
+                (when here
+                  (pichat-view-complete buffer source))
                 (with-current-buffer buffer
                   (when session-cwd
                     (setq default-directory session-cwd))
                   (when (fboundp 'pichat-chat-update-buffer-name)
                     (pichat-chat-update-buffer-name s))
                   (when (fboundp 'pichat-chat-repaint)
-                    (pichat-chat-repaint)))))
-            (when ready (funcall ready s))
+                    (pichat-chat-repaint))))
+              ;; After `pichat-view-complete' selected the chat, READY starts
+              ;; from there; otherwise its displays still check the request.
+              (when ready
+                (let ((pichat-view-request (unless here request)))
+                  (funcall ready s))))
             (if cwd-unmapped-p
                 (message
                  "PiChat switched session: %s (runtime working directory is not mapped: %s)"
@@ -1676,7 +1695,8 @@ runtime instead of resolving one from the current buffer."
 (cl-defun pichat-sessions-open-file-independently
     (file &rest options &key cwd owner-directory owner-scope source-session ready error-callback
           launch-options (readiness 'state-ready) expected-session-id
-          (display-function #'pichat-chat-open) quiet)
+          (display-function #'pichat-chat-open) quiet
+          &aux (request (pichat-view-capture-request)))
   "Open saved session FILE in a new independent runtime.
 Keyword OPTIONS control launch, readiness and display.
 CWD is saved runtime metadata.  OWNER-DIRECTORY determines the startup
@@ -1685,7 +1705,9 @@ when non-nil, is the exact immutable (KEY CWD LABEL) owner scope.
 With no SOURCE-SESSION, an explicit `:transport' in LAUNCH-OPTIONS
 resolves FILE and CWD without consulting the invoking runtime.
 DISPLAY-FUNCTION receives the state-synchronized runtime; nil suppresses
-display.  READINESS is `state-ready' (browser behavior) or
+display.  If the user has left the buffer they asked from by then, the
+chat is created without calling DISPLAY-FUNCTION and the echo area names
+it.  READINESS is `state-ready' (browser behavior) or
 `transcript-ready' (selected launch): the latter verifies identity and model
 and synchronizes the chat before calling READY.  EXPECTED-SESSION-ID, when
 non-nil, verifies the source identity in either mode.  QUIET suppresses the
@@ -1715,7 +1737,8 @@ runtime."
            (if (and (eq transport (pichat-session-transport source-session))
                     (eq process (pichat-session-process source-session))
                     (= epoch (pichat-session-diagnostic-source-generation source-session)))
-               (let ((default-directory directory))
+               (let ((default-directory directory)
+                     (pichat-view-request request))
                  (condition-case condition
                      (apply #'pichat-sessions-open-file-independently file options)
                    (error
@@ -1789,7 +1812,11 @@ runtime."
                      (pichat-sessions--apply-session-cwd
                       response-session session-cwd cwd))
                    (when display-function
-                     (funcall display-function response-session))
+                     (if (pichat-view-request-current-p request)
+                         (funcall display-function response-session)
+                       (pichat-view-announce
+                        (pichat-chat-ensure response-session)
+                        "Saved session")))
                    (if (eq readiness 'transcript-ready)
                        (let ((pichat-rpc-request-timeout pichat-sessions-selection-timeout)
                              (epoch (pichat-session-diagnostic-source-generation response-session))
@@ -1988,12 +2015,15 @@ integration is usable; only then is it loaded."
   "Select a saved session and open it independently.
 Use SESSION for archive discovery, or force the basic picker with BASIC.
 Forward OWNER-DIRECTORY, OWNER-SCOPE, READY, ERROR-CALLBACK and
-DISPLAY-FUNCTION to `pichat-sessions-open-file-independently'."
+DISPLAY-FUNCTION to `pichat-sessions-open-file-independently'.
+If archive discovery finishes after the user has left the buffer they
+asked from, the picker opens when they return."
   (interactive)
   (when session
     (pichat-backend-require-capability
      session 'saved-sessions "Saved-session browsing"))
   (let ((buffer (current-buffer))
+        (request (pichat-view-capture-request))
         (continued nil))
     (cl-labels
         ((open-selection (file cwd)
@@ -2011,7 +2041,9 @@ DISPLAY-FUNCTION to `pichat-sessions-open-file-independently'."
          (continue-once (function &rest args)
            (unless continued
              (setq continued t)
-             (apply function args)))
+             (pichat-view-when-current
+              request (lambda () (apply function args))
+              "Saved-session picker")))
          (archive-ready (capability)
            (continue-once #'pichat-consult-sessions
                           capability nil #'open-selection))
@@ -2033,7 +2065,9 @@ the exact active local Pi process enables rich Consult search.  Without a
 live process, `pichat-archive-standalone-source' may provide an explicitly
 trusted host-local capability.  BASIC, a nil option, missing UI/runtime
 capability, or any archive availability failure uses the synchronous JSONL
-file picker.  Discovery never starts a Pi process solely for browsing."
+file picker.  Discovery never starts a Pi process solely for browsing.
+If discovery finishes after the user has left the buffer they asked
+from, the picker opens when they return."
   (interactive "P")
   (when-let* ((session (pichat-session-current)))
     (pichat-backend-require-capability
@@ -2043,12 +2077,15 @@ file picker.  Discovery never starts a Pi process solely for browsing."
       (pichat-sessions-browse-files-basic)
     (let ((session (pichat-session-current))
           (buffer (current-buffer))
+          (request (pichat-view-capture-request))
           (continued nil))
       (cl-labels
           ((continue-once (function &rest args)
              (unless continued
                (setq continued t)
-               (apply function args)))
+               (pichat-view-when-current
+                request (lambda () (apply function args))
+                "Saved-session picker")))
            (archive-ready (capability)
              (continue-once
               #'pichat-consult-sessions capability nil

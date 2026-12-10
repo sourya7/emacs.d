@@ -1527,29 +1527,37 @@ Selecting a session opens it independently unless SELECTION-FUNCTION
 is supplied to receive the selected file and working directory.
 SELECTION-ONLY disables Embark actions that open or switch sessions.
 In a switch browser, JUMP-FUNCTION also receives the entry ID for
-switching and jumping to Session History."
+switching and jumping to Session History.
+
+If the project list arrives after the user has left the buffer they
+asked from, the project prompt opens when they return."
   (unless (pichat-consult-available-p)
     (user-error "PiChat archive search requires Consult and Node.js"))
   (unless (pichat-archive-capability-current-p capability)
     (user-error "PiChat archive capability is unavailable or stale"))
-  (pichat-archive-request
-   capability 'projects (list :loadable-only t :limit 200)
-   (lambda (projects)
-     (condition-case nil
-         (when-let* ((project (pichat-consult--select-project projects)))
-           (if selection-only
-               (pichat-consult--run-project-search
-                capability project initial selection-function nil t)
-             (if jump-function
-                 (pichat-consult--run-project-search
-                  capability project initial selection-function nil nil
-                  jump-function)
-               (pichat-consult--run-project-search
-                capability project initial selection-function))))
-       (quit nil)))
-   (lambda (failure)
-     (message "PiChat archive project lookup failed: %s"
-              (plist-get failure :message)))))
+  (let ((request (pichat-view-capture-request)))
+    (pichat-archive-request
+     capability 'projects (list :loadable-only t :limit 200)
+     (lambda (projects)
+       (pichat-view-when-current
+        request
+        (lambda ()
+          (condition-case nil
+              (when-let* ((project (pichat-consult--select-project projects)))
+                (if selection-only
+                    (pichat-consult--run-project-search
+                     capability project initial selection-function nil t)
+                  (if jump-function
+                      (pichat-consult--run-project-search
+                       capability project initial selection-function nil nil
+                       jump-function)
+                    (pichat-consult--run-project-search
+                     capability project initial selection-function))))
+            (quit nil)))
+        "Saved-session project list"))
+     (lambda (failure)
+       (message "PiChat archive project lookup failed: %s"
+                (plist-get failure :message))))))
 
 (provide 'pichat-consult)
 ;;; pichat-consult.el ends here

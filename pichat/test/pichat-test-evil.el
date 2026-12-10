@@ -343,6 +343,8 @@
             (pichat-artifact-runner-result-mode)
             (should (eq evil-state 'normal))
             (should (eq (key-binding (kbd "s")) #'pichat-artifact-result-share))
+            (should (eq (key-binding (kbd "P"))
+                        #'pichat-artifact-mermaid-download-image))
             (should (eq (key-binding (kbd "g y"))
                         #'pichat-artifact-result-copy-report))
             (should (eq (key-binding (kbd "w")) #'evil-forward-word-begin))

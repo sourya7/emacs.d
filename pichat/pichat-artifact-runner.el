@@ -89,6 +89,13 @@ it need not represent a live RPC process.")
 (defvar-local pichat-artifact-runner--artifact-file nil)
 (defvar-local pichat-artifact-runner--artifact-runtime-path nil)
 
+(autoload 'pichat-artifact-mermaid-download-image "pichat-artifact-mermaid" nil t)
+
+(defvar-keymap pichat-artifact-runner-result-mode-map
+  :doc "Keymap for `pichat-artifact-runner-result-mode'."
+  :parent pichat-artifact-result-mode-map
+  "P" #'pichat-artifact-mermaid-download-image)
+
 (define-derived-mode pichat-artifact-runner-result-mode pichat-artifact-result-mode
   "PiChat-Code-Run"
   "Read the output and exit status of a code block run in a subprocess.

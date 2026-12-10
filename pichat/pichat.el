@@ -470,9 +470,19 @@ working directory and PROFILE's explicit target, if any."
     (cons scope (pichat-transport-resolve
                  (nth 1 scope) (unless (eq target 'inferred) target)))))
 
+(defun pichat--deliver-session (session display-function)
+  "Show SESSION through DISPLAY-FUNCTION if the user is still there.
+The place is that of `pichat-view-capture-request'.  If the user has
+moved, create SESSION's chat without showing it and name it in the echo
+area instead."
+  (if (pichat-view-request-current-p (pichat-view-capture-request))
+      (funcall display-function session)
+    (pichat-view-announce (pichat-chat-ensure session) "PiChat runtime")))
+
 (defun pichat--display-and-synchronize-session (session display-function)
-  "Display and synchronize exact SESSION through DISPLAY-FUNCTION."
-  (funcall display-function session)
+  "Display and synchronize exact SESSION through DISPLAY-FUNCTION.
+See `pichat--deliver-session' for when it is not displayed."
+  (pichat--deliver-session session display-function)
   (unless (eq 'error (pichat-session-state session))
     (pichat-backend-get-state session (lambda (_response _session) nil)))
   session)
@@ -762,8 +772,12 @@ On success call CONTINUE with no arguments."
   "Open normalized launch PROFILE relative to optional DIRECTORY.
 Return the exact runtime synchronously when its model is already known.
 Prompted-model profiles first select a model asynchronously and return nil,
-as do presets whose MCP baseline is first checked at the destination."
+as do presets whose MCP baseline is first checked at the destination.
+A runtime that becomes ready after the user has left the buffer they
+launched from is not displayed; its chat is created and the echo area
+names it."
   (let* ((profile (pichat-normalize-launch-profile profile))
+         (request (pichat-view-capture-request))
          (model (plist-get profile :model))
          (pending (and (not (eq model 'prompt))
                        (pichat--launch-pending-all profile directory))))
@@ -777,7 +791,8 @@ as do presets whose MCP baseline is first checked at the destination."
          profile directory pending
          (lambda (expanded)
            (let ((pichat--launch-expanded-preset expanded)
-                 (pichat--launch-mcp-verified verified))
+                 (pichat--launch-mcp-verified verified)
+                 (pichat-view-request request))
              (pichat--open-launch-profile profile directory)))))
       nil)
      ((and (not pichat--launch-mcp-verified)
@@ -786,7 +801,8 @@ as do presets whose MCP baseline is first checked at the destination."
         (pichat--verify-launch-mcp
          profile directory
          (lambda ()
-           (let ((pichat--launch-expanded-preset expanded))
+           (let ((pichat--launch-expanded-preset expanded)
+                 (pichat-view-request request))
              (pichat--open-launch-profile profile directory)))))
       nil)
      ((eq (plist-get (plist-get profile :conversation) :kind) 'saved)
@@ -1312,16 +1328,24 @@ in `pichat-launch' when the selection must apply only to a new runtime."
        "Run-local PiChat models are not supported with a local `pichat-rpc-command'"))
     (let* ((origin-directory (or directory default-directory))
            (pichat--model-list-directory origin-directory)
-           (pichat--model-list-target transport))
-      (pichat-list-models-async
-       nil
-       (lambda (models)
-         (if (eq (pichat-transport-kind transport) 'ssh)
-             ;; SSH delivery has already crossed the idle boundary.  Another
-             ;; zero-delay timer could run inside unrelated connection work.
-             (pichat--prompt-and-open-selected-model models profile origin-directory)
-           (run-at-time 0 nil #'pichat--prompt-and-open-selected-model
-                        models profile directory)))))))
+           (pichat--model-list-target transport)
+           (request (pichat-view-capture-request)))
+      (cl-flet ((prompt (models dir)
+                  ;; The model prompt opens only where the user launched;
+                  ;; if they moved, it waits until they return.
+                  (pichat-view-when-current
+                   request
+                   (lambda ()
+                     (pichat--prompt-and-open-selected-model models profile dir))
+                   "PiChat model list")))
+        (pichat-list-models-async
+         nil
+         (lambda (models)
+           (if (eq (pichat-transport-kind transport) 'ssh)
+               ;; SSH delivery has already crossed the idle boundary.  Another
+               ;; zero-delay timer could run inside unrelated connection work.
+               (prompt models origin-directory)
+             (run-at-time 0 nil #'prompt models directory))))))))
 
 (defun pichat--state-model-reference (response)
   "Return provider/model from a successful get-state RESPONSE, or nil."
@@ -1333,33 +1357,36 @@ in `pichat-launch' when the selection must apply only to a new runtime."
       (format "%s/%s" provider id))))
 
 (defun pichat--confirm-selected-model-launch (session display-function)
-  "Confirm SESSION's startup model before calling DISPLAY-FUNCTION."
+  "Confirm SESSION's startup model before calling DISPLAY-FUNCTION.
+See `pichat--deliver-session' for when it is not displayed."
   (pichat--selected-model-launch-call
    session "startup readiness"
    (lambda ()
-     (pichat-backend-get-state
-      session
-      (lambda (response ready-session)
-        (when (and (eq ready-session session)
-                   (pichat--selected-model-session-current-p session))
-          (let ((expected (pichat-session-startup-model session))
-                (actual (pichat--state-model-reference response)))
-            (if (equal expected actual)
-                (pichat--selected-model-launch-call
-                 session "display"
-                 (lambda ()
-                   (setq pichat-current-session session)
-                   (force-mode-line-update)
-                   (funcall display-function session)))
-              (pichat--selected-model-launch-error
-               session "startup model verification"
-               (list :error
-                     (format "expected %s, got %s"
-                             expected (or actual "unknown"))))))))
-      (lambda (response ready-session)
-        (when (eq ready-session session)
-          (pichat--selected-model-launch-error
-           session "startup readiness" response)))))))
+     (let ((request (pichat-view-capture-request)))
+       (pichat-backend-get-state
+        session
+        (lambda (response ready-session)
+          (when (and (eq ready-session session)
+                     (pichat--selected-model-session-current-p session))
+            (let ((expected (pichat-session-startup-model session))
+                  (actual (pichat--state-model-reference response)))
+              (if (equal expected actual)
+                  (pichat--selected-model-launch-call
+                   session "display"
+                   (lambda ()
+                     (setq pichat-current-session session)
+                     (force-mode-line-update)
+                     (let ((pichat-view-request request))
+                       (pichat--deliver-session session display-function))))
+                (pichat--selected-model-launch-error
+                 session "startup model verification"
+                 (list :error
+                       (format "expected %s, got %s"
+                               expected (or actual "unknown"))))))))
+        (lambda (response ready-session)
+          (when (eq ready-session session)
+            (pichat--selected-model-launch-error
+             session "startup readiness" response))))))))
 
 ;;;###autoload
 (defun pichat-status (&optional session)

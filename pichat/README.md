@@ -33,6 +33,13 @@ a preset, model or tools, or run Pi on an SSH host, use `M-x pichat-launch`.
 
 To check that Pi starts at all, run `M-x pichat-smoke-test`.
 
+Some results take a moment: Session History, a saved session, a launched
+runtime, the model list or the saved-session picker. They open where you
+asked for them. If you have moved to another buffer or are in the minibuffer
+by then, PiChat leaves your windows alone: the echo area names the buffer that
+holds the result, and a picker waits until you return to the buffer you
+started from.
+
 ## Configuration
 
 Common options, all in the `pichat` Customize group:

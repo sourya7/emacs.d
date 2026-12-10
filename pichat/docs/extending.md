@@ -95,6 +95,10 @@ Consult's restoration of that window.
 - `pichat-session-manager-runtime-label`: the manager's label for a runtime,
   including its alias, for use in buffer pickers.
 
+A chat that becomes ready after you have left the buffer you launched or
+opened it from is created without calling these functions; the echo area
+names its buffer instead.
+
 ## Completion
 
 Minibuffer readers of PiChat objects declare a completion category, so

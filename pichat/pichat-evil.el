@@ -47,6 +47,8 @@
 (defvar pichat-artifact-result-mode-map)
 (declare-function pichat-artifact-result-share "pichat-artifact-result" ())
 (declare-function pichat-artifact-result-copy-report "pichat-artifact-result" ())
+(defvar pichat-artifact-runner-result-mode-map)
+(declare-function pichat-artifact-mermaid-download-image "pichat-artifact-mermaid" ())
 
 (defun pichat-evil-chat-next-line (&optional count)
   "Move COUNT logical lines down, treating a folded message as one line.
@@ -327,6 +329,9 @@ state to edit the draft, and use \\<pichat-chat-mode-map>\\[pichat-chat-send-inp
       (kbd "s") #'pichat-artifact-result-share
       (kbd "g y") #'pichat-artifact-result-copy-report
       (kbd "q") #'quit-window))
+  (with-eval-after-load 'pichat-artifact-runner
+    (evil-define-key* 'normal pichat-artifact-runner-result-mode-map
+      (kbd "P") #'pichat-artifact-mermaid-download-image))
   (with-eval-after-load 'pichat-artifacts-embark
     (evil-define-key* 'normal pichat-artifacts-preview-mode-map
       (kbd "q") #'quit-window)

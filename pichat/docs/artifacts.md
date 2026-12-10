@@ -101,11 +101,12 @@ exit status.
 
 ### Mermaid
 
-Mermaid renders with Docker on this machine, also for SSH runtimes. The image
-is `pichat-artifact-mermaid-image`; if it is missing, PiChat asks before
-pulling it. The daemon must be local; remote Docker contexts are refused. The
-container has no network, sees only a temporary directory, and has CPU,
-memory and size limits.
+Mermaid renders with Docker on this machine, also for SSH runtimes. The image is
+`pichat-artifact-mermaid-image`. If it is missing, the result view says so and
+waits: press `P` there, or the Download image button, to confirm and pull it;
+quit the view to discard the run. The daemon must be local; remote Docker
+contexts are refused. The container has no network, sees only a temporary
+directory, and has CPU, memory and size limits.
 
 The resulting PNG stays in Emacs's temporary directory and is shown in the
 view where images are supported. For SSH runtimes the report does not offer

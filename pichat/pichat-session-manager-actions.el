@@ -143,6 +143,8 @@ Outside the menu, return nil so the command uses the current manager row."
    ["Inspect" :if pichat-session-manager-actions--offered-p
     ("C-o" "Toggle preview" pichat-session-manager-toggle-preview
      :class pichat-session-manager-action-suffix :evil-key "z v")
+    ("i" "Full values" pichat-session-manager-show-details
+     :class pichat-session-manager-action-suffix :evil-key "g i")
     ("D" "Diagnostics (cached)" pichat-session-manager-diagnostics
      :class pichat-session-manager-action-suffix :evil-key "g D"
      :if (lambda () (pichat-session-manager-actions--offered-p 'diagnostics)))]

@@ -47,6 +47,21 @@
            (when pichat-chat-show-thinking
              (error "Buffer-local override leaked")))))))))
 
+(ert-deftest pichat-render-shared-faces-inherit-theme-faces-without-colors ()
+  "Themes style the shared faces; the faces name no colors of their own."
+  (dolist (spec '((pichat-user-block-face . hl-line)
+                  (pichat-input-block-face . hl-line)
+                  (pichat-input-bar-face . font-lock-keyword-face)
+                  (pichat-tool-label-face . font-lock-comment-face)
+                  (pichat-thinking-face . font-lock-comment-face)))
+    (let ((face (car spec)))
+      (should (facep (cdr spec)))
+      (should (eq (cdr spec) (face-attribute face :inherit nil t)))
+      (dolist (clause (face-default-spec face))
+        (should (eq t (car clause)))
+        (should-not (plist-member (cdr clause) :background))
+        (should-not (plist-member (cdr clause) :foreground))))))
+
 (ert-deftest pichat-render-canonical-fragment-respects-visibility-and-order ()
   (let* ((transcript (pichat-test--canonical-fixture-transcript))
          (context (pichat-render-context-create

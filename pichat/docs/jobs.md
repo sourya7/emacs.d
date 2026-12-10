@@ -75,8 +75,9 @@ cancellation; a `·` after a run's name marks a run without a saved job.
 - `M-x pichat-jobs-delete-run`, or **Actions → Delete run…**, deletes one
   finished run. A run that other runs refer to is deleted with its whole run
   chain: **Actions → Delete chain…**.
-- In Runs, `d` marks a run with its chain, `u` unmarks, `U` unmarks all and
-  `x` deletes the marked runs after one confirmation.
+- In Runs, `m` (or `d`, as in Dired) marks a run with its chain for
+  deletion, `u` unmarks, `U` unmarks all and `x` deletes the marked runs
+  after one confirmation. The same keys work in Evil Normal state.
   **Actions → Mark old runs…** (`M-x pichat-jobs-mark-old-runs`) marks
   completed runs older than N days; with `C-u`, every finished run.
 - After deleting, PiChat offers to remove run records' evidence files that

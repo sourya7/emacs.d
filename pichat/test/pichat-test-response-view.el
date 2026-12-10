@@ -112,6 +112,32 @@
       (should copied)
       (should described))))
 
+(ert-deftest pichat-response-view-tab-reaches-links-from-plain-text ()
+  "TAB from prose moves to the first link; RET there opens it."
+  (with-temp-buffer
+    (pichat-response-view-mode)
+    (let ((inhibit-read-only t)
+          (pichat-response-view-convert-function
+           (lambda (_)
+             (concat "<p>Intro text before any link.</p><p>See "
+                     "<a href='https://example.test/one'>One</a> and "
+                     "<a href='https://example.test/two'>Two</a>.</p>")))
+          opened)
+      (insert (pichat-response-view-render-markdown "Links" 75))
+      (goto-char (point-min))
+      (should-not (button-at (point)))
+      (cl-letf (((symbol-function 'browse-url)
+                 (lambda (url &rest _) (push url opened))))
+        (call-interactively (key-binding (kbd "TAB")))
+        (call-interactively (key-binding (kbd "RET")))
+        (call-interactively (key-binding (kbd "TAB")))
+        (call-interactively (key-binding (kbd "RET")))
+        (call-interactively (key-binding (kbd "<backtab>")))
+        (call-interactively (key-binding (kbd "RET"))))
+      (should (equal opened '("https://example.test/one"
+                              "https://example.test/two"
+                              "https://example.test/one"))))))
+
 (ert-deftest pichat-response-view-renders-reflowed-structured-html-with-faces ()
   (let ((pichat-response-view-convert-function
          #'pichat-test-response-view--html))

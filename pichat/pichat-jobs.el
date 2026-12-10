@@ -639,12 +639,15 @@ when they open."
     (define-key map (kbd "h") #'pichat-jobs-history)
     (define-key map (kbd "a") #'pichat-jobs-actions)
     (define-key map (kbd "f") #'pichat-jobs-attention)
+    (define-key map (kbd "m") #'pichat-jobs-mark)
     (define-key map (kbd "d") #'pichat-jobs-mark)
     (define-key map (kbd "u") #'pichat-jobs-unmark)
     (define-key map (kbd "U") #'pichat-jobs-unmark-all)
     (define-key map (kbd "x") #'pichat-jobs-delete-marked)
     (define-key map (kbd "g") #'revert-buffer)
     map))
+;; `d' stays as Dired's deletion flag; help shows the mark key.
+(put 'pichat-jobs-mark :advertised-binding (kbd "m"))
 (defconst pichat-jobs--buffer-name (pichat-buffer-name "Jobs")
   "Name of the Jobs and Runs list buffer.")
 
@@ -2343,11 +2346,14 @@ This stages the time only; Schedule remains a separate explicit action."
     (setq pichat-job--instructions context)
     (setf (pichat-job--composer-pending scope) (current-buffer))
     (add-hook 'kill-buffer-hook #'pichat-job--instructions-killed nil t)
-    (setq header-line-format "C-c C-c Apply to composer   C-c C-k Cancel")
     (let ((map (copy-keymap (current-local-map))))
       (define-key map (kbd "C-c C-c") #'pichat-job-instructions-apply)
       (define-key map (kbd "C-c C-k") #'pichat-job-instructions-cancel)
-      (use-local-map map))))
+      (use-local-map map))
+    (setq header-line-format
+          (substitute-command-keys
+           "\\[pichat-job-instructions-apply] Apply to composer   \
+\\[pichat-job-instructions-cancel] Cancel"))))
 
 (defun pichat-job--invalidate-capture ()
   "Drop captured settings so changing execution re-resolves preset/target."

@@ -318,6 +318,48 @@ identifier; use `pichat-session-runtime-id' for identity."
   "Return full target label for SESSION."
   (pichat-transport-label (pichat-session-transport session)))
 
+(defun pichat-session-manager--details (session)
+  "Return the full values of SESSION's manager row as one string.
+This includes the columns that a narrow window truncates or hides."
+  (let* ((count (pichat-chat-pending-user-input-count session))
+         (directory (pichat-session-owner-directory session))
+         (project (pichat-session-manager--field session "Project")))
+    (string-join
+     (delq nil
+           (list
+            (format "Name: %s" (pichat-session-manager--field session "Name"))
+            (format "Status: %s%s"
+                    (or (pichat-session-state session) 'unknown)
+                    (cond ((= count 0) "")
+                          ((= count 1) ", waiting for your input")
+                          (t (format ", waiting for your input (%d requests)"
+                                     count))))
+            (when (pichat-session-default-p session)
+              "Preferred for its project")
+            (format "Project: %s%s" project
+                    (if (and (stringp directory)
+                             (not (string-blank-p directory))
+                             (not (equal project "global")))
+                        (format " (%s)" (abbreviate-file-name directory))
+                      ""))
+            (format "Preset: %s" (pichat-session-manager--field session "Preset"))
+            (format "Target: %s" (pichat-session-manager--field session "Target"))
+            (format "Model: %s" (pichat-session-manager--field session "Model"))
+            (format "Pi session ID: %s"
+                    (pichat-session-manager--field session "Pi source ID"))
+            (format "Runtime ID: %s" (pichat-session-manager--field session "ID"))
+            (format "Backend: %s" (pichat-session-manager--field session "Backend"))
+            (format "Store: %s" (pichat-session-manager--field session "Store"))))
+     "\n")))
+
+(defun pichat-session-manager-show-details (&optional session)
+  "Show the full values of runtime SESSION's row in the echo area.
+SESSION defaults to the runtime at point.  The text also stays in the
+*Messages* buffer."
+  (interactive (pichat-session-manager--action-args 'details))
+  (message "%s" (pichat-session-manager--details
+                 (or session (pichat-session-manager-runtime-at-point)))))
+
 (defun pichat-session-manager--entry (session)
   "Return one responsive tabulated-list row for SESSION from cached state."
   (let* ((format (if (derived-mode-p 'pichat-session-manager-mode)
@@ -513,8 +555,9 @@ Construction rejection is presented by the shared view, never a runtime notice."
         (pichat-transcript-view-clear)
         (erase-buffer)
         (insert (propertize
-                 (pichat-session-manager--shorten
-                  (pichat-session-manager-runtime-label session) 40)
+                 (replace-regexp-in-string
+                  "[\n\r\t ]+" " "
+                  (pichat-session-manager-runtime-label session))
                  'face 'bold)
                 "\n")
         (insert (format "%s · %s · %s%s%s\n"
@@ -1104,6 +1147,7 @@ SESSION defaults to the runtime at point."
     (define-key map (kbd "m") #'pichat-session-manager-make-default)
     (define-key map (kbd "g") #'revert-buffer)
     (define-key map (kbd "D") #'pichat-session-manager-diagnostics)
+    (define-key map (kbd "i") #'pichat-session-manager-show-details)
     (define-key map (kbd "q") #'quit-window)
     (define-key map (kbd "?") #'describe-mode)
     map)
@@ -1117,8 +1161,9 @@ SESSION defaults to the runtime at point."
 Actions for the selected runtime.  \\[pichat-session-manager-open-chat]
 opens its chat without changing its active source.
 \\[pichat-session-manager-toggle-preview] toggles an active-branch preview
-that follows the selected row.  Killing the manager buffer does not stop
-or forget runtimes.
+that follows the selected row.  \\[pichat-session-manager-show-details]
+shows the row's full values, including columns a narrow window hides.
+Killing the manager buffer does not stop or forget runtimes.
 
 \\{pichat-session-manager-mode-map}"
   (setq-local default-directory

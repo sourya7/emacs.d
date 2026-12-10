@@ -112,6 +112,13 @@ The resulting PNG stays in Emacs's temporary directory and is shown in the
 view where images are supported. For SSH runtimes the report does not offer
 the local PNG path to Pi.
 
+After a successful render the view also shows the diagram as text, so a
+terminal Emacs gets a readable result too. A flowchart lists its links
+between node labels, such as `Start -> Ship [Yes]`. A sequence diagram
+lists its messages, notes and blocks. Statements the outline cannot read
+are shown as they are. Other diagram types have no outline; the submitted
+source at the top of the view is their text form.
+
 ### Emacs Lisp
 
 Emacs Lisp runs in this Emacs with lexical binding, in a temporary buffer in

@@ -84,6 +84,245 @@ availability check, whose outcome the waiting run reports.")
           (goto-char (point-max)) (insert "\n" text "\n")))
     (message "PiChat Mermaid: %s" text)))
 
+(defun pichat-artifact-mermaid--label (text)
+  "Return Mermaid label TEXT as one line of plain text."
+  (let ((text (string-trim text)))
+    (when (string-match "\\`\"\\(.*\\)\"\\'" text)
+      (setq text (match-string 1 text)))
+    (when (string-match "\\``\\(.*\\)`\\'" text)
+      (setq text (match-string 1 text)))
+    (string-trim
+     (replace-regexp-in-string "<br[ \t]*/?>\\|[\n\t ]+" " " text))))
+
+(defun pichat-artifact-mermaid--statements (code)
+  "Return the header and statements of Mermaid CODE.
+The value is (HEADER . STATEMENTS), without front matter, comments,
+directives and blank lines."
+  (let ((lines (mapcar #'string-trim (split-string code "\n")))
+        statements)
+    ;; Skip YAML front matter.
+    (when (equal (car lines) "---")
+      (setq lines (cdr (member "---" (cdr lines)))))
+    (dolist (line lines)
+      (unless (or (string-empty-p line) (string-prefix-p "%%" line))
+        (push line statements)))
+    (setq statements (nreverse statements))
+    (cons (car statements) (cdr statements))))
+
+(defun pichat-artifact-mermaid--flow-node (labels)
+  "Read a flowchart node at point and record its label in hash LABELS.
+Return the node ID and move past the node, or return nil."
+  (when (looking-at "[ \t]*\\([[:alnum:]_]+\\)")
+    (let ((id (match-string 1)))
+      (goto-char (match-end 0))
+      (when (looking-at "[[({>][[({/\\\\]*")
+        (let* ((open (match-string 0))
+               (close (mapconcat
+                       (lambda (char)
+                         (pcase char
+                           ((or ?/ ?\\) "[/\\\\]")
+                           (?\[ "]") (?\( ")") (?\{ "}") (?> "]")))
+                       (reverse open) ""))
+               (start (match-end 0))
+               (quoted (eq (char-after start) ?\")))
+          (goto-char start)
+          (unless (and (or (not quoted)
+                           (search-forward "\"" nil t 2))
+                       (re-search-forward close nil t))
+            (error "Unclosed node shape"))
+          (puthash id (pichat-artifact-mermaid--label
+                       (buffer-substring start (match-beginning 0)))
+                   labels)))
+      (when (looking-at ":::[[:alnum:]_-]+")
+        (goto-char (match-end 0)))
+      (unless (gethash id labels) (puthash id id labels))
+      id)))
+
+(defun pichat-artifact-mermaid--flow-group (labels)
+  "Read nodes joined by & at point, recording labels in hash LABELS.
+Return the list of node IDs, or nil."
+  (when-let* ((first (pichat-artifact-mermaid--flow-node labels)))
+    (let ((ids (list first)))
+      (while (looking-at "[ \t]*&")
+        (goto-char (match-end 0))
+        (push (or (pichat-artifact-mermaid--flow-node labels)
+                  (error "Missing node after &"))
+              ids))
+      (nreverse ids))))
+
+(defconst pichat-artifact-mermaid--flow-link
+  (concat
+   "[ \t]*\\(?:"
+   ;; A -- text --> B
+   "\\(?:--\\|==\\|-\\.\\)[ \t]+\\([^|\n]*?\\)[ \t]+"
+   "\\(--+[->ox]?\\|==+[=>ox]?\\|\\.+-[->]?\\)"
+   "\\|"
+   ;; A --> B and A -->|text| B
+   "\\(<?[ox]?\\(?:--+\\|==+\\|-\\.+-\\)[->ox]?\\|~~~+\\)"
+   "\\(?:[ \t]*|\\([^|\n]*\\)|\\)?"
+   "\\)")
+  "Regexp matching a flowchart link and its optional text.")
+
+(defun pichat-artifact-mermaid--split (line)
+  "Split flowchart LINE at semicolons outside double quotes."
+  (let ((start 0) (quoted nil) parts)
+    (dotimes (i (length line))
+      (pcase (aref line i)
+        (?\" (setq quoted (not quoted)))
+        (?\; (unless quoted
+               (push (substring line start i) parts)
+               (setq start (1+ i))))))
+    (push (substring line start) parts)
+    (delete "" (mapcar #'string-trim (nreverse parts)))))
+
+(defun pichat-artifact-mermaid--flow-statement (statement labels)
+  "Parse flowchart STATEMENT, recording node labels in hash LABELS.
+Return (NODES . EDGES), where an edge is (FROM SYMBOL TO TEXT).  Signal
+an error when STATEMENT is not a node or link statement."
+  (with-temp-buffer
+    (insert statement)
+    (goto-char (point-min))
+    (let* ((left (or (pichat-artifact-mermaid--flow-group labels)
+                     (error "No node")))
+           (nodes (copy-sequence left))
+           edges)
+      (while (looking-at pichat-artifact-mermaid--flow-link)
+        (let* ((arrow (or (match-string 2) (match-string 3)))
+               (text (or (match-string 1) (match-string 4)))
+               (directed (string-match-p "[>ox]\\'" arrow))
+               (symbol (cond ((and directed (string-prefix-p "<" arrow)) "<->")
+                             (directed "->")
+                             (t "--")))
+               (right (progn
+                        (goto-char (match-end 0))
+                        (or (pichat-artifact-mermaid--flow-group labels)
+                            (error "No target")))))
+          (dolist (from left)
+            (dolist (to right)
+              (push (list from symbol to
+                          (and text (pichat-artifact-mermaid--label text)))
+                    edges)))
+          (setq nodes (append nodes right)
+                left right)))
+      (skip-chars-forward " \t")
+      (unless (eobp) (error "Trailing text"))
+      (cons nodes (nreverse edges)))))
+
+(defun pichat-artifact-mermaid--flow-outline (statements)
+  "Return outline lines for flowchart STATEMENTS."
+  (let ((labels (make-hash-table :test #'equal))
+        (linked (make-hash-table :test #'equal))
+        nodes edges other)
+    (dolist (statement (mapcan #'pichat-artifact-mermaid--split statements))
+      (cond
+       ((string-match (concat "\\`subgraph[ \t]+\\(?:[[:alnum:]_]+[ \t]*"
+                              "\\[\\(.*\\)\\]\\|\\(.+\\)\\)\\'")
+                      statement)
+        (push (format "Group: %s"
+                      (pichat-artifact-mermaid--label
+                       (or (match-string 1 statement)
+                           (match-string 2 statement))))
+              other))
+       ((string-match-p
+         (concat "\\`\\(?:end\\|classDef\\|class\\|style\\|linkStyle\\|"
+                 "click\\|direction\\|accTitle\\|accDescr\\)\\_>")
+         statement))
+       (t
+        (condition-case nil
+            (pcase-let ((`(,new-nodes . ,new-edges)
+                         (pichat-artifact-mermaid--flow-statement
+                          statement labels)))
+              (dolist (id new-nodes) (cl-pushnew id nodes :test #'equal))
+              (dolist (edge new-edges)
+                (puthash (nth 0 edge) t linked)
+                (puthash (nth 2 edge) t linked)
+                (push edge edges)))
+          (error (push (format "Not outlined: %s" statement) other))))))
+    (append
+     (mapcar (pcase-lambda (`(,from ,symbol ,to ,text))
+               (format "%s %s %s%s" (gethash from labels) symbol
+                       (gethash to labels)
+                       (if (and text (not (string-empty-p text)))
+                           (format " [%s]" text) "")))
+             (nreverse edges))
+     (delq nil (mapcar (lambda (id)
+                         (unless (gethash id linked)
+                           (format "%s (no links)" (gethash id labels))))
+                       (nreverse nodes)))
+     (nreverse other))))
+
+(defun pichat-artifact-mermaid--sequence-outline (statements)
+  "Return outline lines for sequence diagram STATEMENTS."
+  (let ((names (make-hash-table :test #'equal))
+        (depth 0)
+        lines)
+    (cl-flet ((name (id) (let ((id (string-trim id)))
+                           (gethash id names id)))
+              (add (depth text)
+                (push (concat (make-string (* 2 (max 0 depth)) ?\s) text) lines))
+              (heading (keyword text)
+                (if (string-empty-p text) keyword
+                  (format "%s: %s" keyword
+                          (pichat-artifact-mermaid--label text)))))
+      (dolist (statement statements)
+        (cond
+         ((string-match "\\`\\(?:participant\\|actor\\)[ \t]+\\(.+?\\)\\(?:[ \t]+as[ \t]+\\(.+\\)\\)?\\'"
+                        statement)
+          (when (match-string 2 statement)
+            (puthash (match-string 1 statement)
+                     (pichat-artifact-mermaid--label (match-string 2 statement))
+                     names)))
+         ((string-match "\\`\\(?:autonumber\\|activate\\|deactivate\\|destroy\\|create\\)\\_>"
+                        statement))
+         ((string-match (concat "\\`\\(loop\\|alt\\|opt\\|par\\|critical\\|"
+                                "break\\|rect\\|box\\)\\_>[ \t]*\\(.*\\)")
+                        statement)
+          (add depth (heading (match-string 1 statement) (match-string 2 statement)))
+          (cl-incf depth))
+         ((string-match "\\`\\(else\\|and\\|option\\)\\_>[ \t]*\\(.*\\)" statement)
+          (add (1- depth)
+               (heading (match-string 1 statement) (match-string 2 statement))))
+         ((string-match "\\`end\\'" statement)
+          (cl-decf depth))
+         ((string-match "\\`[Nn]ote[ \t]+\\(left of\\|right of\\|over\\)[ \t]+\\([^:]+\\):[ \t]*\\(.*\\)\\'"
+                        statement)
+          (pcase-let ((`(,place ,ids ,text)
+                       (mapcar (lambda (n) (match-string n statement)) '(1 2 3))))
+            (add depth (format "Note %s %s: %s" place
+                               (mapconcat #'name (split-string ids ",") ", ")
+                               (pichat-artifact-mermaid--label text)))))
+         ((string-match (concat "\\`\\([^-<>:]+?\\)[ \t]*"
+                                "\\(<<--?>>\\|--?>>\\|--?>\\|--?x\\|--?)\\)"
+                                "[ \t]*[-+]?\\([^:]+?\\)[ \t]*:[ \t]*\\(.*\\)\\'")
+                        statement)
+          (pcase-let ((`(,from ,arrow ,to ,text)
+                       (mapcar (lambda (n) (match-string n statement)) '(1 2 3 4))))
+            (add depth (format "%s %s %s: %s" (name from)
+                               (if (string-prefix-p "--" arrow) "-->" "->")
+                               (name to) (pichat-artifact-mermaid--label text)))))
+         (t (add depth (format "Not outlined: %s" statement))))))
+    (nreverse lines)))
+
+(defun pichat-artifact-mermaid-outline (code)
+  "Return a plain-text outline of Mermaid CODE, or nil.
+Flowcharts list their links between node labels; sequence diagrams list
+their messages, notes and blocks.  Other diagram types return nil.
+Statements the outline cannot read are listed as they are.  The outline
+needs no renderer, so it also serves where images cannot be shown."
+  (pcase-let* ((`(,header . ,statements)
+                (pichat-artifact-mermaid--statements (or code "")))
+               (type (and header (car (split-string header))))
+               (lines (pcase type
+                        ((or "graph" "flowchart")
+                         (pichat-artifact-mermaid--flow-outline statements))
+                        ("sequenceDiagram"
+                         (pichat-artifact-mermaid--sequence-outline statements)))))
+    (when (and type (member type '("graph" "flowchart" "sequenceDiagram")))
+      (concat (format "Diagram as text (%s):\n" type)
+              (if lines
+                  (mapconcat (lambda (line) (concat "  " line)) lines "\n")
+                "  (empty)")))))
+
 (defun pichat-artifact-mermaid--collect (job)
   "Retain JOB's validated local output; remove an unsuccessful publication."
   (let ((output (expand-file-name "output.png"
@@ -103,15 +342,20 @@ availability check, whose outcome the waiting run reports.")
                 committed t)
           (pichat-artifact-mermaid--note job (format "PNG (retained locally): %s" retained))
           (condition-case err
-              (when (display-images-p)
-                (let ((inhibit-read-only t))
-                  (goto-char (point-max))
-                  (insert-image (create-image retained 'png nil
-                                              :max-width 900 :max-height 900)
-                                "[PNG diagram]")
-                  (insert "\n")))
+              (if (display-images-p)
+                  (let ((inhibit-read-only t))
+                    (goto-char (point-max))
+                    (insert-image (create-image retained 'png nil
+                                                :max-width 900 :max-height 900)
+                                  "[PNG diagram]")
+                    (insert "\n"))
+                (pichat-artifact-mermaid--note
+                 job "This Emacs cannot show images; read the diagram as text below."))
             (error (pichat-artifact-mermaid--note
-                    job (format "PNG preview unavailable: %s" (error-message-string err))))))
+                    job (format "PNG preview unavailable: %s" (error-message-string err)))))
+          (pichat-artifact-mermaid--note
+           job (or (pichat-artifact-mermaid-outline pichat-artifact-runner--code)
+                   "No text outline for this diagram type; the submitted source above is its text form.")))
       (when (and retained (not committed)) (delete-file retained)))))
 
 (defun pichat-artifact-mermaid--cleanup (job)

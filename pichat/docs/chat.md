@@ -29,7 +29,13 @@ accumulated requests, not context.
 
 The mode line shows the model and thinking level as `MODEL.THINKING`, the
 runtime state and queue counts. Click the model to change it, or the
-thinking suffix (such as `.H`) to cycle levels.
+thinking suffix (such as `.H`) to cycle levels; `C-c C-m` and `C-c C-t`
+do the same from the keyboard.
+
+`C-c ?` (**Actions → Status details**) shows in the echo area what the
+header and mode line shorten or keep in tooltips: the full working
+directory, status, model, thinking levels, context use, the `usage`
+status and every header segment. The text also stays in `*Messages*`.
 
 ## Sending
 
@@ -55,7 +61,7 @@ thinking suffix (such as `.H`) to cycle levels.
   `M-x pichat-chat-set-steering-mode` and `pichat-chat-set-follow-up-mode`
   choose how Pi delivers queued messages.
 - In the compose buffer, `C-c C-c` puts the text back in the prompt without
-  sending and `C-c C-k` discards it.
+  sending and `C-c C-k` discards it. Its header line names both keys.
 - `M-x pichat-chat-set-thinking-level` picks a thinking level the model
   supports.
 - `C-c C-n` asks for confirmation only for an ephemeral runtime or while a
@@ -104,6 +110,9 @@ or exit Emacs. Nothing held is ever sent to a different Pi session.
 
 ## Reading the transcript
 
+- **Your messages** and the prompt start each line with a `▌` bar. Their
+  background comes from `pichat-user-block-face` and
+  `pichat-input-block-face`, which inherit the theme's `hl-line` face.
 - **Your messages** fold after five lines; `RET`, `TAB` or a click toggles
   them, and `w` (Evil `g y`) copies the full text. Skill invocations show as
   a `▶ [skill] name` header that expands the same way.
@@ -161,6 +170,7 @@ or the latest one: prose only, without thinking or tools.
 | `g`                     | render again at the current width         |
 | `t`                     | go to the response in the chat            |
 | `w`                     | copy the response's Markdown source       |
+| `TAB`/`S-TAB`           | next / previous link, from anywhere       |
 | `RET`/`w`/`?` on a link | open, copy or describe it                 |
 | `q`                     | close                                     |
 
@@ -185,9 +195,9 @@ preview never stops a runtime.
 
 `C-c C-a` opens a menu for the chat: compose or recover a draft, pick a Pi
 command, jump to a turn, Session History, switch saved session, repaint,
-export and diagnostics. It acts on the chat it was opened from. If that chat
-loads another Pi session or its process is replaced, the menu refuses; open it
-again.
+export, status details and diagnostics. It acts on the chat it was opened
+from. If that chat loads another Pi session or its process is replaced, the
+menu refuses; open it again.
 
 ## References to code
 

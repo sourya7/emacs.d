@@ -431,6 +431,7 @@ Markup characters remain visible; this is fontification only."
     (define-key map (kbd "C-c C-.") #'pichat-chat-jump-to-active-item)
     (define-key map (kbd "C-c C-,") #'pichat-chat-open-compose-buffer)
     (define-key map (kbd "C-c C-h") #'pichat-chat-view-response)
+    (define-key map (kbd "C-c ?") #'pichat-chat-show-details)
     (define-key map (kbd "M-<up>") #'pichat-chat-history-previous)
     (define-key map (kbd "M-<down>") #'pichat-chat-history-next)
     (define-key map [remap move-beginning-of-line]
@@ -1274,19 +1275,23 @@ performs no acquisition and updates inactive windows showing the chat too."
                              ""))))
         (propertize display 'help-echo help 'face face)))))
 
+(defun pichat-chat--state-indicator (state)
+  "Return (INDICATOR LABEL FACE) for Pi session STATE."
+  (pcase state
+    ('starting '("◌" "starting" warning))
+    ('idle '("○" "idle" success))
+    ('running '("▶" "running" mode-line-emphasis))
+    ('compacting '("⇥" "compacting" warning))
+    ('retrying '("↻" "retrying" warning))
+    ('stopped '("■" "stopped" shadow))
+    ('error '("✕" "error" error))
+    ('not-connected '("⊘" "not connected" shadow))
+    (_ '("?" "unknown" warning))))
+
 (defun pichat-chat--mode-line-state-control (state)
   "Return compact mode-line indicator for Pi session STATE."
-  (pcase-let* ((`(,indicator ,label ,face)
-                (pcase state
-                  ('starting '("◌" "starting" warning))
-                  ('idle '("○" "idle" success))
-                  ('running '("▶" "running" mode-line-emphasis))
-                  ('compacting '("⇥" "compacting" warning))
-                  ('retrying '("↻" "retrying" warning))
-                  ('stopped '("■" "stopped" shadow))
-                  ('error '("✕" "error" error))
-                  ('not-connected '("⊘" "not connected" shadow))
-                  (_ '("?" "unknown" warning)))))
+  (pcase-let ((`(,indicator ,label ,face)
+               (pichat-chat--state-indicator state)))
     (propertize indicator
                 'face face
                 'help-echo (format "Pi status: %s" label))))
@@ -1564,6 +1569,78 @@ straightforward to exercise without synthesizing mouse input."
                        (format "W:%d" widgets))))
          "  "))
     (pichat-chat--mode-line-state-control 'not-connected)))
+
+(defun pichat-chat--details (session window)
+  "Return the full header and mode-line values of SESSION as one string.
+WINDOW is the window whose header segments are shown."
+  (let* ((usage (pichat-chat--format-context-usage session))
+         (status (and (hash-table-p pichat-chat--extension-statuses)
+                      (gethash "usage" pichat-chat--extension-statuses)))
+         (name (pichat-session-name session))
+         (title pichat-chat--extension-title)
+         (q-steer (car pichat-chat--queue-counts))
+         (q-follow (cdr pichat-chat--queue-counts))
+         (widgets (if (hash-table-p pichat-chat--extension-widgets)
+                      (hash-table-count pichat-chat--extension-widgets)
+                    0))
+         (thinking
+          (pcase (pichat-chat--thinking-control-state session)
+            ('available
+             (format "%s (available: %s)"
+                     (or (pichat-session-thinking-level session) "unknown")
+                     (string-join (pichat-chat--model-thinking-levels
+                                   (pichat-session-model session))
+                                  ", ")))
+            ('error "Pi rejected the last thinking-level request")
+            ('disabled "not supported by this model")
+            ('unsupported nil)
+            (_ "unknown until the model state is known"))))
+    (string-join
+     (delq nil
+           (append
+            (list
+             (format "Directory: %s" (or (pichat-session-runtime-cwd session)
+                                         (pichat-session-cwd session) "?"))
+             (format "Status: %s"
+                     (nth 1 (pichat-chat--state-indicator
+                             (or (pichat-session-state session) 'unknown))))
+             (format "Model: %s" (pichat-session-model-label session))
+             (and thinking (format "Thinking: %s" thinking))
+             (and (pichat-session-preset-name session)
+                  (format "Preset: %s" (pichat-session-preset-name session)))
+             (and (stringp name) (not (string-empty-p name))
+                  (format "Session name: %s" name))
+             (and (stringp title) (not (string-empty-p title))
+                  (format "Extension title: %s" title))
+             (if usage
+                 (or (get-text-property 0 'help-echo usage) usage)
+               "Context usage: unavailable")
+             (and status (format "Usage status: %s" status))
+             (unless (and (zerop q-steer) (zerop q-follow))
+               (format "Queued: %d steering, %d follow-up" q-steer q-follow))
+             (unless (zerop pichat-chat--pending-ui-count)
+               (format "Waiting extension requests: %d"
+                       pichat-chat--pending-ui-count))
+             (unless (zerop widgets)
+               (format "Extension widgets: %d" widgets)))
+            (mapcar (lambda (segment)
+                      (format "%s: %s" (plist-get segment :id)
+                              (plist-get segment :text)))
+                    (pichat-chat--header-segments session window))))
+     "\n")))
+
+(defun pichat-chat-show-details ()
+  "Show the full values behind this chat's header and mode line.
+The echo area lists the working directory, status, model, thinking
+level, context usage, extension status and header segments without
+the shortening a narrow window applies.  The text also stays in the
+*Messages* buffer."
+  (interactive)
+  (unless pichat-chat-session
+    (user-error "This chat has no runtime"))
+  (message "%s" (pichat-chat--details
+                 pichat-chat-session
+                 (or (get-buffer-window nil t) (selected-window)))))
 
 (defun pichat-chat--prompt-live-p ()
   "Return non-nil when the buffer already has a current prompt."

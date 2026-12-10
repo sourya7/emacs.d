@@ -212,6 +212,60 @@
       (when retained (delete-file retained))
       (delete-directory workspace t))))
 
+(ert-deftest pichat-mermaid-terminal-result-shows-the-diagram-as-text ()
+  "Without image support, the result view outlines the rendered diagram."
+  (let* ((workspace (make-temp-file "pichat-mermaid-test-" t))
+         (job (pichat-artifact-mermaid--job-create :workspace workspace))
+         retained)
+    (unwind-protect
+        (with-temp-buffer
+          (setq-local pichat-artifact-runner--code
+                      "graph TD\n  A[Start] --> B{Ready?}\n  B -->|Yes| C[Ship]\n")
+          (setf (pichat-artifact-mermaid--job-buffer job) (current-buffer))
+          (pichat-test-mermaid--png (expand-file-name "output.png" workspace))
+          (cl-letf (((symbol-function 'display-images-p) (lambda () nil)))
+            (pichat-artifact-mermaid--collect job))
+          (setq retained pichat-artifact-runner--artifact-file)
+          (should-not (text-property-not-all (point-min) (point-max) 'display nil))
+          (should (string-match-p "cannot show images" (buffer-string)))
+          (should (string-match-p
+                   (regexp-quote (concat "Diagram as text (graph):\n"
+                                         "  Start -> Ready?\n"
+                                         "  Ready? -> Ship [Yes]\n"))
+                   (buffer-string))))
+      (when retained (delete-file retained))
+      (delete-directory workspace t))))
+
+(ert-deftest pichat-mermaid-outline-covers-flowcharts-and-sequences ()
+  (should (equal (pichat-artifact-mermaid-outline
+                  (concat "---\ntitle: T\n---\n%% comment\nflowchart LR\n"
+                          "  A((Begin)) & B --> C[\"Done; really\"]\n"
+                          "  C -. later .-> A; D[Alone]\n"
+                          "  E <--> F --- G\n"
+                          "  style A fill:#fff\n  subgraph s [Stage one]\n  end\n"
+                          "  H[unclosed --> A\n"))
+                 (concat "Diagram as text (flowchart):\n"
+                         "  Begin -> Done; really\n"
+                         "  B -> Done; really\n"
+                         "  Done; really -> Begin [later]\n"
+                         "  E <-> F\n"
+                         "  F -- G\n"
+                         "  Alone (no links)\n"
+                         "  Group: Stage one\n"
+                         "  Not outlined: H[unclosed --> A")))
+  (should (equal (pichat-artifact-mermaid-outline
+                  (concat "sequenceDiagram\n  participant A as Alice\n"
+                          "  A->>B: Hello\n  loop Every minute\n"
+                          "    B-->>A: Fine\n  end\n  Note over A,B: Done\n"
+                          "  activate A\n  A-xB: Bye\n"))
+                 (concat "Diagram as text (sequenceDiagram):\n"
+                         "  Alice -> B: Hello\n"
+                         "  loop: Every minute\n"
+                         "    B --> Alice: Fine\n"
+                         "  Note over Alice, B: Done\n"
+                         "  Alice -> B: Bye")))
+  (should-not (pichat-artifact-mermaid-outline "pie title Pets\n  \"Dogs\" : 3\n")))
+
 (defun pichat-test-mermaid--wait (predicate)
   "Wait at most 90 seconds for PREDICATE, pumping asynchronous processes."
   (let ((deadline (+ (float-time) 90)))

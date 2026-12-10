@@ -536,5 +536,51 @@
                                              pichat-chat--input-start)))))))
         (when (buffer-live-p buffer) (kill-buffer buffer))))))
 
+(ert-deftest pichat-chat-show-details-gives-full-header-and-mode-line-values ()
+  "At 30 columns the header and mode line shorten; the details do not."
+  (pichat-test-with-unit-session (session)
+    (with-temp-buffer
+      (pichat-chat-mode)
+      (setq-local pichat-chat-session session)
+      (let ((path "/runtime/a/very/long/project/with/a/deep/directory/")
+            (name (concat "A session name longer than the thirty-two "
+                          "characters the mode line keeps"))
+            messages)
+        (setf (pichat-session-runtime-cwd session) path
+              (pichat-session-name session) name
+              (pichat-session-state session) 'idle
+              (pichat-session-model session)
+              '(:provider "test" :id "reasoner" :reasoning t)
+              (pichat-session-thinking-level session) "high"
+              (pichat-session-context-usage session)
+              '(:tokens 84000 :contextWindow 272000 :percent 31))
+        (puthash "usage" "codex 5h 82% left, week 59% left"
+                 pichat-chat--extension-statuses)
+        (setq-local pichat-chat-header-functions
+                    (list (lambda (_s _w)
+                            '(:id quota :text "Plan left 62% until Monday"
+                              :compact "P:62%"))))
+        (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 30))
+                  ((symbol-function 'pichat-session-alive-p) (lambda (_) t)))
+          (let ((header (pichat-chat--header-text session (selected-window)))
+                (mode-line (pichat-chat--mode-line-status)))
+            (should-not (string-match-p (regexp-quote path) header))
+            (should-not (string-match-p (regexp-quote name) mode-line)))
+          (should (eq (key-binding (kbd "C-c ?")) #'pichat-chat-show-details))
+          (cl-letf (((symbol-function 'message)
+                     (lambda (format &rest args)
+                       (push (apply #'format format args) messages))))
+            (call-interactively (key-binding (kbd "C-c ?")))))
+        (let ((text (car messages)))
+          (dolist (line (list (concat "Directory: " path)
+                              "Status: idle"
+                              "Model: test/reasoner"
+                              "Thinking: high (available: "
+                              (concat "Session name: " name)
+                              "Context usage: 84k of 272k tokens (31.0%)"
+                              "Usage status: codex 5h 82% left, week 59% left"
+                              "quota: Plan left 62% until Monday"))
+            (should (string-match-p (concat "^" (regexp-quote line)) text))))))))
+
 (provide 'pichat-test-chat-controls)
 ;;; pichat-test-chat-controls.el ends here

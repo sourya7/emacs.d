@@ -224,6 +224,7 @@
                        ("g d" . pichat-session-manager-forget)
                        ("g m" . pichat-session-manager-make-default)
                        ("g D" . pichat-session-manager-diagnostics)
+                       ("g i" . pichat-session-manager-show-details)
                        ("r" . pichat-session-manager-name)))
               (should (eq (key-binding (kbd (car binding))) (cdr binding))))
             (should (eq (key-binding (kbd "C-o")) #'evil-jump-backward)))
@@ -259,6 +260,11 @@
                         #'pichat-response-view-next))
             (should (eq (key-binding (kbd "[r"))
                         #'pichat-response-view-previous))
+            ;; The first link is reachable from anywhere in the view.
+            (dolist (key '("TAB" "<tab>"))
+              (should (eq (key-binding (kbd key)) #'forward-button)))
+            (dolist (key '("<backtab>" "S-TAB"))
+              (should (eq (key-binding (kbd key)) #'backward-button)))
             (should (eq (key-binding (kbd "n")) #'evil-search-next))
             (should (eq (key-binding (kbd "N")) #'evil-search-previous)))
           (with-temp-buffer
@@ -316,7 +322,9 @@
               (should (eq (key-binding (kbd "g a")) #'pichat-jobs-actions))
               (should (eq (key-binding (kbd "a")) #'evil-append))
               (should (eq (key-binding (kbd "f")) #'evil-find-char))
-              (dolist (binding '(("d" . pichat-jobs-mark) ("u" . pichat-jobs-unmark)
+              ;; The mark keys match ordinary Jobs, with Dired's d flag.
+              (dolist (binding '(("m" . pichat-jobs-mark) ("d" . pichat-jobs-mark)
+                                 ("u" . pichat-jobs-unmark)
                                  ("U" . pichat-jobs-unmark-all) ("x" . pichat-jobs-delete-marked)))
                 (should (eq (key-binding (kbd (car binding))) (cdr binding))))
               (call-interactively (key-binding (kbd "g f")))

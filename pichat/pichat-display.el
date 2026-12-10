@@ -7,6 +7,9 @@
 
 ;;; Code:
 
+;; Defines the `hl-line' face that the block faces inherit.
+(require 'hl-line)
+
 (defvar pichat-chat-collapse-tools-by-default t
   "Obsolete, ignored legacy setting; use `pichat-chat-tool-default-display'.")
 (make-obsolete-variable 'pichat-chat-collapse-tools-by-default
@@ -66,21 +69,17 @@ When nil, thinking blocks are omitted from the chat transcript."
   :group 'pichat)
 
 (defface pichat-user-block-face
-  '((((class color) (min-colors 88) (background light))
-     :inherit default :background "gray92" :extend t)
-    (((class color) (min-colors 88) (background dark))
-     :inherit default :background "gray18" :extend t)
-    (t :inherit highlight :extend t))
-  "Face for submitted PiChat user message blocks."
+  '((t :inherit hl-line :extend t))
+  "Face for submitted PiChat user message blocks.
+It inherits the theme's `hl-line' background; the bar before each line
+marks the block without color."
   :group 'pichat)
 
 (defface pichat-input-block-face
-  '((((class color) (min-colors 88) (background light))
-     :inherit default :background "gray95" :extend t)
-    (((class color) (min-colors 88) (background dark))
-     :inherit default :background "gray15" :extend t)
-    (t :inherit highlight :extend t))
-  "Face for the live PiChat input area."
+  '((t :inherit hl-line :extend t))
+  "Face for the live PiChat input area.
+It inherits the theme's `hl-line' background; the bar before the prompt
+marks the input area without color."
   :group 'pichat)
 
 (defface pichat-input-bar-face

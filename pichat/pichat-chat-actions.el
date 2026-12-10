@@ -97,6 +97,12 @@ COMMAND retains responsibility for its own prompts, capabilities and async work.
   (interactive (list (pichat-chat-actions--read-target)))
   (pichat-chat-actions--invoke target #'pichat-show-diagnostics))
 
+(defun pichat-chat-actions-details (target)
+  "Show header and mode-line details of TARGET.
+TARGET comes from `pichat-chat-actions-target'."
+  (interactive (list (pichat-chat-actions--read-target)))
+  (pichat-chat-actions--invoke target #'pichat-chat-show-details))
+
 (defun pichat-chat-actions--heading ()
   "Name the chat targeted by Actions."
   (let ((buffer (pichat-chat-draft-target-buffer
@@ -120,6 +126,7 @@ COMMAND retains responsibility for its own prompts, capabilities and async work.
    ["Transcript"
     ("r" "Fetch and repaint" pichat-chat-actions-repaint)
     ("e" "Export Markdown" pichat-chat-actions-export)
+    ("s" "Status details" pichat-chat-actions-details)
     ("D" "Diagnostics (cached)" pichat-chat-actions-diagnostics)]]
   (interactive)
   (transient-setup 'pichat-chat-actions nil nil

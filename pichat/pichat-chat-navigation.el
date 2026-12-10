@@ -126,9 +126,14 @@ no hash-table ordering affects the result."
 
 \\<pichat-chat-compose-mode-map>\\[pichat-chat-compose-apply] returns the
 text to the chat without sending it.  \\[pichat-chat-compose-cancel]
-discards the compose edits.
+discards the compose edits.  The header line names both keys.
 
-\\{pichat-chat-compose-mode-map}")
+\\{pichat-chat-compose-mode-map}"
+  (setq-local header-line-format
+              (substitute-command-keys
+               "\\<pichat-chat-compose-mode-map>\
+\\[pichat-chat-compose-apply] return to chat without sending   \
+\\[pichat-chat-compose-cancel] discard edits")))
 
 (defun pichat-chat-navigation--compose-buffer (target token)
   "Return an existing compose buffer associated with TARGET and TOKEN."

@@ -244,6 +244,7 @@ state to edit the draft, and use \\<pichat-chat-mode-map>\\[pichat-chat-send-inp
     (kbd "g d") #'pichat-session-manager-forget
     (kbd "g m") #'pichat-session-manager-make-default
     (kbd "g D") #'pichat-session-manager-diagnostics
+    (kbd "g i") #'pichat-session-manager-show-details
     (kbd "r") #'pichat-session-manager-name)
   (evil-define-key* 'normal pichat-session-manager-preview-mode-map
     (kbd "z e") #'pichat-session-manager-preview-toggle-expand
@@ -272,7 +273,12 @@ state to edit the draft, and use \\<pichat-chat-mode-map>\\[pichat-chat-send-inp
   (evil-define-key* 'normal pichat-response-view-mode-map
     (kbd "g r") #'revert-buffer
     (kbd "]r") #'pichat-response-view-next
-    (kbd "[r") #'pichat-response-view-previous)
+    (kbd "[r") #'pichat-response-view-previous
+    (kbd "TAB") #'forward-button
+    (kbd "<tab>") #'forward-button
+    (kbd "<backtab>") #'backward-button
+    (kbd "S-TAB") #'backward-button
+    (kbd "S-<tab>") #'backward-button)
   (with-eval-after-load 'pichat-jobs
     (evil-set-initial-state 'pichat-jobs-mode 'normal)
     (evil-define-key* 'normal pichat-jobs-mode-map
@@ -289,6 +295,7 @@ state to edit the draft, and use \\<pichat-chat-mode-map>\\[pichat-chat-send-inp
       (kbd "g h") #'pichat-jobs-history
       (kbd "g a") #'pichat-jobs-actions
       (kbd "g f") #'pichat-jobs-attention
+      (kbd "m") #'pichat-jobs-mark
       (kbd "d") #'pichat-jobs-mark
       (kbd "u") #'pichat-jobs-unmark
       (kbd "U") #'pichat-jobs-unmark-all

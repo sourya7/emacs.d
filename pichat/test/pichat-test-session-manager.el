@@ -505,6 +505,55 @@
           (should (equal "a-very-long-runtime-status!" (get-text-property 0 'help-echo status)))
           (should (equal (pichat-session-name session) (get-text-property 0 'help-echo name))))))))
 
+(ert-deftest pichat-session-manager-details-show-truncated-and-hidden-values ()
+  "At 24 columns, i shows every column of the row in full."
+  (pichat-test-with-clean-state
+    (let* ((name (concat "A runtime name that is much longer than the forty "
+                         "cells the Name column allows"))
+           (session (pichat-session-make
+                     :id "0123456789abcdef-source"
+                     :name name :state 'running
+                     :model '(:provider "test" :id "a-long-model-identifier")
+                     :preset-name 'coding
+                     :owner-scope-key "project|local|/work/parser/"
+                     :owner-directory "/work/parser/"))
+           messages)
+      (pichat-register-session session)
+      (with-temp-buffer
+        (cl-letf (((symbol-function 'pichat-session-manager--display-width)
+                   (lambda () 24))
+                  ((symbol-function 'pichat-chat-pending-user-input-count)
+                   (lambda (_) 2))
+                  ((symbol-function 'message)
+                   (lambda (format &rest args)
+                     (push (apply #'format format args) messages))))
+          (pichat-session-manager-mode)
+          (revert-buffer nil t)
+          (goto-char (point-min))
+          (should-not (assoc "Model" (append tabulated-list-format nil)))
+          (should-not (string-match-p (regexp-quote name) (buffer-string)))
+          (should (eq (key-binding (kbd "i"))
+                      #'pichat-session-manager-show-details))
+          (call-interactively (key-binding (kbd "i")))))
+      (let ((text (car messages)))
+        (dolist (line (list (concat "Name: " name)
+                            "Status: running, waiting for your input (2 requests)"
+                            "Project: parser (/work/parser/)"
+                            "Preset: coding"
+                            "Model: test/a-long-model-identifier"
+                            "Pi session ID: 0123456789abcdef-source"
+                            "Backend: pi"))
+          (should (string-match-p (concat "^" (regexp-quote line) "$") text))))
+      ;; The preview names the runtime without the row's truncation.
+      (with-temp-buffer
+        (pichat-session-manager-mode)
+        (pichat-session-manager--render-preview session nil)
+        (unwind-protect
+            (with-current-buffer pichat-session-manager-preview-buffer-name
+              (should (string-prefix-p (concat name "\n") (buffer-string))))
+          (when-let* ((buffer (get-buffer pichat-session-manager-preview-buffer-name)))
+            (kill-buffer buffer)))))))
+
 (ert-deftest pichat-session-manager-width-excludes-hidden-frames-across-terminals ()
   (with-temp-buffer
     (cl-letf (((symbol-function 'get-buffer-window-list)

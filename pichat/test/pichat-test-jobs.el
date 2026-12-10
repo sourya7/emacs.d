@@ -5241,13 +5241,15 @@ With AGE (days), backdate the run's finish time."
       (pichat-jobs)
       (should-error (pichat-jobs-mark) :type 'user-error)
       (pichat-jobs-toggle)
-      (dolist (binding '(("d" . pichat-jobs-mark) ("u" . pichat-jobs-unmark)
+      ;; m is the standard mark key; d remains Dired's deletion flag.
+      (dolist (binding '(("m" . pichat-jobs-mark) ("d" . pichat-jobs-mark)
+                         ("u" . pichat-jobs-unmark)
                          ("U" . pichat-jobs-unmark-all) ("x" . pichat-jobs-delete-marked)))
         (should (eq (key-binding (kbd (car binding))) (cdr binding))))
       ;; The mode documentation shows keys, not unsubstituted command names.
       (let ((doc (substitute-command-keys (documentation 'pichat-jobs-mode))))
         (should-not (string-match-p (regexp-quote "[pichat-jobs-") doc))
-        (should (string-match-p "^In Runs, d marks a run" doc)))
+        (should (string-match-p "^In Runs, m marks a run" doc)))
       (should-error (pichat-jobs-delete-marked) :type 'user-error)
       ;; A chain with an unfinished run cannot be marked.
       (pichat-jobs--select w1)

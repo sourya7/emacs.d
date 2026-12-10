@@ -459,6 +459,9 @@ Leave the current snapshot untouched on a boundary or failure."
     (define-key map (kbd "p") #'pichat-response-view-previous)
     (define-key map (kbd "t") #'pichat-response-view-return-to-origin)
     (define-key map (kbd "w") #'pichat-response-view-copy-markdown)
+    (define-key map (kbd "TAB") #'forward-button)
+    (define-key map (kbd "<backtab>") #'backward-button)
+    (define-key map (kbd "S-TAB") #'backward-button)
     map)
   "Keymap for `pichat-response-view-mode'.")
 
@@ -467,7 +470,8 @@ Leave the current snapshot untouched on a boundary or failure."
   "Read a rendered view of one settled assistant response.
 
 \\<pichat-response-view-mode-map>\\[revert-buffer] refreshes the response
-from its chat.
+from its chat.  \\[forward-button] and \\[backward-button] move to the
+next and previous link from anywhere in the view; on a link, RET opens it.
 
 \\{pichat-response-view-mode-map}"
   (setq-local revert-buffer-function

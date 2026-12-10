@@ -330,6 +330,24 @@
       (when (buffer-live-p compose) (kill-buffer compose))
       (when (buffer-live-p target) (kill-buffer target)))))
 
+(ert-deftest pichat-compose-header-names-finish-and-abort-keys ()
+  (let ((target (generate-new-buffer " *pichat-compose-header-target*"))
+        compose)
+    (unwind-protect
+        (progn
+          (setq compose (pichat-chat-navigation-open-compose
+                         target #'ignore "draft" 0))
+          (with-current-buffer compose
+            (should (equal header-line-format
+                           (concat "C-c C-c return to chat without sending   "
+                                   "C-c C-k discard edits")))
+            (should (<= (string-width header-line-format) 80))
+            (should (eq (key-binding (kbd "C-c C-c")) #'pichat-chat-compose-apply))
+            (should (eq (key-binding (kbd "C-c C-k"))
+                        #'pichat-chat-compose-cancel))))
+      (when (buffer-live-p compose) (kill-buffer compose))
+      (when (buffer-live-p target) (kill-buffer target)))))
+
 (ert-deftest pichat-compose-apply-trims-replaces-transfers-point-and-closes ()
   (let ((target (generate-new-buffer " *pichat-compose-apply-target*"))
         compose received received-point)

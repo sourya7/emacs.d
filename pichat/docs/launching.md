@@ -116,6 +116,7 @@ for your input.
 | `RET` | open the runtime's chat                          |
 | `a`   | open the Actions menu (Evil `g a`)               |
 | `C-o` | toggle a preview of recent messages (Evil `z v`) |
+| `i`   | show the row's full values (Evil `g i`)          |
 | `n`   | start an independent runtime in a recent project |
 | `N`   | start one in the selected runtime's scope        |
 | `+`   | open the launcher                                |
@@ -134,6 +135,9 @@ Press `C-g` to leave Actions without quitting the list.
 - `k` asks first for an ephemeral runtime or a running turn.
 - Unnamed runtimes get a two-word alias, such as `calm fox`, for this Emacs
   session. It is never saved as a Pi session name.
+- Narrow windows shorten cells and hide columns. `i` shows every column of
+  the row in full in the echo area, and the text stays in `*Messages*`.
+  The preview's first line is the full name.
 - In the preview, `e` toggles between a side window and a full window, `g`
   refreshes and `q` closes. To restore the layout from before expansion,
   press `e` again before quitting. `pichat-session-manager-preview-max-entries`

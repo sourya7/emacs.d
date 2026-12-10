@@ -81,6 +81,12 @@ identity, markers, callbacks) down explicitly.
   functions, capability checks and scope identity, without Pi RPC.
   `pichat-backend-pi.el` delegates to the RPC layer. Pi-only controls are
   rejected by capability checks before side effects.
+- **Public hooks** (`pichat-hooks.el`): runtime lifecycle hooks and the
+  dispatcher every public hook runs through, which reports and skips a
+  failing function; no PiChat dependencies. The RPC layer runs the runtime
+  hooks; the registry, chat, diagnostics and Jobs define and run their own.
+  The event bus (`pichat-events.el`) is how modules subscribe to one
+  runtime's RPC events; the hooks are the documented events for others.
 - **Chat orchestration** (`pichat-chat.el`): the mode and event handling. It
   consumes the presentation modules below; they never require it or mutate
   its state implicitly. It owns source-scoped presentation tables and the

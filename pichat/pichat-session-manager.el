@@ -51,7 +51,7 @@
 (declare-function pichat--scope-for-directory "pichat"
                   (&optional directory force-global target-id))
 
-(defvar pichat-session-registry-changed-hook)
+(defvar pichat-runtime-registry-changed-functions)
 (defvar pichat-global-directory)
 
 (defgroup pichat-session-manager nil
@@ -851,7 +851,7 @@ Press e to toggle expansion, g to refresh, or q to quit the window."
               (when (buffer-live-p buffer)
                 (with-current-buffer buffer
                   (pichat-session-manager--schedule-refresh)))))
-      (add-hook 'pichat-session-registry-changed-hook
+      (add-hook 'pichat-runtime-registry-changed-functions
                 pichat-session-manager--registry-handler))))
 
 (defun pichat-session-manager--remove-handlers ()
@@ -864,7 +864,7 @@ Press e to toggle expansion, g to refresh, or q to quit the window."
     (remove-hook 'window-state-change-functions pichat-session-manager--window-handler)
     (setq pichat-session-manager--window-handler nil))
   (when pichat-session-manager--registry-handler
-    (remove-hook 'pichat-session-registry-changed-hook
+    (remove-hook 'pichat-runtime-registry-changed-functions
                  pichat-session-manager--registry-handler)
     (setq pichat-session-manager--registry-handler nil))
   (when (timerp pichat-session-manager--refresh-timer)

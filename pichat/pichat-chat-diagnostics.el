@@ -24,9 +24,14 @@
 (require 'pichat-diagnostics-report)
 
 (defvar pichat-diagnostics-section-functions nil
-  "Functions taking a runtime and returning cached diagnostic sections.
-Each section is (TITLE . RECORDS).  Providers must reject stale sources and
-must not fetch data or mutate their collectors.")
+  "Abnormal hook that adds sections to a runtime's diagnostics report.
+Each function receives the runtime and returns a list of sections.  A
+section is (TITLE . RECORDS), where a record is a string or a plist made
+by `pichat-diagnostic-create'.  The report shows the sections of every
+function in order.  Functions run when the report is built: return
+cached data for the runtime's current Pi session only, without fetching
+data or changing it.  A failing function adds a section that names it
+instead of its own.")
 
 (defgroup pichat-diagnostics nil
   "Transport diagnostics and setup guidance for PiChat."
@@ -606,11 +611,24 @@ never replaced by the snapshot time.  Raw record fields are not printed."
 (defun pichat-chat-diagnostics-sections (session)
   "Return SESSION's cached diagnostic sections as (TITLE . RECORDS).
 Use retained state only: no RPC, process launch or filesystem checks."
-  (cons (cons "Runtime / transport"
-              (reverse (copy-sequence (pichat-session-diagnostics session))))
-        (apply #'append
-               (mapcar (lambda (provider) (funcall provider session))
-                       pichat-diagnostics-section-functions))))
+  (let (sections)
+    (run-hook-wrapped
+     'pichat-diagnostics-section-functions
+     (lambda (provider)
+       (push (condition-case err
+                 (funcall provider session)
+               (error
+                (list (list "Diagnostics provider failed"
+                            (pichat-diagnostic-create
+                             :domain 'diagnostics :category 'provider-failed
+                             :severity 'error
+                             :summary (format "%S: %s" provider
+                                              (error-message-string err)))))))
+             sections)
+       nil))
+    (cons (cons "Runtime / transport"
+                (reverse (copy-sequence (pichat-session-diagnostics session))))
+          (apply #'append (nreverse sections)))))
 
 ;;;###autoload
 (defun pichat-show-diagnostics (&optional session)

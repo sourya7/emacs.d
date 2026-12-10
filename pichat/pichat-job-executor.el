@@ -11,6 +11,7 @@
 (require 'pichat-chat)
 (require 'pichat-process-lifetime)
 (require 'pichat-job-conversation)
+(require 'pichat-hooks)
 
 (declare-function pichat-session-by-runtime-id "pichat" (runtime-id))
 (declare-function pichat-forget-session "pichat" (session))
@@ -61,7 +62,9 @@ Running work and user interaction have no implicit timeout."
   ;; Run chains started from a chat, keyed by root run ID; memory only.
   (chains (make-hash-table :test #'equal))
   ;; Per chat runtime: (USER-INPUT-GENERATION . RUNS STARTED SINCE); memory only.
-  (chat-run-counts (make-hash-table :test #'eq :weakness 'key)))
+  (chat-run-counts (make-hash-table :test #'eq :weakness 'key))
+  ;; IDs of finished runs already reported; memory only.
+  (finished-runs (make-hash-table :test #'equal)))
 (cl-defstruct (pichat-job-execution (:constructor pichat-job-execution--create))
   executor id token session process generation source handlers timer watch
   submitted accepted started settled settlement cancelling cleanup retired failure
@@ -69,20 +72,34 @@ Running work and user interaction have no implicit timeout."
 (defvar-local pichat-job-executor--buffer-execution nil)
 (defvar pichat-job-executor--input-owner nil
   "Dynamic execution ownership; never supplied by stored instructions.")
-(defvar pichat-job-executor-changed-hook nil
-  "Hook called with an executor after a durable change.  UI handlers read caches.")
+(defvar pichat-job-executor-changed-functions nil
+  "Abnormal hook run after a change to jobs, job runs or their execution.
+Each function receives the executor.  Read the store and the executor's
+caches; do not change them.  Return values are ignored, and a failing
+function is reported and skipped.")
+(defvar pichat-job-run-finished-functions nil
+  "Abnormal hook run once when a job run finishes.
+Each function receives a copy of the job run record, a plist whose
+:state is \"finished\" and whose :id, :job-id, :result, :reason and
+:summary describe the run.  Finished includes cancelled and failed runs.
+An uncertain job run finishes only when the user releases it.  The hook
+runs after the change is saved, before the executor's changed hook.
+Return values are ignored, and a failing function is reported and
+skipped.")
 (defvar pichat-job-executor-chain-finished-functions nil
   "Abnormal hook run once per finish of a run chain started from a chat.
 Each function is called with the executor, the chain's entry (see
 `pichat-job-executor-chain-remember') and the chain (see `pichat-job-chain').
 The entry's :lost is non-nil when the starting chat can no longer receive a
 notice; its :chat is then nil.  A chain finishes again after a Repeat or
-Continue from Jobs adds a run to it.  Errors are reported, not propagated.")
+Continue from Jobs adds a run to it.  Return values are ignored, and a
+failing function is reported and skipped.")
 (defvar pichat-job-executor-chain-forgotten-functions nil
   "Abnormal hook run when a remembered chain's entry is forgotten.
 Each function is called with the executor and the entry, after the entry is
 removed because its root run was deleted; it releases what the entry's
-delivery still holds.  Errors are reported, not propagated.")
+delivery still holds.  Return values are ignored, and a failing function
+is reported and skipped.")
 
 (defun pichat-job-executor-open (store)
   "Own STORE for execution and explicitly reconcile interrupted work.
@@ -91,6 +108,8 @@ Do not call while another executor owns STORE.  No queued work is replayed."
   (let ((executor (pichat-job-executor--create
                    :store store :contexts (make-hash-table :test #'equal)
                    :schedules (make-hash-table :test #'equal))))
+    ;; Runs that finished before this executor are not reported.
+    (pichat-job-executor--finished-check executor t)
     (pichat-job-executor-schedule-refresh executor)
     executor))
 
@@ -157,10 +176,8 @@ forgotten, and a chat that is gone is dropped, keeping why."
           (if (not (and chain (equal root (plist-get chain :root))))
               (progn
                 (remhash root table)
-                (dolist (function pichat-job-executor-chain-forgotten-functions)
-                  (condition-case err (funcall function executor entry)
-                    (error (message "PiChat chain cleanup failed: %s"
-                                    (error-message-string err))))))
+                (pichat-hooks-run 'pichat-job-executor-chain-forgotten-functions
+                                  executor entry))
             (when-let* ((chat (plist-get entry :chat))
                         (lost (pichat-job-conversation-address-lost chat)))
               (setf (plist-get entry :chat) nil
@@ -172,19 +189,39 @@ forgotten, and a chat that is gone is dropped, keeping why."
                   (unless (equal finish (plist-get entry :finished))
                     ;; Mark first: a function may cause nested changes.
                     (setf (plist-get entry :finished) finish)
-                    (dolist (function pichat-job-executor-chain-finished-functions)
-                      (condition-case err (funcall function executor entry chain)
-                        (error (message "PiChat chain notification failed: %s"
-                                        (error-message-string err)))))))))))))))
+                    (pichat-hooks-run 'pichat-job-executor-chain-finished-functions
+                                      executor entry chain)))))))))))
+
+(defun pichat-job-executor--finished-check (executor &optional quiet)
+  "Report each run of EXECUTOR's store that finished since the last check.
+Record the finished run IDs; with QUIET, record them without reporting.
+Runs deleted since the last check are dropped from the record."
+  (let* ((store (pichat-job-executor-store executor))
+         (known (pichat-job-executor-finished-runs executor))
+         (current (make-hash-table :test #'equal))
+         new)
+    (seq-doseq (run (plist-get (pichat-job-store-data store) :runs))
+      (when (equal (plist-get run :state) "finished")
+        (let ((id (plist-get run :id)))
+          (puthash id t current)
+          (unless (gethash id known) (push id new)))))
+    ;; Record first: a function may cause nested changes.
+    (setf (pichat-job-executor-finished-runs executor) current)
+    (unless quiet
+      (dolist (id (nreverse new))
+        ;; A function may already have deleted a later run.
+        (when-let* ((run (condition-case nil (pichat-job-record store 'runs id)
+                           (pichat-job-error nil))))
+          (pichat-hooks-run 'pichat-job-run-finished-functions run))))))
 
 (defun pichat-job-executor--changed (executor)
   "Notify cached consumers of EXECUTOR.
-First report remembered run chains that finished."
+First report job runs and remembered run chains that finished."
+  (condition-case err (pichat-job-executor--finished-check executor)
+    (error (message "PiChat job run check failed: %s" (error-message-string err))))
   (condition-case err (pichat-job-executor--chains-check executor)
     (error (message "PiChat chain check failed: %s" (error-message-string err))))
-  (dolist (handler pichat-job-executor-changed-hook)
-    (condition-case err (funcall handler executor)
-      (error (message "PiChat Jobs view update failed: %s" (error-message-string err))))))
+  (pichat-hooks-run 'pichat-job-executor-changed-functions executor))
 
 (defun pichat-job-executor-schedule-stop (executor)
   "Retire EXECUTOR's timing callbacks without cancelling runs or saved rules."

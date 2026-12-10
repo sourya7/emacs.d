@@ -68,7 +68,7 @@
              (reentered nil)
              ;; Hooks run during Run now: the timer is already retired, and
              ;; neither its callback nor a second Run now can submit again.
-             (pichat-job-executor-changed-hook
+             (pichat-job-executor-changed-functions
               (list (lambda (_executor)
                       (unless reentered
                         (setq reentered t)

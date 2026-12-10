@@ -13,6 +13,7 @@
 (require 'subr-x)
 (require 'pichat-session)
 (require 'pichat-events)
+(require 'pichat-hooks)
 (require 'imenu)
 (require 'pichat-rpc)
 (require 'pichat-backend)
@@ -144,8 +145,13 @@ from final newlines or redisplay edge cases."
   "Non-nil while PiChat is programmatically editing the chat buffer.")
 
 (defvar pichat-chat-source-reset-hook nil
-  "Hook run in the owning chat after its source generation is reset.
-Discard source-specific presentation and stale actions from this hook.")
+  "Normal hook run in a chat buffer when it drops the previous Pi session.
+It runs when the runtime starts loading another Pi session, or when the
+runtime reports a different Pi session without such a request, before
+the chat requests the new transcript.  Discard what you derived from the
+previous Pi session here, such as cached data, overlays or pending
+actions.  Add functions buffer-locally to affect only that chat.  A
+failing function is reported and skipped.")
 
 (defvar-local pichat-chat--handlers nil
   "Session event handlers installed by this chat buffer.")
@@ -757,7 +763,7 @@ When DEFER-SYNC is non-nil, wait for a subsequent authoritative state reply."
         pichat-chat--canonical-activity-blocks (make-hash-table :test #'equal)
         pichat-chat--live-activity-blocks (make-hash-table :test #'equal))
   (pichat-chat--reset-source-presentation)
-  (run-hooks 'pichat-chat-source-reset-hook)
+  (pichat-hooks-run 'pichat-chat-source-reset-hook)
   (unless defer-sync
     (pichat-chat--request-sync t)))
 

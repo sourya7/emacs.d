@@ -136,6 +136,59 @@ input and `savehist-mode` saves it across sessions: `pichat-model-history`,
 instead. Fixed choices (queue modes, thinking levels, timing units,
 approval answers) and confirmations have neither a category nor a history.
 
+## Hooks
+
+Hooks for events in runtimes, chats and Jobs. Hooks ending in `-functions`
+pass the arguments listed below; return values are ignored. A function
+that signals an error is reported in the echo area and skipped, so it never
+stops PiChat or the other functions.
+
+- `pichat-runtime-started-functions` `(RUNTIME)`: a runtime's Pi process
+  started; it may not accept input yet.
+- `pichat-runtime-stopped-functions` `(RUNTIME REASON)`: the process
+  stopped or failed to start. REASON is `stopped` when PiChat stopped it,
+  `error` when it exited on its own. Reconfiguration runs both hooks, as it
+  restarts the process.
+- `pichat-runtime-source-changed-functions` `(RUNTIME PREVIOUS-ID)`: the
+  runtime loaded another Pi session, whose ID and file the runtime now
+  holds (`pichat-session-id`, `pichat-session-session-file`). PREVIOUS-ID
+  is nil for the first Pi session after the runtime starts.
+- `pichat-runtime-registry-changed-functions` `(CHANGE RUNTIME)`: a runtime
+  was retained (`added`) or forgotten (`removed`), became or stopped being
+  the preferred runtime (`default-changed`), or changed its name, model or
+  other cached details (`updated`).
+- `pichat-runtime-forgotten-functions` `(RUNTIME)`: a runtime left the
+  runtime manager.
+- `pichat-chat-source-reset-hook`: runs in a chat buffer when it drops the
+  previous Pi session's transcript. Add functions buffer-locally to discard
+  what you derived from that Pi session in one chat.
+- `pichat-job-run-finished-functions` `(RUN)`: a job run finished; RUN is a
+  copy of its record (`:id`, `:job-id`, `:result`, `:reason`, `:summary`).
+  Cancelled and failed runs finish too; an uncertain job run finishes when
+  you release it.
+- `pichat-job-executor-changed-functions` `(EXECUTOR)`: jobs, job runs or
+  their execution changed.
+- `pichat-job-executor-chain-finished-functions` `(EXECUTOR ENTRY CHAIN)`
+  and `pichat-job-executor-chain-forgotten-functions` `(EXECUTOR ENTRY)`:
+  a run chain started from a chat finished, or its entry was dropped
+  because its first run was deleted. They deliver the chain finish
+  notification.
+- `pichat-diagnostics-section-functions` `(RUNTIME)`: return extra sections
+  for the diagnostics report, as a list of `(TITLE . RECORDS)`. Every
+  function contributes; one that fails shows as a "Diagnostics provider
+  failed" section. Return cached data only: the functions run while the
+  report is built.
+- `pichat-chat-header-functions`: see Header segments above.
+
+For example, to note in the echo area when a job run finishes:
+
+```elisp
+(add-hook 'pichat-job-run-finished-functions
+          (lambda (run)
+            (message "Job run %s: %s" (plist-get run :id)
+                     (plist-get run :result))))
+```
+
 ## Project commands
 
 PiChat keeps no project registry of its own. To add it to `project.el`:

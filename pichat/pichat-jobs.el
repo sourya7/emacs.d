@@ -607,7 +607,7 @@ Keeps files not named by a digest and files modified in the last hour."
         (cond ((derived-mode-p 'pichat-jobs-mode) (pichat-jobs-refresh))
               ((and pichat-jobs--detail (derived-mode-p 'pichat-view-mode))
                (pichat-jobs--render-detail)))))))
-(add-hook 'pichat-job-executor-changed-hook #'pichat-jobs--changed)
+(add-hook 'pichat-job-executor-changed-functions #'pichat-jobs--changed)
 
 (defvar pichat-jobs-mode-map
   (let ((map (make-sparse-keymap)))

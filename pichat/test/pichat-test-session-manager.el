@@ -1372,7 +1372,7 @@
                   (pichat-session-by-runtime-id
                    (pichat-session-runtime-id session))))
       (should-not (memq registry-handler
-                        pichat-session-registry-changed-hook))
+                        pichat-runtime-registry-changed-functions))
       (dolist (pair event-handlers)
         (should-not (memq (cdr pair)
                           (gethash (car pair) pichat--global-handlers)))))))

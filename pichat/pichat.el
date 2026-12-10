@@ -16,6 +16,7 @@
 (require 'pichat-session)
 (require 'pichat-backend)
 (require 'pichat-events)
+(require 'pichat-hooks)
 (require 'pichat-path)
 (require 'pichat-buffer-name)
 (require 'pichat-completion)
@@ -77,10 +78,21 @@
 (defvar pichat--source-reservations (make-hash-table :test #'equal)
   "Transport-qualified saved files reserved by in-progress independent opens.")
 
-(defvar pichat-session-registry-changed-hook nil
-  "Hook run after the runtime session registry changes.
-Each function receives a change symbol and the affected session.  Change is one
-of `added', `removed', `default-changed', or `updated'.")
+(defvar pichat-runtime-registry-changed-functions nil
+  "Abnormal hook run after the set of retained runtimes changes.
+Each function receives the change and the runtime.  The change is
+`added' (the runtime is retained), `removed' (it is forgotten),
+`default-changed' (it became or stopped being its owner scope's
+preferred runtime) or `updated' (its name, model or other cached
+presentation changed).  The registry is already updated.  Return values
+are ignored, and a failing function is reported and skipped.")
+
+(defvar pichat-runtime-forgotten-functions nil
+  "Abnormal hook run after a runtime is forgotten.
+Each function receives the runtime, which has left the runtime manager
+and `pichat-session-list' and no longer is preferred.  It runs after the
+registry hook's `removed' change.  Return values are ignored, and a
+failing function is reported and skipped.")
 
 (defvar pichat--manual-session-counter 0
   "Counter used to name explicitly started PiChat sessions.")
@@ -142,7 +154,7 @@ identifier or a transport.  FORCE-GLOBAL skips project scope lookup."
 
 (defun pichat--notify-registry-change (change session)
   "Notify registry observers that CHANGE affected SESSION."
-  (run-hook-with-args 'pichat-session-registry-changed-hook change session))
+  (pichat-hooks-run 'pichat-runtime-registry-changed-functions change session))
 
 (defun pichat-register-session (session &optional scope)
   "Retain runtime SESSION in the all-session registry.
@@ -277,6 +289,7 @@ never prevents restoration, but a later choice in SESSION's scope does."
         (when (eq session pichat-current-session)
           (setq pichat-current-session nil))
         (pichat--notify-registry-change 'removed session)
+        (pichat-hooks-run 'pichat-runtime-forgotten-functions session)
         t))))
 
 (defun pichat--unregister-session (session)

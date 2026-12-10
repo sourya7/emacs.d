@@ -3405,7 +3405,7 @@
         (pichat-job-executor-schedule-change executor job (list :kind "once" :start due))
         (pichat-job-executor-schedule-enable executor job t)
         (let* ((expected (plist-get (pichat-job-record store 'jobs job) :schedule))
-               (pichat-job-executor-changed-hook
+               (pichat-job-executor-changed-functions
                 (list (lambda (_executor)
                         (should (memq callback cancelled))
                         (should-not (gethash job (pichat-job-executor-schedules executor)))

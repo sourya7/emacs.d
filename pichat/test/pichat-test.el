@@ -46,6 +46,7 @@
 (require 'pichat-test-chat-input)
 (require 'pichat-test-chat-completion)
 (require 'pichat-test-completion)
+(require 'pichat-test-hooks)
 (require 'pichat-test-commands)
 (require 'pichat-test-chat-tools)
 (require 'pichat-test-chat-activity)

@@ -14,6 +14,7 @@
 (require 'pichat-presets)
 (require 'pichat-tool-selection)
 (require 'pichat-events)
+(require 'pichat-hooks)
 (require 'pichat-path)
 (require 'pichat-transport)
 (require 'pichat-pi-environment)
@@ -579,6 +580,7 @@ A local startup failure retains a diagnostic."
               (pichat-tool-runtime-begin session))
             (pichat-emit session 'session-started
                          :command argv :program program :args args)
+            (pichat-hooks-run 'pichat-runtime-started-functions session)
             ;; Keep queuing during replay: a consumer can yield and deliver
             ;; more stdout, which must follow the already received chunks.
             (while early-output
@@ -617,6 +619,7 @@ A local startup failure retains a diagnostic."
          (pichat-emit session 'error
                       :message (plist-get diagnostic :summary)
                       :diagnostic diagnostic)
+         (pichat-hooks-run 'pichat-runtime-stopped-functions session 'error)
          (pichat-emit session 'session-ended
                       :reason 'error :diagnostic diagnostic))
        (when (eq (car condition) 'quit) (signal (car condition) (cdr condition)))))
@@ -638,9 +641,16 @@ A local startup failure retains a diagnostic."
            (pichat-session-transport session)
            (lambda () (when (process-live-p proc) (delete-process proc))))
         (unless (eq (pichat-session-state session) 'error)
-          (setf (pichat-session-state session) 'stopped)
-          (pichat-emit session 'session-ended :reason 'stopped)))
+          (pichat-rpc--note-stopped session)))
+    (pichat-rpc--note-stopped session)))
+
+(defun pichat-rpc--note-stopped (session)
+  "Mark SESSION stopped when it has no live process, and announce it.
+The public stopped hook runs only when SESSION had not stopped or failed."
+  (let ((already (memq (pichat-session-state session) '(stopped error))))
     (setf (pichat-session-state session) 'stopped)
+    (unless already
+      (pichat-hooks-run 'pichat-runtime-stopped-functions session 'stopped))
     (pichat-emit session 'session-ended :reason 'stopped)))
 
 (defun pichat-rpc--buffer-string (buffer &optional limit)
@@ -709,6 +719,10 @@ When LIMIT is non-nil, copy at most LIMIT leading characters."
             (when (pichat-rpc--current-process-p session process)
               (when (pichat-session-rpc-startup-control session)
                 (pichat-tool-runtime-dispose session))
+              ;; Before the internal event: its handlers may already start
+              ;; a replacement process.
+              (pichat-hooks-run 'pichat-runtime-stopped-functions
+                                session reason)
               (pichat-emit session 'session-ended
                            :reason reason :event (string-trim event)
                            :diagnostic diagnostic))))))
@@ -994,9 +1008,13 @@ must not update public state or become conversation/prompt acceptance events."
         (pcase (or (plist-get response :command)
                    (pichat-rpc--pending-command pending))
           ("get_state"
-           (pichat-session-apply-rpc-state session (plist-get response :data))
-           (pichat-emit session 'session-state-changed
-                        :state (plist-get response :data)))
+           (let ((previous (pichat-session-id session)))
+             (pichat-session-apply-rpc-state session (plist-get response :data))
+             (pichat-emit session 'session-state-changed
+                          :state (plist-get response :data))
+             (unless (equal previous (pichat-session-id session))
+               (pichat-hooks-run 'pichat-runtime-source-changed-functions
+                                 session previous))))
           ("get_session_stats"
            (pichat-session-apply-rpc-stats session (plist-get response :data)))))
       (when (and (pichat-rpc--dispatch-current-p session) pending)

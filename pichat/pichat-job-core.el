@@ -35,6 +35,8 @@
   "Maximum characters of run input supplied when starting a run.")
 (defconst pichat-job-input-prompt-max-length 200
   "Maximum characters of a definition's run input prompt.")
+(defconst pichat-job-label-max-length 60
+  "Maximum characters of a job run's task label.")
 
 (defun pichat-job--fail (format-string &rest arguments)
   "Signal a job error using FORMAT-STRING and ARGUMENTS."
@@ -164,6 +166,17 @@ A declared prompt requires nonblank INPUT; undeclared jobs reject it."
      ((and input (string-match-p "\0" input))
       (pichat-job--fail "Run input cannot contain NUL characters"))
      (t input))))
+
+(defun pichat-job-label-check (label)
+  "Return LABEL, a job run's short task label, or signal why it is unacceptable.
+A label is one nonblank line of at most `pichat-job-label-max-length'
+characters without control characters."
+  (unless (and (pichat-job--text-p label)
+               (<= (length label) pichat-job-label-max-length)
+               (not (string-match-p "[[:cntrl:]]" label)))
+    (pichat-job--fail "Task label must be one nonblank line of at most %d characters"
+                      pichat-job-label-max-length))
+  label)
 
 (defun pichat-job--validate-spec (spec)
   "Validate a captured prompt job SPEC without resolving external settings."
@@ -370,6 +383,9 @@ A declared prompt requires nonblank INPUT; undeclared jobs reject it."
                          (not (member (plist-get (plist-get record :trigger) :kind)
                                       '("lifecycle" "once" "interval" "conversation-once"))))
               (pichat-job--fail "Invalid run input")))
+          ;; Added without a version bump: older builds load and preserve it.
+          (when-let* ((label (plist-member record :label)))
+            (pichat-job-label-check (cadr label)))
           (dolist (key '(:queued-at :started-at :finished-at :resolved-at))
             (when (and (plist-get record key)
                        (not (pichat-job--text-p (plist-get record key))))
@@ -973,9 +989,11 @@ context already reviewed by the caller."
 (defun pichat-job-enqueue-options (store options)
   "Persist a run in STORE using named submission OPTIONS, without executing.
 OPTIONS accepts :spec, :job-id, :repeat-of, :continue-of, :guidance, :capture
-and :queue-limit, with the semantics of `pichat-job-enqueue', and :input, the
-run input text.  A job whose definition declares input requires it; Repeat and
-Continue work copy the earlier run's input unless :input is given.  Repeat and
+and :queue-limit, with the semantics of `pichat-job-enqueue', :input, the
+run input text, and :label, a short task label that lists show instead of
+the job name (see `pichat-job-label-check').  A job whose definition
+declares input requires it; Repeat and Continue work copy the earlier run's
+input and label unless :input or :label is given.  Repeat and
 Continue work of a follow-up keep its envelope (:event) and take no input.
 Legacy manual submission delegates here; lifecycle dispatch uses the same data
 constructor inside its originating transition's atomic transaction."
@@ -1004,6 +1022,7 @@ constructor inside its originating transition's atomic transaction."
          ;; Envelope of a follow-up being repeated or continued.
          (inherited nil)
          (input nil)
+         (label (plist-get options :label))
          (runs (plist-get data :runs))
          (limit (or (plist-get options :queue-limit) 20)))
     (unless (and (integerp limit) (> limit 0))
@@ -1029,7 +1048,8 @@ constructor inside its originating transition's atomic transaction."
           (pichat-job--fail "Previous run must stop and uncertainty must be resolved first"))
         (setq job-id (plist-get origin :job-id)
               spec (or spec original)
-              inherited (plist-get origin :event))
+              inherited (plist-get origin :event)
+              label (or label (plist-get origin :label)))
         (when inherited
           (when (plist-get options :input)
             (pichat-job--fail "A follow-up run takes no run input"))
@@ -1091,6 +1111,8 @@ constructor inside its originating transition's atomic transaction."
         (setf (plist-get run :event) (pichat-job--copy (or event inherited))))
       (when input
         (setf (plist-get run :input) (copy-sequence input)))
+      (when label
+        (setf (plist-get run :label) (copy-sequence (pichat-job-label-check label))))
       (when (and (not lifecycle) (plist-get spec :after-job-id))
         (let* ((id (plist-get spec :after-job-id))
                (handler (pichat-job--find data :jobs id)))

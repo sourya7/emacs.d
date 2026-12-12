@@ -44,28 +44,64 @@ prompt cannot be scheduled. Input is text, not permission.
 
 ## The Jobs list
 
-`M-x pichat-jobs` shows saved jobs; `TAB` switches to the history of runs.
+`M-x pichat-jobs` opens the list in one of three views. `TAB` shows the
+next one and `S-TAB` the previous one:
 
-| Key   | Does                                     |
-|-------|------------------------------------------|
-| `RET` | open the report                          |
-| `C-o` | toggle a preview of the report           |
-| `+`   | write a new job                          |
-| `r`   | run the job                              |
-| `e`   | edit the job                             |
-| `h`   | show the job's runs                      |
-| `i`   | list authored job files                  |
-| `a`   | open Actions for the row                 |
-| `f`   | show only rows that need input or review |
-| `g`   | redraw                                   |
-| `q`   | quit the list window                     |
+- **Current** lists what needs you first, then running runs, then waiting
+  ones in queue order, then up to 10 recent results. A selected or marked
+  row stays while its run exists, even past that limit. Jobs opens here.
+- **Runs** lists every job run, newest first.
+- **Jobs** lists saved jobs with their latest run.
+
+Jobs reopens in the view you chose last. `pichat-jobs-initial-view` sets
+the view for the first time.
+
+| Key   | Does                                         |
+|-------|----------------------------------------------|
+| `RET` | open the report                              |
+| `C-o` | toggle a preview of the report               |
+| `b`   | go to what the run waits for or its question |
+| `+`   | write a new job                              |
+| `r`   | run the job                                  |
+| `e`   | edit the job                                 |
+| `h`   | show the job's runs                          |
+| `i`   | list authored job files                      |
+| `a`   | open Actions for the row                     |
+| `f`   | show only runs that need attention now       |
+| `g`   | redraw                                       |
+| `q`   | quit the list window                         |
 
 Under Evil Normal state the same commands are on `g` keys: `g x` runs, `g e`
-edits, `g h`, `g a`, `g f`, `g c` new, `g r` redraws and `z v` previews.
+edits, `g b`, `g h`, `g a`, `g f`, `g c` new, `g r` redraws and `z v`
+previews.
 
-The mode line shows active and maximum runs, the number needing attention and
-any filter. Results use faces for success, failure, attention and
-cancellation; a `·` after a run's name marks a run without a saved job.
+The mode line names the view and the next one, and shows the number needing
+attention, active and maximum runs and any filter. Results use faces for
+success, failure, attention and cancellation; a `·` after a run's name
+marks a run without a saved job. A run started with a task label (see
+`label` in [Emacs tools](./emacs-tools.md)) shows the label instead of the
+job name. Run input never appears in the list.
+
+### What needs attention
+
+A status starting with `!` needs you now:
+
+- **Needs input**: the run asks a question in its chat. `b` opens the chat;
+  the list keeps its row.
+- **Needs inspection**: see [Uncertain runs](#uncertain-runs).
+- **Failed**, **Needs review**, or a follow-up that did not start, while it
+  is recent (`pichat-jobs-recent-days`) and no later run of the same job, no
+  Repeat and no Continue work replaced it. Older or replaced ones stay in
+  Runs without `!`.
+
+Under `f`, a selected or marked run stays listed after it stops needing
+you, for example once you answer its question, until you change the view
+or filter. It loses its `!` and leaves the count.
+
+A waiting run says why: **Waiting: run limit** when every slot is taken,
+**Waiting: same job** when an earlier run of its job goes first. `b` moves to
+that run, or to the first active run for the run limit, and says what it
+waits for. When the list does not show that run, `b` opens its report.
 
 ### Deleting
 

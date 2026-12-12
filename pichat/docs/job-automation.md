@@ -43,6 +43,8 @@ A worker job and a reviewer job can take turns, one run at a time:
 3. A reviewer that wants changes calls `pichat_job_run_now` on the worker's
    job ID with input that adds its findings. The new worker run again has
    the reviewer as its after-run job. A satisfied reviewer reports and stops.
+   A short `label` (such as the plan and task) names the run in Jobs
+   instead of the job name.
 
 Keep progress in the work itself (files, checkpoints), so any run can be
 resumed by starting a new one with the same input.

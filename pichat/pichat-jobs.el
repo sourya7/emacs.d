@@ -26,6 +26,30 @@ May contain instructions, resolved prompts and process arguments.  Do not put
 credentials in job instructions/arguments.  Environment and installed extensions
 are not frozen.  Use only one owning Emacs per file."
   :type 'file :group 'pichat-jobs)
+
+(defcustom pichat-jobs-initial-view 'current
+  "View that Jobs shows when its list opens for the first time.
+`current' lists job runs that need you, then active and waiting runs,
+then recent results; `jobs' lists saved jobs; `runs' lists every job run.
+After you switch views, Jobs reopens in the view you chose last."
+  :type '(choice (const :tag "Current work" current)
+                 (const :tag "Saved jobs" jobs)
+                 (const :tag "All runs" runs))
+  :group 'pichat-jobs)
+
+(defcustom pichat-jobs-recent-days 7
+  "Days for which a finished job run counts as recent.
+Current lists recent results, and a failed or review-needing run older
+than this no longer needs attention.  So does one that a later run of the
+same job, a Repeat or a Continue work replaced."
+  :type 'natnum :group 'pichat-jobs)
+
+(defconst pichat-jobs--recent-limit 10
+  "Maximum recent results listed in Current.")
+(defvar pichat-jobs--last-view nil
+  "View the Jobs list showed last in this Emacs: `current', `jobs' or `runs'.")
+(defvar pichat-jobs--superseded nil
+  "Table of replaced run IDs while a list renders, else nil.")
 (defvar pichat-jobs--executor nil)
 (defvar pichat-jobs--owned-store nil
   "Store retained before explicit executor initialization (for definition import).")
@@ -36,6 +60,11 @@ are not frozen.  Use only one owning Emacs per file."
 (defvar-local pichat-jobs--section nil)
 (defvar-local pichat-jobs--selection nil)
 (defvar-local pichat-jobs--attention-only nil)
+(defvar-local pichat-jobs--current nil
+  "Non-nil when Runs shows only current work: the Current view.")
+(defvar-local pichat-jobs--shown nil
+  "View and attention filter this list buffer rendered last, or nil.
+The value is (VIEW . ATTENTION-ONLY); it is nil before the first refresh.")
 (defvar-local pichat-jobs--chain nil
   "Run ID whose run chain filters Runs, or nil.
 The chain is derived again on every refresh, so later members appear.")
@@ -165,12 +194,68 @@ every definition row."
   (car (last (seq-filter (lambda (run) (equal job-id (plist-get run :job-id)))
                          (append (or runs (pichat-job-records store 'runs)) nil)))))
 
+(defun pichat-jobs--superseded-table (runs)
+  "Return a table of the IDs of RUNS that a later run replaced.
+A run is replaced by a later run of the same saved job, and by a Repeat or
+Continue work of it.  RUNS are in creation order."
+  (let ((table (make-hash-table :test #'equal))
+        (latest (make-hash-table :test #'equal)))
+    (seq-doseq (run runs)
+      (let ((trigger (plist-get run :trigger)) (job (plist-get run :job-id)))
+        (dolist (key '(:repeat-of :continue-of))
+          (when-let* ((origin (plist-get trigger key))) (puthash origin t table)))
+        (when job
+          (when-let* ((previous (gethash job latest))) (puthash previous t table))
+          (puthash job (plist-get run :id) latest))))
+    table))
+
+(defun pichat-jobs--superseded-p (owner run)
+  "Return non-nil if a later run in OWNER replaced RUN.
+See `pichat-jobs--superseded-table'."
+  (gethash (plist-get run :id)
+           (or pichat-jobs--superseded
+               (pichat-jobs--superseded-table
+                (pichat-job-records (pichat-job-executor-store owner) 'runs)))))
+
+(defun pichat-jobs--recent-p (run)
+  "Return non-nil if RUN finished, or was queued, within `pichat-jobs-recent-days'."
+  (let ((time (or (plist-get run :finished-at) (plist-get run :created-at))))
+    (and time
+         (not (time-less-p (date-to-time time)
+                           (- (float-time) (* pichat-jobs-recent-days 86400)))))))
+
+(defun pichat-jobs--problem-p (run)
+  "Return non-nil if RUN failed, needs review or could not start its follow-up."
+  (or (member (plist-get run :result) '("failed" "needs-review"))
+      (member (plist-get (plist-get run :dispatch) :state) '("not-dispatched" "interrupted"))))
+
 (defun pichat-jobs--attention-p (owner run)
-  "Whether cached RUN in OWNER needs human attention."
+  "Return non-nil if cached RUN in OWNER needs human attention now.
+An uncertain run and a run waiting for input always do.  A failed or
+review-needing run, or one whose follow-up was not dispatched, does while it
+is recent and no later run replaced it; otherwise it is an old failure."
   (or (equal (plist-get run :state) "uncertain")
-      (member (plist-get run :result) '("failed" "needs-review"))
-      (member (plist-get (plist-get run :dispatch) :state) '("not-dispatched" "interrupted"))
-      (equal (pichat-jobs--state owner run) "Needs input")))
+      (equal (pichat-jobs--state owner run) "Needs input")
+      (and (pichat-jobs--problem-p run)
+           (pichat-jobs--recent-p run)
+           (not (pichat-jobs--superseded-p owner run)))))
+
+(defun pichat-jobs--blocking (owner run)
+  "Return (REASON . BLOCKING-RUN-ID) for queued RUN in OWNER, else nil.
+REASON is `same-job' when an earlier run of the same saved job goes first,
+`limit' when every run slot is taken and `ready' otherwise."
+  (when (equal (plist-get run :state) "queued")
+    (let ((admission (pichat-job-admission (pichat-job-executor-store owner)
+                                           (plist-get run :id)
+                                           pichat-jobs-max-concurrency)))
+      (cond ((plist-get admission :blocking-run)
+             (cons 'same-job (plist-get admission :blocking-run)))
+            ((eq (plist-get admission :ready) t) (list 'ready))
+            (t (list 'limit))))))
+
+(defun pichat-jobs--label (run)
+  "Return RUN's task label, or its job name when it has none, for one line."
+  (pichat-jobs--display (or (plist-get run :label) (plist-get (plist-get run :spec) :title))))
 
 (defun pichat-jobs--context (spec)
   "Return a compact workspace/target label from captured SPEC."
@@ -205,11 +290,94 @@ every definition row."
     (cond ((null left) (and right t)) ((null right) nil)
           (t (time-less-p (date-to-time left) (date-to-time right))))))
 
+(defun pichat-jobs--view ()
+  "Return the current list's view: `current', `jobs' or `runs'."
+  (cond ((eq pichat-jobs--kind 'jobs) 'jobs)
+        (pichat-jobs--current 'current)
+        (t 'runs)))
+
+(defconst pichat-jobs--views
+  '((current . "Current") (runs . "Runs") (jobs . "Jobs"))
+  "List views in the order TAB cycles through them, with their names.")
+
+(defun pichat-jobs--set-view (view)
+  "Show VIEW in this list without filters or marks; see `pichat-jobs--views'.
+Leaving Jobs remembers its row; returning to Jobs restores it."
+  (when (eq pichat-jobs--kind 'jobs)
+    (setq pichat-jobs--selection (tabulated-list-get-id)))
+  (setq pichat-jobs--kind (if (eq view 'jobs) 'jobs 'runs)
+        pichat-jobs--current (eq view 'current)
+        pichat-jobs--filter nil pichat-jobs--attention-only nil pichat-jobs--chain nil
+        pichat-jobs--marks nil)
+  ;; Current is ordered by what needs you first, not by a column.
+  (when (eq view 'current) (setq tabulated-list-sort-key nil))
+  (pichat-jobs-refresh)
+  (when (eq view 'jobs) (pichat-jobs--select pichat-jobs--selection)))
+
+(defun pichat-jobs--next-view (&optional backward)
+  "Return the view after the current one, or before it with BACKWARD."
+  (let* ((views (mapcar #'car pichat-jobs--views))
+         (position (seq-position views (pichat-jobs--view))))
+    (nth (mod (+ position (if backward -1 1)) (length views)) views)))
+
+(defun pichat-jobs--current-runs (owner runs &optional keep)
+  "Return OWNER's RUNS for Current, most urgent first.
+First runs that need attention now, then active runs, then waiting and
+scheduled runs in queue order, then at most `pichat-jobs--recent-limit'
+recent results, newest first.  Runs whose IDs are in KEEP stay among the
+results beyond that limit or the recent window, so a refresh never drops a
+row the user has selected."
+  (let (attention active waiting recent)
+    (seq-doseq (run runs)
+      (let ((state (plist-get run :state)))
+        (cond ((pichat-jobs--attention-p owner run) (push run attention))
+              ((member state pichat-job--active-states) (push run active))
+              ((member state '("queued" "scheduled")) (push run waiting))
+              ((or (pichat-jobs--recent-p run) (member (plist-get run :id) keep))
+               (push run recent)))))
+    ;; RUNS are newest first, so pushing made each group oldest first.
+    (append (nreverse attention) (nreverse active) waiting
+            (cl-loop for run in (nreverse recent) for index from 0
+                     when (or (< index pichat-jobs--recent-limit)
+                              (member (plist-get run :id) keep))
+                     collect run))))
+
+(defun pichat-jobs--run-entry (run time-format)
+  "Return the Runs list entry of RUN, formatting its time with TIME-FORMAT."
+  (let ((label (plist-get run :label))
+        (title (plist-get (plist-get run :spec) :title))
+        (queued (if (pichat-job-conversation-p run)
+                    (plist-get run :queued-at) (plist-get run :created-at))))
+    (list (plist-get run :id)
+          (vector (concat (propertize (pichat-jobs--label run)
+                                      'help-echo (and label (concat "Job: " title)))
+                          (unless (plist-get run :job-id)
+                            (propertize " ·" 'face 'shadow 'help-echo "No saved job")))
+                  (propertize
+                   (if queued (pichat-jobs--local-time queued time-format) "—")
+                   'pichat-job-queued-at queued
+                   'help-echo (if queued (pichat-jobs--local-time queued) "Not queued"))
+                  (pichat-jobs--status pichat-jobs--owner run)
+                  (pichat-jobs--context (plist-get run :spec))))))
+
+(defun pichat-jobs--empty-text ()
+  "Return the line explaining an empty list in the current view."
+  (substitute-command-keys
+   (pcase (pichat-jobs--view)
+     ('current "Nothing needs you, runs or waits, and nothing finished recently.
+TAB shows all runs; S-TAB shows saved jobs.")
+     ('jobs "No saved jobs.  \\<pichat-jobs-mode-map>\\[pichat-job-new] writes one; \\[pichat-job-definitions] lists job files.")
+     (_ (if (or pichat-jobs--filter pichat-jobs--attention-only pichat-jobs--chain)
+            "No runs match this filter.  TAB changes the view."
+          "No runs yet.")))))
+
 (defun pichat-jobs-refresh ()
   "Redraw Jobs/Runs using cached records; never dispatch or contact Pi."
   (interactive)
   (let* ((store (pichat-jobs--store))
          (runs (pichat-job-records store 'runs))
+         (pichat-jobs--superseded (pichat-jobs--superseded-table runs))
+         (view (pichat-jobs--view))
          (windows (get-buffer-window-list (current-buffer) nil t))
          (positions (mapcar
                      (lambda (window)
@@ -217,9 +385,20 @@ every definition row."
                          (goto-char (window-point window))
                          (list window (tabulated-list-get-id) (current-column))))
                      windows))
+         ;; Rows selected in this view (in any window) or marked survive the
+         ;; refresh, even when Current or the attention filter would now
+         ;; leave them out.  Choosing a view or filter starts without them.
+         (shown (cons view pichat-jobs--attention-only))
+         (keep (and (equal shown pichat-jobs--shown)
+                    (delq nil (append (list (tabulated-list-get-id))
+                                      (mapcar #'cadr positions)
+                                      pichat-jobs--marks))))
          (width (if windows (apply #'min (mapcar #'window-body-width windows))
                   (window-body-width)))
          (narrow (< width 110))
+         (compact (< width 70))
+         ;; Below 50 columns only the clock time fits beside the status.
+         (tiny (< width 50))
          (title-width (if narrow (max 10 (min 20 (/ width 4))) 24))
          (jobs (pichat-job-records store 'jobs))
          (scheduled (seq-some (lambda (job) (plist-get job :schedule)) jobs))
@@ -227,6 +406,7 @@ every definition row."
                                                  pichat-job--active-states)) runs))
          (attention (seq-count (lambda (run) (pichat-jobs--attention-p pichat-jobs--owner run)) runs))
          (chain (pichat-jobs--chain-members store)))
+    (setq pichat-jobs--last-view view pichat-jobs--shown shown)
     (setq pichat-jobs--marks
           (and (eq pichat-jobs--kind 'runs)
                (seq-filter (lambda (id) (seq-find (lambda (run) (equal id (plist-get run :id))) runs))
@@ -237,8 +417,9 @@ every definition row."
                        (when scheduled (list '("Schedule" 26 nil)))
                        (list '("Latest run" 20 nil) '("Project" 0 t)))
             (vector (list "Work" title-width t)
-                    (list "When" (if narrow 16 20) #'pichat-jobs--queued-less-p)
-                    '("Result" 16 nil) '("Project" 0 t))))
+                    (list "When" (cond (tiny 5) (compact 11) (narrow 16) (t 20))
+                          #'pichat-jobs--queued-less-p)
+                    (list "Result" (if compact 18 20) nil) '("Project" 0 t))))
     ;; A sort column can disappear when changing tabs or narrowing the view.
     (unless (assoc (car tabulated-list-sort-key) (append tabulated-list-format nil))
       (setq tabulated-list-sort-key nil))
@@ -255,31 +436,24 @@ every definition row."
                              (list (if latest (pichat-jobs--status pichat-jobs--owner latest) "Never run")
                                    (pichat-jobs--context spec))))))
                (append jobs nil))
-            (cl-loop for run in (reverse (append runs nil))
-                     when (and (or (null pichat-jobs--filter)
-                                   (equal pichat-jobs--filter (plist-get run :job-id)))
-                               (or (null chain) (member (plist-get run :id) chain))
-                               (or (not pichat-jobs--attention-only)
-                                   (pichat-jobs--attention-p pichat-jobs--owner run)))
-                     collect
-                     (list (plist-get run :id)
-                           (vconcat
-                            (list (concat (pichat-jobs--display (plist-get (plist-get run :spec) :title))
-                                          (unless (plist-get run :job-id)
-                                            (propertize " ·" 'face 'shadow 'help-echo "No saved job")))
-                                  (let ((queued (if (pichat-job-conversation-p run)
-                                                    (plist-get run :queued-at) (plist-get run :created-at))))
-                                    (propertize
-                                     (if queued (pichat-jobs--local-time queued
-                                                  (if narrow "%Y-%m-%d %H:%M" "%Y-%m-%d %H:%M:%S")) "—")
-                                     'pichat-job-queued-at queued
-                                     'help-echo (if queued (pichat-jobs--local-time queued) "Not queued"))))
-                            (list (pichat-jobs--status pichat-jobs--owner run)
-                                  (pichat-jobs--context (plist-get run :spec))))))))
+            (let ((format (cond (tiny "%H:%M") (compact "%m-%d %H:%M") (narrow "%Y-%m-%d %H:%M")
+                                (t "%Y-%m-%d %H:%M:%S"))))
+              (mapcar
+               (lambda (run) (pichat-jobs--run-entry run format))
+               (if (eq view 'current)
+                   (pichat-jobs--current-runs pichat-jobs--owner (reverse (append runs nil)) keep)
+                 (cl-loop for run in (reverse (append runs nil))
+                          when (and (or (null pichat-jobs--filter)
+                                        (equal pichat-jobs--filter (plist-get run :job-id)))
+                                    (or (null chain) (member (plist-get run :id) chain))
+                                    (or (not pichat-jobs--attention-only)
+                                        (pichat-jobs--attention-p pichat-jobs--owner run)
+                                        (member (plist-get run :id) keep)))
+                          collect run))))))
     (tabulated-list-init-header)
     (setq mode-line-process
-          (format "%s · %d need attention · %d/%d active%s"
-                  (if (eq pichat-jobs--kind 'jobs) "Jobs" "Runs")
+          (format "%s · %d need attention · %d/%d active%s · TAB %s%s"
+                  (alist-get view pichat-jobs--views)
                   attention active pichat-jobs-max-concurrency
                   (cond (pichat-jobs--attention-only ": Needs attention")
                         (chain
@@ -300,9 +474,19 @@ every definition row."
                                        (pichat-jobs--latest store pichat-jobs--filter runs))
                                    :spec)
                                   :title)))
-                        (t ""))))
+                        (t ""))
+                  (alist-get (pichat-jobs--next-view) pichat-jobs--views)
+                  ;; Current is where Jobs opens: name both neighbours there.
+                  (if (eq view 'current)
+                      (format " · S-TAB %s" (alist-get (pichat-jobs--next-view t) pichat-jobs--views))
+                    "")))
     (tabulated-list-print t)
     (pichat-jobs--show-marks)
+    (unless tabulated-list-entries
+      (let ((inhibit-read-only t))
+        (save-excursion
+          (goto-char (point-max))
+          (insert (propertize (pichat-jobs--empty-text) 'face 'shadow) "\n"))))
     ;; Printing remembers buffer point, but erasing the table also moves every
     ;; nonselected window's point marker.  In particular, M-x can trigger a
     ;; resize while the minibuffer is selected, before a row command runs.
@@ -325,42 +509,125 @@ ends the filter instead of showing an empty list."
         (setq pichat-jobs--chain nil))))
 
 (defun pichat-jobs--status (owner run)
-  "Return the relevant cached execution/result summary of RUN in OWNER."
-  (propertize
-   (if (equal (plist-get run :state) "finished") (pichat-jobs--result run)
-     (pichat-jobs--state owner run))
-   'face (cond ((equal (plist-get run :result) "failed") 'error)
-               ((pichat-jobs--attention-p owner run) 'warning)
-               ((equal (plist-get run :result) "completed") 'success)
-               ((equal (plist-get run :result) "cancelled") 'shadow)
-               (t 'default))))
+  "Return the relevant cached execution/result summary of RUN in OWNER.
+A run that needs attention now starts with \"! \", and a waiting run says
+what it waits for."
+  (let ((attention (pichat-jobs--attention-p owner run)))
+    (propertize
+     (concat
+      (when attention "! ")
+      (cond ((equal (plist-get run :state) "finished") (pichat-jobs--result run))
+            ((equal (plist-get run :state) "queued")
+             (pcase (car (pichat-jobs--blocking owner run))
+               ('same-job "Waiting: same job")
+               ('limit "Waiting: run limit")
+               (_ "Waiting")))
+            (t (pichat-jobs--state owner run))))
+     'face (cond ((equal (plist-get run :result) "failed") 'error)
+                 ((or attention (pichat-jobs--problem-p run)) 'warning)
+                 ((equal (plist-get run :result) "completed") 'success)
+                 ((equal (plist-get run :result) "cancelled") 'shadow)
+                 (t 'default)))))
 
 (defun pichat-jobs-toggle ()
-  "Switch Jobs/Runs, restoring the selected job when returning from history."
+  "Show the next view: Current, then all Runs, then saved Jobs.
+Switching drops filters and marks; returning to Jobs restores its row."
   (interactive)
-  (when (eq pichat-jobs--kind 'jobs)
-    (setq pichat-jobs--selection (tabulated-list-get-id)))
-  (setq pichat-jobs--kind (if (eq pichat-jobs--kind 'jobs) 'runs 'jobs)
-        pichat-jobs--filter nil pichat-jobs--attention-only nil pichat-jobs--chain nil
-        pichat-jobs--marks nil)
-  (pichat-jobs-refresh)
-  (when (eq pichat-jobs--kind 'jobs) (pichat-jobs--select pichat-jobs--selection)))
+  (pichat-jobs--set-view (pichat-jobs--next-view)))
+
+(defun pichat-jobs-toggle-back ()
+  "Show the previous view: Current, then saved Jobs, then all Runs."
+  (interactive)
+  (pichat-jobs--set-view (pichat-jobs--next-view t)))
 
 (defun pichat-jobs-attention (&optional target)
-  "Toggle the Runs attention filter for TARGET or the current list."
+  "Toggle the Runs attention filter for TARGET or the current list.
+While the filter stays on, a refresh keeps selected and marked runs that
+no longer need attention."
   (interactive (list (pichat-jobs--menu-target)))
   (if target (pichat-jobs--action target 'attention)
     (when (eq pichat-jobs--kind 'jobs)
       (setq pichat-jobs--selection (tabulated-list-get-id)))
     (setq pichat-jobs--kind 'runs pichat-jobs--filter nil pichat-jobs--chain nil
+          pichat-jobs--current nil
           pichat-jobs--attention-only (not pichat-jobs--attention-only))
     (pichat-jobs-refresh)))
 
 (defun pichat-jobs-clear-filters ()
   "Show every run again, dropping the job, run chain and attention filters."
   (interactive)
-  (setq pichat-jobs--filter nil pichat-jobs--attention-only nil pichat-jobs--chain nil)
+  (setq pichat-jobs--filter nil pichat-jobs--attention-only nil pichat-jobs--chain nil
+        pichat-jobs--current nil)
   (pichat-jobs-refresh))
+
+(defun pichat-jobs--job-run (store job-id)
+  "Return saved JOB-ID's unfinished run in STORE, else its latest run, or nil."
+  (let ((runs (pichat-job-records store 'runs)))
+    (or (seq-find (lambda (run) (and (equal job-id (plist-get run :job-id))
+                                     (not (equal (plist-get run :state) "finished"))))
+                  runs)
+        (pichat-jobs--latest store job-id runs))))
+
+(defun pichat-jobs-goto-blocker ()
+  "Go to what the run at point waits for, or to where it needs you.
+On a saved job, use its unfinished run, else its latest run.  A run waiting
+for input opens its chat, where the question is.  A run waiting for an
+earlier run of its job selects that run's row, or opens its report.  A run
+waiting for a free slot selects the first active run, or opens the report
+of the longest-running one when the list does not show it.  An uncertain
+or failed run, or one whose follow-up did not start, opens its report.  The
+echo area says why."
+  (interactive nil pichat-jobs-mode)
+  (let* ((owner pichat-jobs--owner) (store (pichat-jobs--store))
+         (id (pichat-jobs-id-at-point))
+         (run (if (eq pichat-jobs--kind 'jobs) (pichat-jobs--job-run store id)
+                (pichat-job-record store 'runs id)))
+         (state (plist-get run :state))
+         (blocking (pichat-jobs--blocking owner run)))
+    (unless run (user-error "This job has never run"))
+    (cond
+     ((equal (pichat-jobs--state owner run) "Needs input")
+      (pichat-jobs--open-chat owner (plist-get run :id))
+      (message "Answer in this chat; Jobs keeps its row"))
+     ((eq (car blocking) 'same-job)
+      (let ((other (pichat-job-record store 'runs (cdr blocking))))
+        (if (and (eq pichat-jobs--kind 'runs)
+                 (assoc (cdr blocking) tabulated-list-entries))
+            (pichat-jobs--select (cdr blocking))
+          (pichat-jobs--show-detail owner 'runs (cdr blocking)))
+        (message "Waiting for an earlier run of this job: %s"
+                 (pichat-jobs--status owner other))))
+     ((eq (car blocking) 'limit)
+      (let* ((active-p (lambda (other) (member (plist-get other :state)
+                                               pichat-job--active-states)))
+             (row (and (eq pichat-jobs--kind 'runs)
+                       (car (seq-find (lambda (entry)
+                                        (funcall active-p
+                                                 (pichat-job-record store 'runs (car entry))))
+                                      tabulated-list-entries))))
+             ;; The list may hide every active run (Jobs, or a filtered
+             ;; Runs list): then open the longest-running one's report.
+             (other (unless row (seq-find active-p (pichat-job-records store 'runs)))))
+        (cond (row (pichat-jobs--select row))
+              (other (pichat-jobs--show-detail owner 'runs (plist-get other :id))))
+        (message "Waiting for a free run slot: %d of %d in use%s"
+                 (seq-count active-p (pichat-job-records store 'runs))
+                 pichat-jobs-max-concurrency
+                 (cond (row "; point is on the first active run")
+                       (other "; showing an active run")
+                       (t "")))))
+     ((eq (car blocking) 'ready) (message "Nothing blocks this run; it starts next"))
+     ((equal state "uncertain")
+      (pichat-jobs--show-detail owner 'runs (plist-get run :id))
+      (message "Inspect what the run did, then use Actions → Release reservation…"))
+     ((and (equal state "finished") (pichat-jobs--problem-p run))
+      (pichat-jobs--show-detail owner 'runs (plist-get run :id))
+      (message "%s" (if (pichat-jobs--attention-p owner run)
+                        "Read the result; Actions offers Continue work and Repeat"
+                      "An old result: a later run replaced it, or it is no longer recent")))
+     ((equal state "scheduled") (message "Scheduled; nothing blocks it yet"))
+     ((equal state "finished") (message "Finished; nothing needs you here"))
+     (t (message "%s; nothing blocks it" (pichat-jobs--state owner run))))))
 
 (defun pichat-jobs-delete ()
   "Confirm deletion of the selected job definition, preserving run history."
@@ -602,7 +869,8 @@ Keeps files not named by a digest and files modified in the last hour."
     (unless (eq pichat-jobs--kind 'jobs) (user-error "Select a job in Jobs first"))
     (setq pichat-jobs--selection (pichat-jobs-id-at-point)
           pichat-jobs--filter pichat-jobs--selection
-          pichat-jobs--attention-only nil pichat-jobs--chain nil pichat-jobs--kind 'runs)
+          pichat-jobs--attention-only nil pichat-jobs--chain nil pichat-jobs--kind 'runs
+          pichat-jobs--current nil)
     (pichat-jobs-refresh)))
 
 (defun pichat-jobs--resize (_window)
@@ -629,6 +897,10 @@ when they open."
     (set-keymap-parent map tabulated-list-mode-map)
     (define-key map (kbd "TAB") #'pichat-jobs-toggle)
     (define-key map (kbd "<tab>") #'pichat-jobs-toggle)
+    (define-key map (kbd "<backtab>") #'pichat-jobs-toggle-back)
+    (define-key map (kbd "S-TAB") #'pichat-jobs-toggle-back)
+    (define-key map (kbd "S-<tab>") #'pichat-jobs-toggle-back)
+    (define-key map (kbd "b") #'pichat-jobs-goto-blocker)
     (define-key map (kbd "C-o") #'pichat-jobs-preview)
     (define-key map (kbd "+") #'pichat-job-new)
     (define-key map (kbd "i") #'pichat-job-definitions)
@@ -654,9 +926,16 @@ when they open."
 (define-derived-mode pichat-jobs-mode tabulated-list-mode "PiChat Jobs"
   "Inspect saved jobs and job runs without starting work.
 
-\\<pichat-jobs-mode-map>\\[pichat-jobs-details] opens the selected row.
+\\<pichat-jobs-mode-map>The list has three views.  Current lists job runs that need you
+(marked \"!\"), then active and waiting runs, then recent results.  Runs
+lists every job run and Jobs lists saved jobs.  \\[pichat-jobs-toggle] shows the next
+view and \\[pichat-jobs-toggle-back] the previous one.  Jobs reopens in the view you
+chose last.
+
+\\[pichat-jobs-details] opens the selected row.
+\\[pichat-jobs-goto-blocker] goes to what the run waits for, or to its question.
 \\[pichat-jobs-actions] opens Actions for it, and \\[pichat-jobs-attention]
-filters job runs needing input or review.
+filters job runs that need attention now.
 In Runs, \\[pichat-jobs-mark] marks a run and its run chain for deletion.
 \\[pichat-jobs-delete-marked] asks for confirmation before deleting.
 \\[pichat-jobs-release-reservation] releases an uncertain job run's slot
@@ -683,7 +962,11 @@ Preserve the caller's directory for project-aware commands in the view."
         (owner (pichat-jobs--engine)))
     (pichat-view-pop-to-buffer (get-buffer-create pichat-jobs--buffer-name)
                                'pichat-jobs)
-    (unless (derived-mode-p 'pichat-jobs-mode) (pichat-jobs-mode))
+    (unless (derived-mode-p 'pichat-jobs-mode)
+      (pichat-jobs-mode)
+      (let ((view (or pichat-jobs--last-view pichat-jobs-initial-view)))
+        (setq pichat-jobs--kind (if (eq view 'jobs) 'jobs 'runs)
+              pichat-jobs--current (eq view 'current))))
     (setq-local default-directory directory)
     (setq pichat-jobs--owner owner)
     (pichat-jobs-refresh)))
@@ -863,7 +1146,7 @@ stop running tools or verify shutdown.  An empty note cancels."
   (unless (derived-mode-p 'pichat-jobs-mode) (pichat-jobs-mode))
   (setq pichat-jobs--owner owner pichat-jobs--selection job-id
         pichat-jobs--filter job-id pichat-jobs--attention-only nil pichat-jobs--chain nil
-        pichat-jobs--kind 'runs)
+        pichat-jobs--kind 'runs pichat-jobs--current nil)
   (pichat-jobs-refresh))
 
 (defun pichat-jobs--show-chain (owner id)
@@ -874,7 +1157,7 @@ Point stays on ID's row.  The filter is shown in the mode line."
   (when (eq pichat-jobs--kind 'jobs)
     (setq pichat-jobs--selection (tabulated-list-get-id)))
   (setq pichat-jobs--owner owner pichat-jobs--filter nil pichat-jobs--attention-only nil
-        pichat-jobs--chain id pichat-jobs--kind 'runs)
+        pichat-jobs--chain id pichat-jobs--kind 'runs pichat-jobs--current nil)
   (pichat-jobs-refresh)
   (pichat-jobs--select id))
 
@@ -1131,15 +1414,11 @@ Actions' Navigate group opens the after-run run."
                             (pichat-job--after-job-title (plist-get (plist-get record :spec) :after-job-id)))
                           (cond ((equal (plist-get dispatch :state) "interrupted")
                                  (plist-get dispatch :reason))
+                                ;; A queued run's status says what it waits for.
                                 (run (pichat-jobs--status owner run))
                                 ((equal (plist-get dispatch :state) "not-dispatched")
                                  (concat "Not dispatched — " (plist-get dispatch :reason)))
                                 (t "Waiting for this run to stop")))))
-      (when (and run (equal (plist-get run :state) "queued"))
-        (let ((reason (plist-get (pichat-job-admission
-                                 (pichat-job-executor-store owner) id
-                                 pichat-jobs-max-concurrency) :reason)))
-          (when reason (setq label (concat label " — " reason)))))
       (insert label "\n"))))
 
 (defun pichat-jobs--trigger-label (run)
@@ -1803,7 +2082,13 @@ When a row includes COMMAND after ACTION, use that command instead."
     (let ((job-id (if (eq kind 'jobs) id (plist-get record :job-id))))
       (setq header-line-format
             (concat (propertize
-                     (replace-regexp-in-string "%" "%%" (pichat-jobs--display (plist-get spec :title)) t t)
+                     (replace-regexp-in-string
+                      "%" "%%"
+                      (pichat-jobs--display
+                       (if (and (eq kind 'runs) (plist-get record :label))
+                           (format "%s · %s" (plist-get record :label) (plist-get spec :title))
+                         (plist-get spec :title)))
+                      t t)
                      'face 'bold)
                     (when (and (eq kind 'runs) record job-id (null pichat-jobs--section))
                       (propertize (format " (%s…)" (substring job-id 0 (min 12 (length job-id))))

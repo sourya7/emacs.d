@@ -322,6 +322,10 @@
               (should (eq (key-binding (kbd "g a")) #'pichat-jobs-actions))
               (should (eq (key-binding (kbd "a")) #'evil-append))
               (should (eq (key-binding (kbd "f")) #'evil-find-char))
+              ;; b stays a motion; g b goes to the blocker.
+              (should (eq (key-binding (kbd "g b")) #'pichat-jobs-goto-blocker))
+              (should (eq (key-binding (kbd "b")) #'evil-backward-word-begin))
+              (should (eq (key-binding (kbd "<backtab>")) #'pichat-jobs-toggle-back))
               ;; The mark keys match ordinary Jobs, with Dired's d flag.
               (dolist (binding '(("m" . pichat-jobs-mark) ("d" . pichat-jobs-mark)
                                  ("u" . pichat-jobs-unmark)

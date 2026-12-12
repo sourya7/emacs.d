@@ -434,6 +434,35 @@ The execution is registered with EXECUTOR but has no process."
         (should-not (string-match-p "with input"
                                     (pichat-tools-approval-summary tool (list :job_id plain))))))))
 
+(ert-deftest pichat-job-tools-run-now-records-a-task-label-for-jobs-lists ()
+  (pichat-test-with-job-tools
+    (let ((job (pichat-job-save store (pichat-test-job-spec project-dir))))
+      (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))
+        (pichat-test-job-tool-error "pichat_job_run_now" (list :job_id job :label 7)
+                                    "Pass label as a string")
+        (pichat-test-job-tool-error "pichat_job_run_now" (list :job_id job :label "a\nb")
+                                    "one nonblank line of at most 60")
+        (pichat-test-job-tool-error "pichat_job_run_now"
+                                    (list :job_id job :label (make-string 61 ?x))
+                                    "at most 60 characters")
+        (should (equal [] (pichat-job-records store 'runs)))
+        (let* ((result (pichat-test-job-tool-ok "pichat_job_run_now"
+                                                (list :job_id job :label "my-plan · Phase 1")))
+               (run (pichat-job-record store 'runs (plist-get result :run_id))))
+          (should (equal "my-plan · Phase 1" (plist-get run :label)))
+          (should (equal "my-plan · Phase 1" (plist-get (plist-get result :run) :label)))
+          ;; The label names the run in Jobs; it is not part of the prompt.
+          (should-not (string-match-p "Phase 1" (pichat-job-prompt run)))
+          (should (equal "my-plan · Phase 1"
+                         (plist-get (plist-get (pichat-test-job-tool-ok "pichat_job_run_inspect"
+                                                                       (list :run_id (plist-get run :id)))
+                                               :run)
+                                    :label)))))
+      (let ((tool (gethash "pichat_job_run_now" pichat-tools-registry)))
+        (should (string-match-p "“Review files” .* as “my-plan · Phase 1”\\'"
+                                (pichat-tools-approval-summary
+                                 tool (list :job_id job :label "my-plan · Phase 1"))))))))
+
 (ert-deftest pichat-job-tools-run-now-from-a-job-run-continues-its-chain ()
   (pichat-test-with-job-tools
     (let* ((reviewer (pichat-job-save store (plist-put (pichat-test-job-spec project-dir)

@@ -31,6 +31,8 @@
 (declare-function pichat-jobs-preview "pichat-jobs" ())
 (declare-function pichat-jobs-details "pichat-jobs" ())
 (declare-function pichat-jobs-toggle "pichat-jobs" ())
+(declare-function pichat-jobs-toggle-back "pichat-jobs" ())
+(declare-function pichat-jobs-goto-blocker "pichat-jobs" ())
 (declare-function pichat-jobs-run "pichat-jobs" ())
 (declare-function pichat-jobs-edit "pichat-jobs" ())
 (declare-function pichat-jobs-release-reservation "pichat-jobs" ())
@@ -285,6 +287,10 @@ state to edit the draft, and use \\<pichat-chat-mode-map>\\[pichat-chat-send-inp
       (kbd "RET") #'pichat-jobs-details
       (kbd "TAB") #'pichat-jobs-toggle
       (kbd "<tab>") #'pichat-jobs-toggle
+      (kbd "<backtab>") #'pichat-jobs-toggle-back
+      (kbd "S-TAB") #'pichat-jobs-toggle-back
+      (kbd "S-<tab>") #'pichat-jobs-toggle-back
+      (kbd "g b") #'pichat-jobs-goto-blocker
       (kbd "z v") #'pichat-jobs-preview
       (kbd "g r") #'revert-buffer
       (kbd "g c") #'pichat-job-new

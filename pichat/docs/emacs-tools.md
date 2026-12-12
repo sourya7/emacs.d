@@ -98,7 +98,9 @@ approval; their prompts name the job, target and directory.
   `interval_seconds` of at least 60), `none` to remove timing, or only
   `enabled` to switch it on or off.
 - `pichat_job_run_now` takes `input` when the job declares a run input
-  prompt (`input_prompt` in `pichat_job_inspect`).
+  prompt (`input_prompt` in `pichat_job_inspect`), and an optional `label`,
+  one line of up to 60 characters that Jobs lists instead of the job name.
+  The label is not sent to the model; Repeat and Continue work keep it.
 - Times are Unix seconds, with UTC and local forms.
 - A request that fails changes nothing. Removing or disabling timing does
   not cancel runs.

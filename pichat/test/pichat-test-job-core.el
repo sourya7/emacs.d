@@ -1892,7 +1892,10 @@
                 (pichat-test-job--finish store r3 "failed")
                 (should (equal (list w1 r1 w2 r2 w2b r3)
                                (mapcar (lambda (run) (plist-get run :id))
-                                       (append (plist-get (pichat-job-chain store w2) :members) nil))))))))
+                                       (append (plist-get (pichat-job-chain store w2) :members) nil))))
+                ;; Every member's round, in member order, from any member.
+                (should (equal [1 1 2 2 2 2] (plist-get (pichat-job-chain store w1) :rounds)))
+                (should (= 1 (plist-get (pichat-job-chain store r1) :round)))))))
         ;; A fresh run from Jobs starts a new chain at round 1.
         (let ((fresh (pichat-job-enqueue-options store (list :job-id worker :input "plan: c"))))
           (should (equal fresh (plist-get (pichat-job-chain store fresh) :root)))

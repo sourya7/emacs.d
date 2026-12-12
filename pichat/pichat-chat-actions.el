@@ -10,6 +10,9 @@
 (require 'pichat-chat)
 (require 'pichat-transient)
 
+(declare-function pichat-jobs-executor "pichat-jobs" (&optional start))
+(declare-function pichat-jobs-chat-chain "pichat-jobs" ())
+
 (defun pichat-chat-actions-target (&optional buffer)
   "Return an Actions target for chat BUFFER, defaulting to the current chat.
 The target expires when the chat, Pi session or process changes."
@@ -82,6 +85,15 @@ COMMAND retains responsibility for its own prompts, capabilities and async work.
   (interactive (list (pichat-chat-actions--read-target)))
   (pichat-chat-actions--invoke target #'pichat-sessions-switch-files))
 
+(defun pichat-chat-actions-jobs-p ()
+  "Return non-nil if Jobs has started in this Emacs, so chats may have run chains."
+  (and (featurep 'pichat-jobs) (pichat-jobs-executor)))
+
+(defun pichat-chat-actions-job-chain (target)
+  "Open a run chain that TARGET started, from `pichat-chat-actions-target'."
+  (interactive (list (pichat-chat-actions--read-target)))
+  (pichat-chat-actions--invoke target #'pichat-jobs-chat-chain))
+
 (defun pichat-chat-actions-repaint (target)
   "Fetch entries and repaint TARGET, from `pichat-chat-actions-target'."
   (interactive (list (pichat-chat-actions--read-target)))
@@ -122,7 +134,9 @@ TARGET comes from `pichat-chat-actions-target'."
    ["Navigate"
     ("i" "Settled turns…" pichat-chat-actions-imenu)
     ("h" "Session History" pichat-chat-actions-history)
-    ("b" "Switch saved session…" pichat-chat-actions-switch)]
+    ("b" "Switch saved session…" pichat-chat-actions-switch)
+    ("j" "Job run chain" pichat-chat-actions-job-chain
+     :if pichat-chat-actions-jobs-p)]
    ["Transcript"
     ("r" "Fetch and repaint" pichat-chat-actions-repaint)
     ("e" "Export Markdown" pichat-chat-actions-export)

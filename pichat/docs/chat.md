@@ -193,10 +193,11 @@ preview never stops a runtime.
 ## The Actions menu
 
 `C-c C-a` opens a menu for the chat: compose or recover a draft, pick a Pi
-command, jump to a turn, Session History, switch saved session, repaint,
-export, status details and diagnostics. It acts on the chat it was opened
-from. If that chat loads another Pi session or its process is replaced, the
-menu refuses; open it again.
+command, jump to a turn, Session History, switch saved session, the job run
+chains the chat started (once Jobs runs), repaint, export, status details
+and diagnostics. It acts on the chat it was opened from. If that chat loads
+another Pi session or its process is replaced, the menu refuses; open it
+again.
 
 ## References to code
 

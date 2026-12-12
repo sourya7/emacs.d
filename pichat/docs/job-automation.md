@@ -52,7 +52,8 @@ resumed by starting a new one with the same input.
 ### Run chains and rounds
 
 Runs linked this way, and by Repeat and Continue work, form a **run chain**.
-Run details list the chain; **Actions → Run chain** filters Runs to it.
+A run's report links to its run chain, which lists the runs in order with
+their rounds; see [Following a run chain](./jobs.md#following-a-run-chain).
 
 - The round starts at 1 and rises when a run in the chain uses a job tool
   to start the same saved job that began the chain. The envelope and

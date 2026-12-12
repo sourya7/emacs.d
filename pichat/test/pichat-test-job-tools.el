@@ -11,6 +11,8 @@
 (require 'pichat-test-job-support)
 (require 'pichat-job-tools)
 (require 'pichat-tool-bridge)
+(require 'pichat-jobs)
+(require 'pichat-chat-actions)
 
 (defconst pichat-test-job-tools-names
   '("pichat_job_inspect" "pichat_job_run_cancel" "pichat_job_run_inspect"
@@ -950,6 +952,80 @@ EVIDENCE.  Report the change as the executor does."
         (should (equal "Chat closed" (plist-get entry :lost))))
       (pichat-test-chain-end executor closed "completed")
       (should (equal (list closed (list closed) "Chat closed") (car finishes))))))
+
+(defun pichat-test-chat-chain (session)
+  "Open a run chain from chat SESSION's buffer; return the shown report buffer."
+  (let (report)
+    (with-current-buffer (pichat-session-buffer session)
+      (pichat-jobs-chat-chain)
+      (setq report (current-buffer)))
+    report))
+
+(ert-deftest pichat-job-tools-chat-opens-the-run-chains-it-started ()
+  (pichat-test-with-chain-chat
+    (let* ((reviewer (pichat-job-save store (plist-put (pichat-test-job-spec project-dir)
+                                                       :title "Reviewer")))
+           (worker (pichat-job-save store (plist-put (plist-put (pichat-test-job-spec project-dir)
+                                                                :title "Worker")
+                                                     :after-job-id reviewer)))
+           (alone (pichat-job-save store (plist-put (pichat-test-job-spec project-dir)
+                                                    :title "Alone")))
+           (first (pichat-test-chain-start worker session))
+           (_ (pichat-test-chain-start alone session))
+           (pichat-jobs--last-view nil)
+           review asked)
+      ;; Chat Actions offers run chains once Jobs runs.
+      (should (pichat-chat-actions-jobs-p))
+      ;; Single runs are not chains.
+      (should-error (pichat-test-chat-chain session) :type 'user-error)
+      (pichat-test-chain-end executor first "completed")
+      (setq review (pichat-test-chain-followup store first))
+      ;; One chain opens directly, at its current step.
+      (with-current-buffer (pichat-test-chat-chain session)
+        (should (derived-mode-p 'pichat-jobs-chain-mode))
+        (should (equal (cons 'chain first) pichat-jobs--detail))
+        (should (equal review (get-text-property (point) 'pichat-job-run-id)))
+        (should (string-match-p "^Now: 2\\. Reviewer · Waiting" (buffer-string)))
+        (should (string-match-p "^1\\. Worker\n   Completed · [0-9]+ s · From a chat$" (buffer-string))))
+      (pichat-test-chain-end executor review "completed")
+      ;; With several, the chat asks, newest first, naming duplicates by run.
+      (let ((second (pichat-test-chain-start worker session)))
+        (pichat-test-chain-end executor second "completed")
+        (cl-letf (((symbol-function 'completing-read)
+                   (lambda (prompt collection &rest args)
+                     (setq asked (list prompt (all-completions "" collection)
+                                       (plist-get completion-extra-properties :category)
+                                       ;; ARGS: predicate, require-match, initial, history, default.
+                                       (nth 3 args) (nth 4 args)))
+                     (car (member (format "Worker (%s)" first)
+                                  (all-completions "" collection))))))
+          (with-current-buffer (pichat-test-chat-chain session)
+            (should (equal (cons 'chain first) pichat-jobs--detail))
+            (should (equal review (get-text-property (point) 'pichat-job-run-id)))
+            (should (string-match-p "^Ended: 2\\. Reviewer · Completed$" (buffer-string))))
+          (should (equal (list "Run chain: "
+                               (list (format "Worker (%s)" second) (format "Worker (%s)" first))
+                               'pichat-job-run 'pichat-job-run-history
+                               (format "Worker (%s)" second))
+                         asked))
+          ;; The chains belong to the chat's Pi session, not its buffer.
+          (setf (pichat-session-id session) "other-source")
+          (should-error (pichat-test-chat-chain session) :type 'user-error)
+          (setf (pichat-session-id session) "conversation-source")
+          (should (pichat-test-chat-chain session)))))))
+
+(ert-deftest pichat-job-tools-a-job-run-chat-opens-its-run-chain ()
+  (pichat-test-with-owned-job
+    (let* ((pichat-jobs--executor executor)
+           (job (pichat-job-save store (pichat-test-job-spec project-dir)))
+           (follow (pichat-job-enqueue-options store (list :job-id job :requested-by id))))
+      (pichat-chat-ensure session)
+      (with-current-buffer (pichat-test-chat-chain session)
+        (should (equal (cons 'chain id) pichat-jobs--detail))
+        (should (equal id (get-text-property (point) 'pichat-job-run-id)))
+        (should (string-match-p "^2\\. Review files\n   Waiting[^\n]* · requested by run 1$"
+                                (buffer-string))))
+      (pichat-job-cancel-queued store follow))))
 
 (ert-deftest pichat-job-tools-chat-address-notices-a-stopped-or-switched-chat ()
   (pichat-test-with-conversation-job

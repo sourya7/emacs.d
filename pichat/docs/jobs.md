@@ -61,6 +61,7 @@ the view for the first time.
 | `RET` | open the report                              |
 | `C-o` | toggle a preview of the report               |
 | `b`   | go to what the run waits for or its question |
+| `l`   | open the run's run chain                     |
 | `+`   | write a new job                              |
 | `r`   | run the job                                  |
 | `e`   | edit the job                                 |
@@ -72,7 +73,7 @@ the view for the first time.
 | `q`   | quit the list window                         |
 
 Under Evil Normal state the same commands are on `g` keys: `g x` runs, `g e`
-edits, `g b`, `g h`, `g a`, `g f`, `g c` new, `g r` redraws and `z v`
+edits, `g b`, `g l`, `g h`, `g a`, `g f`, `g c` new, `g r` redraws and `z v`
 previews.
 
 The mode line names the view and the next one, and shows the number needing
@@ -151,8 +152,8 @@ the report.
 
 Actions also lists related runs that exist: previous run, triggering run,
 requesting run, after-run run, blocking run and the run chain. In reports,
-`w` (Evil `g y`) copies the answer's Markdown and `g` (Evil `g r`)
-refreshes.
+`w` (Evil `g y`) copies the answer's Markdown, `l` (Evil `g l`) opens the
+run chain and `g` (Evil `g r`) refreshes.
 
 - **Repeat** may repeat file changes and other effects of the first run.
 - **Preview conversation** shows the conversation as it was when the run
@@ -161,6 +162,34 @@ refreshes.
   tools and loads its saved session, so new messages extend that file. It
   does not change the report. If the run's own stopped runtime still hosts
   the session, PiChat asks to stop it first.
+
+### Following a run chain
+
+A run that belongs to a run chain (see
+[Job automation](./job-automation.md#run-chains-and-rounds)) shows its place
+above **Details**, for example **Run chain: run 3 of 4 · round 2**, and the
+chain's latest run when that is another one. **Run chain** there, `l` in a
+report or on a list row, and **Actions → Run chain** open the run chain
+report:
+
+- how many runs, the latest round, when the chain started and, once it
+  ended, how long it took;
+- **Now:** the runs that have not finished, or **Ended:** and the last run;
+- every run in the order it started, with its status, how long it ran, the
+  run it followed (after-run job, requested by, Repeat or Continue work)
+  and its round when there is more than one, and an after-run job that did
+  not start.
+
+`RET` on a run opens its report, and `q` there comes back to the same run;
+`n` and `p` move between runs. Quitting the chain leaves the Jobs list as it
+was, with its row, view and filters. `h` (Evil `g h`) instead shows the
+chain's runs in Runs until you switch views.
+
+In a chat that started run chains with `pichat_job_run_now`, **Actions →
+Job run chain** (`M-x pichat-jobs-chat-chain`) opens them, asking which one
+when there are several. In a job run's own chat it opens that run's chain.
+Chains started from a chat are remembered while Emacs runs and the chat
+keeps its Pi session.
 
 ### Continue work
 

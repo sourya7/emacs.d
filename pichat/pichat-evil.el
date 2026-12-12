@@ -28,6 +28,9 @@
 (defvar pichat-job-composer-review-mode-map)
 (declare-function pichat-job-composer-inspection-return "pichat-jobs" ())
 (defvar pichat-jobs-detail-mode-map)
+(defvar pichat-jobs-chain-mode-map)
+(declare-function pichat-jobs-chain "pichat-jobs" ())
+(declare-function pichat-jobs-chain-runs "pichat-jobs" ())
 (declare-function pichat-jobs-preview "pichat-jobs" ())
 (declare-function pichat-jobs-details "pichat-jobs" ())
 (declare-function pichat-jobs-toggle "pichat-jobs" ())
@@ -291,6 +294,7 @@ state to edit the draft, and use \\<pichat-chat-mode-map>\\[pichat-chat-send-inp
       (kbd "S-TAB") #'pichat-jobs-toggle-back
       (kbd "S-<tab>") #'pichat-jobs-toggle-back
       (kbd "g b") #'pichat-jobs-goto-blocker
+      (kbd "g l") #'pichat-jobs-chain
       (kbd "z v") #'pichat-jobs-preview
       (kbd "g r") #'revert-buffer
       (kbd "g c") #'pichat-job-new
@@ -319,7 +323,17 @@ state to edit the draft, and use \\<pichat-chat-mode-map>\\[pichat-chat-send-inp
       (kbd "S-<tab>") #'backward-button
       (kbd "g r") #'revert-buffer
       (kbd "g a") #'pichat-jobs-actions
-      (kbd "g y") #'pichat-jobs-copy-response))
+      (kbd "g l") #'pichat-jobs-chain
+      (kbd "g y") #'pichat-jobs-copy-response)
+    (evil-define-key* 'normal pichat-jobs-chain-mode-map
+      (kbd "RET") #'push-button
+      (kbd "TAB") #'forward-button
+      (kbd "<tab>") #'forward-button
+      (kbd "<backtab>") #'backward-button
+      (kbd "S-TAB") #'backward-button
+      (kbd "S-<tab>") #'backward-button
+      (kbd "g r") #'revert-buffer
+      (kbd "g h") #'pichat-jobs-chain-runs))
   (with-eval-after-load 'pichat-job-definition-ui
     (evil-define-key* 'normal pichat-job-definitions-mode-map
       (kbd "RET") #'pichat-job-definition-preview

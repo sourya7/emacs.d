@@ -273,6 +273,9 @@
             (should (eq (key-binding (kbd "g r")) #'revert-buffer))
             (should (eq (key-binding (kbd "g a")) #'pichat-jobs-actions))
             (should (eq (key-binding (kbd "a")) #'evil-append))
+            ;; l stays a motion; g l opens the run chain.
+            (should (eq (key-binding (kbd "g l")) #'pichat-jobs-chain))
+            (should (eq (key-binding (kbd "l")) #'evil-forward-char))
             (should (eq (key-binding (kbd "TAB")) #'pichat-jobs-detail-tab))
             (let ((inhibit-read-only t)
                   (pichat-response-view-convert-function
@@ -308,6 +311,21 @@
             (should (eq (key-binding (kbd "n")) #'evil-search-next))
             (should (eq (key-binding (kbd "q")) #'quit-window)))
           (with-temp-buffer
+            (pichat-jobs-chain-mode)
+            (should (eq evil-state 'normal))
+            (dolist (binding '(("RET" . push-button) ("TAB" . forward-button)
+                               ("<backtab>" . backward-button) ("g r" . revert-buffer)
+                               ("g h" . pichat-jobs-chain-runs) ("q" . quit-window)
+                               ("j" . evil-next-line) ("h" . evil-backward-char)))
+              (should (eq (key-binding (kbd (car binding))) (cdr binding))))
+            ;; The chain has no Actions of its own.
+            (should-not (eq (key-binding (kbd "g a")) #'pichat-jobs-actions))
+            (evil-emacs-state)
+            (dolist (binding '(("n" . forward-button) ("p" . backward-button)
+                               ("h" . pichat-jobs-chain-runs)))
+              (should (eq (key-binding (kbd (car binding))) (cdr binding))))
+            (should-not (eq (key-binding (kbd "a")) #'pichat-jobs-actions)))
+          (with-temp-buffer
             (pichat-job-composer-review-mode)
             (should (eq (key-binding (kbd "q")) #'quit-window))
             (should (eq (key-binding (kbd "t")) #'pichat-job-composer-inspection-return))
@@ -325,6 +343,8 @@
               ;; b stays a motion; g b goes to the blocker.
               (should (eq (key-binding (kbd "g b")) #'pichat-jobs-goto-blocker))
               (should (eq (key-binding (kbd "b")) #'evil-backward-word-begin))
+              (should (eq (key-binding (kbd "g l")) #'pichat-jobs-chain))
+              (should (eq (key-binding (kbd "l")) #'evil-forward-char))
               (should (eq (key-binding (kbd "<backtab>")) #'pichat-jobs-toggle-back))
               ;; The mark keys match ordinary Jobs, with Dired's d flag.
               (dolist (binding '(("m" . pichat-jobs-mark) ("d" . pichat-jobs-mark)

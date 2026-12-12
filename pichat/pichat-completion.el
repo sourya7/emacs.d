@@ -35,6 +35,9 @@
 (defvar pichat-job-history nil
   "Minibuffer history of saved jobs chosen by name.")
 
+(defvar pichat-job-run-history nil
+  "Minibuffer history of job runs and run chains chosen by name.")
+
 (defvar pichat-job-name-history nil
   "Minibuffer history of job names typed in the job editor.")
 

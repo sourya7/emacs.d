@@ -128,12 +128,32 @@ root.  Nothing is stored in the run record; the entry lasts until ROOT is
 deleted or Emacs exits.  Return the entry, or nil when SESSION has no owned
 chat buffer or live runtime.  The entry is a plist: :root, :chat (the
 address from `pichat-job-conversation-address', dropped once the chat is
-gone), :lost (why it is gone), :finished (the member run IDs of the last
-finish reported) and :delivery (the delivery of the last finish; see
-`pichat-job-executor-chain-delivery-text')."
+gone), :lost (why it is gone), :from (the chat's runtime ID and Pi session
+ID, kept; see `pichat-job-executor-chat-chains'), :finished (the member run
+IDs of the last finish reported) and :delivery (the delivery of the last
+finish; see `pichat-job-executor-chain-delivery-text')."
   (when-let* ((address (pichat-job-conversation-address session)))
-    (puthash root (list :root root :chat address :lost nil :finished nil :delivery nil)
+    (puthash root (list :root root :chat address :lost nil
+                        :from (list :runtime-id (pichat-session-runtime-id session)
+                                    :session-id (pichat-session-id session))
+                        :finished nil :delivery nil)
              (pichat-job-executor-chains executor))))
+
+(defun pichat-job-executor-chat-chains (executor session)
+  "Return the root run IDs of the chains chat SESSION started in EXECUTOR.
+A chain belongs to SESSION's runtime and its current Pi session, also after
+the chat stopped receiving notices.  Roots are in store order, oldest
+first; chains are remembered only while Emacs runs."
+  (let ((from (list :runtime-id (pichat-session-runtime-id session)
+                    :session-id (pichat-session-id session)))
+        roots)
+    (maphash (lambda (root entry)
+               (when (equal from (plist-get entry :from)) (push root roots)))
+             (pichat-job-executor-chains executor))
+    (seq-filter (lambda (id) (member id roots))
+                (mapcar (lambda (run) (plist-get run :id))
+                        (plist-get (pichat-job-store-data (pichat-job-executor-store executor))
+                                   :runs)))))
 
 (defun pichat-job-executor-chat-runs (executor session)
   "Return the number of runs chat SESSION started since the user's last message.

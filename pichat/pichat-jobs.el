@@ -68,6 +68,9 @@ The value is (VIEW . ATTENTION-ONLY); it is nil before the first refresh.")
 (defvar-local pichat-jobs--chain nil
   "Run ID whose run chain filters Runs, or nil.
 The chain is derived again on every refresh, so later members appear.")
+(defvar-local pichat-jobs--chain-known nil
+  "Member run IDs this run chain report showed last, oldest first.
+If the chain's first run is deleted, the report follows a surviving one.")
 (defvar-local pichat-jobs--marks nil
   "Run IDs marked for deletion in Runs; always whole run chains.
 Kept across refreshes, pruned of deleted runs and cleared when leaving Runs.")
@@ -458,11 +461,8 @@ TAB shows all runs; S-TAB shows saved jobs.")
                   (cond (pichat-jobs--attention-only ": Needs attention")
                         (chain
                          (format ": Run chain of %s · %d runs"
-                                 (pichat-jobs--display
-                                  (plist-get (plist-get (pichat-job-record
-                                                         store 'runs (car chain))
-                                                        :spec)
-                                             :title))
+                                 (pichat-jobs--label
+                                  (pichat-job-record store 'runs (car chain)))
                                  (length chain)))
                         (pichat-jobs--filter
                          (format ": %s"
@@ -901,6 +901,7 @@ when they open."
     (define-key map (kbd "S-TAB") #'pichat-jobs-toggle-back)
     (define-key map (kbd "S-<tab>") #'pichat-jobs-toggle-back)
     (define-key map (kbd "b") #'pichat-jobs-goto-blocker)
+    (define-key map (kbd "l") #'pichat-jobs-chain)
     (define-key map (kbd "C-o") #'pichat-jobs-preview)
     (define-key map (kbd "+") #'pichat-job-new)
     (define-key map (kbd "i") #'pichat-job-definitions)
@@ -934,6 +935,7 @@ chose last.
 
 \\[pichat-jobs-details] opens the selected row.
 \\[pichat-jobs-goto-blocker] goes to what the run waits for, or to its question.
+\\[pichat-jobs-chain] opens the run chain the run belongs to.
 \\[pichat-jobs-actions] opens Actions for it, and \\[pichat-jobs-attention]
 filters job runs that need attention now.
 In Runs, \\[pichat-jobs-mark] marks a run and its run chain for deletion.
@@ -1161,6 +1163,334 @@ Point stays on ID's row.  The filter is shown in the mode line."
   (pichat-jobs-refresh)
   (pichat-jobs--select id))
 
+;;; Run chain report
+
+(defun pichat-jobs--duration (seconds)
+  "Return SECONDS as a short duration, such as \"45 s\" or \"1 h 05 min\"."
+  (let ((seconds (max 0 (round seconds))))
+    (cond ((< seconds 60) (format "%d s" seconds))
+          ((< seconds 3600) (format "%d min" (/ seconds 60)))
+          ((< seconds 86400)
+           (format "%d h %02d min" (/ seconds 3600) (/ (% seconds 3600) 60)))
+          (t (format "%d d %d h" (/ seconds 86400) (/ (% seconds 86400) 3600))))))
+
+(defun pichat-jobs--elapsed (from to)
+  "Return the short duration between UTC timestamps FROM and TO, or nil."
+  (condition-case nil
+      (pichat-jobs--duration
+       (float-time (time-subtract (date-to-time to) (date-to-time from))))
+    (error nil)))
+
+(defun pichat-jobs--short-time (timestamp)
+  "Return UTC TIMESTAMP as local clock time, with the date unless it is today."
+  (condition-case nil
+      (let ((time (date-to-time timestamp)))
+        (format-time-string (if (equal (format-time-string "%F" time) (format-time-string "%F"))
+                                "%H:%M" "%b %-d %H:%M")
+                            time))
+    (error timestamp)))
+
+(defun pichat-jobs--run-timing (run)
+  "Return how long finished RUN took, or since when unfinished RUN runs.
+Return nil when RUN never started or its finish time is unknown."
+  (let ((started (plist-get run :started-at))
+        (finished (plist-get run :finished-at)))
+    (cond ((and started finished) (pichat-jobs--elapsed started finished))
+          ((and started (not (equal (plist-get run :state) "finished")))
+           (concat "since " (pichat-jobs--short-time started))))))
+
+(defun pichat-jobs--chain-relation (owner run numbers)
+  "Return how RUN joined its run chain in OWNER, naming runs by NUMBERS.
+NUMBERS maps member run IDs to their place in the chain.  The first run
+says how it started."
+  (let ((trigger (plist-get run :trigger)))
+    ;; The same link order as `pichat-job--chain-parent'.
+    (or (cl-loop for (key . text) in '((:requested-by . "requested by %s")
+                                       (:origin-run . "after %s")
+                                       (:repeat-of . "Repeat of %s")
+                                       (:continue-of . "Continue work of %s"))
+                 for parent = (plist-get trigger key)
+                 when parent
+                 return (format text (if-let* ((number (cdr (assoc parent numbers))))
+                                         (format "run %d" number)
+                                       "a deleted run")))
+        (if (pichat-job-executor-chain-entry owner (plist-get run :id))
+            "From a chat"
+          (pichat-jobs--trigger-label run)))))
+
+(defun pichat-jobs--chain-of (store ids)
+  "Return the run chain of the first of IDS still in STORE, or nil."
+  (seq-some (lambda (id)
+              (condition-case nil (pichat-job-chain store id)
+                (pichat-job-error nil)))
+            ids))
+
+(defun pichat-jobs--insert-chain-overview (owner chain numbers)
+  "Insert run CHAIN's size, rounds, times and current step from OWNER.
+NUMBERS maps member run IDs to their place in the chain."
+  (let* ((members (append (plist-get chain :members) nil))
+         (first (car members))
+         (open (seq-remove (lambda (run) (equal (plist-get run :state) "finished"))
+                           members))
+         (ends (delq nil (mapcar (lambda (run) (plist-get run :finished-at)) members)))
+         (end (car (sort ends (lambda (a b) (time-less-p (date-to-time b) (date-to-time a))))))
+         (number (lambda (run) (cdr (assoc (plist-get run :id) numbers)))))
+    (insert (string-join
+             (delq nil
+                   (list (format "%d runs" (length members))
+                         (when (pichat-jobs--chain-rounds-p chain)
+                           (format "round %d" (seq-reduce #'max (plist-get chain :rounds) 1)))
+                         (concat "started " (pichat-jobs--short-time (plist-get first :created-at)))
+                         (when (and (null open) end)
+                           (concat "took " (pichat-jobs--elapsed (plist-get first :created-at) end)))))
+             " · ")
+            "\n")
+    (if open
+        (insert "Now: "
+                (mapconcat (lambda (run) (pichat-jobs--chain-step owner run (funcall number run)))
+                           open "; ")
+                "\n")
+      (let ((last (car (last members))))
+        (insert "Ended: " (pichat-jobs--chain-step owner last (funcall number last)) "\n")))
+    ;; Only a chain started from a chat has one; kept while Emacs runs.
+    (when-let* ((text (pichat-job-executor-chain-delivery-text
+                       (pichat-job-executor-chain-entry owner (plist-get chain :root)))))
+      (insert "Chat notification: " (replace-regexp-in-string "[\n\r\t]+" " " text) "\n"))
+    (insert "\n")))
+
+(defun pichat-jobs--insert-chain-member (owner run round numbers rounds)
+  "Insert RUN of a run chain in OWNER: a link to its report, then its state.
+ROUND is RUN's round, shown when ROUNDS is non-nil.  NUMBERS maps member
+run IDs to their place in the chain."
+  (let ((start (point)) (id (plist-get run :id)))
+    (insert (format "%d. " (cdr (assoc id numbers))))
+    (pichat-jobs--insert-link (pichat-jobs--label run)
+                              (lambda () (pichat-jobs--show-detail owner 'runs id)))
+    (insert "\n   "
+            (string-join (delq nil (list (pichat-jobs--status owner run)
+                                         (pichat-jobs--run-timing run)
+                                         (pichat-jobs--chain-relation owner run numbers)
+                                         (and rounds (format "round %d" round))))
+                         " · ")
+            "\n")
+    (when (member (plist-get (plist-get run :dispatch) :state) '("not-dispatched" "interrupted"))
+      (insert "   ")
+      (pichat-jobs--insert-followup owner run))
+    (add-text-properties start (point) (list 'pichat-job-run-id id 'wrap-prefix "   "))))
+
+(defun pichat-jobs--chain-position (position)
+  "Return the run ID shown at POSITION in a run chain report, else POSITION."
+  (or (get-text-property position 'pichat-job-run-id) position))
+
+(defun pichat-jobs--chain-restore (saved)
+  "Return the position of SAVED from `pichat-jobs--chain-position'.
+A run ID resolves to its run's link, where a button press opens that run."
+  (if (stringp saved)
+      (let ((position (point-min)))
+        (while (and position (not (equal saved (get-text-property position 'pichat-job-run-id))))
+          (setq position (next-single-property-change position 'pichat-job-run-id)))
+        (if-let* ((position)
+                  (button (next-button position t)))
+            (button-start button)
+          (or position (point-min))))
+    (min saved (point-max))))
+
+(defun pichat-jobs--render-chain ()
+  "Render this buffer's run chain report from cached records.
+Point and window points stay on the same runs."
+  (let* ((owner pichat-jobs--owner)
+         (chain (pichat-jobs--chain-of (pichat-jobs--store)
+                                       (cons (cdr pichat-jobs--detail) pichat-jobs--chain-known)))
+         (members (append (plist-get chain :members) nil))
+         (numbers (cl-loop for run in members for number from 1
+                           collect (cons (plist-get run :id) number)))
+         (inhibit-read-only t)
+         (position (pichat-jobs--chain-position (point)))
+         (windows (mapcar (lambda (window)
+                            (list window (pichat-jobs--chain-position (window-start window))
+                                  (pichat-jobs--chain-position (window-point window))))
+                          (get-buffer-window-list (current-buffer) nil t))))
+    (when members (setq pichat-jobs--chain-known (mapcar #'car numbers)))
+    (erase-buffer)
+    (if (null members)
+        (insert "Run chain deleted. Evidence and saved sessions retained.\n")
+      (pichat-jobs--insert-chain-overview owner chain numbers)
+      (cl-loop with rounds = (pichat-jobs--chain-rounds-p chain)
+               for run in members
+               for round across (plist-get chain :rounds)
+               do (pichat-jobs--insert-chain-member owner run round numbers rounds)))
+    (setq header-line-format
+          (propertize (replace-regexp-in-string
+                       "%" "%%"
+                       (pichat-jobs--display
+                        (concat "Run chain"
+                                (when members (concat " · " (pichat-jobs--label (car members))))))
+                       t t)
+                      'face 'bold))
+    (goto-char (pichat-jobs--chain-restore position))
+    (dolist (saved windows)
+      (when (window-live-p (car saved))
+        (set-window-start (car saved) (pichat-jobs--chain-restore (cadr saved)) t)
+        (set-window-point (car saved) (pichat-jobs--chain-restore (caddr saved)))))
+    (set-buffer-modified-p nil)))
+
+(defun pichat-jobs--show-chain-report (owner id)
+  "Display the report of the run chain of exact job run ID in OWNER.
+Point goes to ID's run.  A run that is not part of a chain has none."
+  (let* ((chain (pichat-job-chain (pichat-job-executor-store owner) id))
+         (_ (when (< (length (plist-get chain :members)) 2)
+              (user-error "This run is not part of a run chain")))
+         (buffer (get-buffer-create
+                  (pichat-buffer-name "Report" (format "Run chain %s" (plist-get chain :root)))))
+         target)
+    (with-current-buffer buffer
+      (unless (derived-mode-p 'pichat-jobs-chain-mode) (pichat-jobs-chain-mode))
+      (setq pichat-jobs--owner owner pichat-jobs--detail (cons 'chain (plist-get chain :root))
+            pichat-jobs--section nil)
+      (pichat-jobs--render-chain)
+      (setq target (pichat-jobs--chain-restore id))
+      (goto-char target))
+    ;; Displaying may select a window already showing the chain, whose
+    ;; own point then replaces the buffer's: move that window to ID.
+    (pichat-view-display buffer 'pichat-report)
+    (when-let* ((window (if (eq (window-buffer) buffer)
+                            (selected-window)
+                          (get-buffer-window buffer))))
+      (set-window-point window target))
+    buffer))
+
+(defun pichat-jobs--run-here ()
+  "Return the job run ID of this Jobs row or report.
+A saved job stands for its unfinished run, else its latest run."
+  (let* ((store (pichat-jobs--store))
+         (job-run (lambda (job-id)
+                    (or (plist-get (pichat-jobs--job-run store job-id) :id)
+                        (user-error "This job has never run")))))
+    (cond ((derived-mode-p 'pichat-jobs-mode)
+           (if (eq pichat-jobs--kind 'jobs)
+               (funcall job-run (pichat-jobs-id-at-point))
+             (pichat-jobs-id-at-point)))
+          ((and (eq (car pichat-jobs--detail) 'runs) (null pichat-jobs--section))
+           (cdr pichat-jobs--detail))
+          ((and (eq (car pichat-jobs--detail) 'jobs) (null pichat-jobs--section))
+           (funcall job-run (cdr pichat-jobs--detail)))
+          (t (user-error "Select a job run in Jobs or open its report first")))))
+
+(defun pichat-jobs-chain ()
+  "Open the run chain of the job run at point or in this report.
+On a saved job, use its unfinished run, else its latest run.  The run
+chain report lists the chain's runs in order with their state, rounds
+and times; a run's line opens its report.  Jobs keeps its row and filters."
+  (interactive nil pichat-jobs-mode pichat-jobs-detail-mode)
+  (pichat-jobs--show-chain-report pichat-jobs--owner (pichat-jobs--run-here)))
+
+(defun pichat-jobs-chain-runs ()
+  "List this run chain's runs in Runs, at the run at point.
+Runs keeps the chain as a filter until you change the view or clear it."
+  (interactive nil pichat-jobs-chain-mode)
+  (pichat-jobs--show-chain
+   pichat-jobs--owner
+   (or (get-text-property (point) 'pichat-job-run-id)
+       (car pichat-jobs--chain-known)
+       (user-error "Run chain deleted"))))
+
+(defvar pichat-jobs-chain-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map pichat-view-mode-map)
+    (define-key map (kbd "RET") #'push-button)
+    (define-key map (kbd "n") #'forward-button)
+    (define-key map (kbd "p") #'backward-button)
+    (define-key map (kbd "TAB") #'forward-button)
+    (define-key map (kbd "<tab>") #'forward-button)
+    (define-key map (kbd "<backtab>") #'backward-button)
+    (define-key map (kbd "S-TAB") #'backward-button)
+    (define-key map (kbd "S-<tab>") #'backward-button)
+    (define-key map (kbd "h") #'pichat-jobs-chain-runs)
+    (define-key map (kbd "g") #'revert-buffer)
+    map)
+  "Keymap of the run chain report.")
+
+(define-derived-mode pichat-jobs-chain-mode pichat-jobs-detail-mode "PiChat Run Chain"
+  "Read-only report of one run chain: its job runs in the order they started.
+\\<pichat-jobs-chain-mode-map>The top says what runs now, or how the chain ended.  Each run shows
+its status, how long it took, which run it followed and its round.
+\\[push-button] on a run opens its report; \\[quit-window] there comes back here.
+\\[forward-button] and \\[backward-button] move between runs.
+\\[pichat-jobs-chain-runs] lists the chain's runs in Runs.
+
+\\{pichat-jobs-chain-mode-map}")
+
+(defvar pichat-chat-session)
+
+;;;###autoload
+(defun pichat-jobs-chat-chain ()
+  "Open a run chain that this chat started, or the one its job run is in.
+Ask which one when there are several, newest first.  Chains are
+remembered while Emacs runs and the chat keeps its Pi session."
+  (interactive)
+  (let* ((session (or (and (derived-mode-p 'pichat-chat-mode) pichat-chat-session)
+                      (user-error "Open a PiChat chat first")))
+         (owner (or pichat-jobs--executor
+                    (user-error "This chat has started no run chain")))
+         (store (pichat-job-executor-store owner))
+         (own (when-let* ((run (pichat-job-executor-session-last-run owner session)))
+                (plist-get (pichat-job-chain store run) :root)))
+         (roots (cons own (pichat-job-executor-chat-chains owner session)))
+         ;; Newest first, by the store order of each chain's first run.
+         (chains (delq nil (mapcar (lambda (run)
+                                     (when (member (plist-get run :id) roots)
+                                       (let ((chain (pichat-job-chain store (plist-get run :id))))
+                                         (and (> (length (plist-get chain :members)) 1)
+                                              chain))))
+                                   (reverse (append (pichat-job-records store 'runs) nil))))))
+    (pcase chains
+      ('() (user-error "This chat has started no run chain"))
+      (`(,chain) (pichat-jobs--show-chat-chain owner chain))
+      (_ (let* ((choices (pichat-jobs--chain-choices chains))
+                (choice (pichat-completing-read
+                         "Run chain: " choices 'pichat-job-run
+                         :annotation (lambda (candidate)
+                                       (pichat-jobs--chain-annotation
+                                        owner (cdr (assoc candidate choices))))
+                         :require-match t :history 'pichat-job-run-history
+                         :default (caar choices))))
+           (pichat-jobs--show-chat-chain owner (cdr (assoc choice choices))))))))
+
+(defun pichat-jobs--chain-choices (chains)
+  "Return (NAME . CHAIN) completion choices for CHAINS.
+A name is the first run's label, with its run ID when labels repeat."
+  (let ((names (mapcar (lambda (chain) (pichat-jobs--label (aref (plist-get chain :members) 0)))
+                       chains)))
+    (cl-mapcar (lambda (chain name)
+                 (cons (if (> (cl-count name names :test #'equal) 1)
+                           (format "%s (%s)" name (plist-get chain :root))
+                         name)
+                       chain))
+               chains names)))
+
+(defun pichat-jobs--chain-annotation (owner chain)
+  "Return the completion annotation of run CHAIN in OWNER."
+  (let* ((members (append (plist-get chain :members) nil))
+         (open (seq-find (lambda (run) (not (equal (plist-get run :state) "finished")))
+                         members))
+         (latest (or open (car (last members)))))
+    (pichat-completion-annotation
+     (format "%d runs" (length members))
+     (concat (if open "now " "ended ")
+             (substring-no-properties (pichat-jobs--status owner latest)))
+     (concat "started " (pichat-jobs--short-time (plist-get (car members) :created-at))))))
+
+(defun pichat-jobs--show-chat-chain (owner chain)
+  "Display the report of run CHAIN in OWNER at its current step.
+That is its first unfinished run, else its last run."
+  (let ((members (append (plist-get chain :members) nil)))
+    (pichat-jobs--show-chain-report
+     owner (plist-get (or (seq-find (lambda (run)
+                                      (not (equal (plist-get run :state) "finished")))
+                                    members)
+                          (car (last members)))
+                      :id))))
+
 (defun pichat-jobs--runtime-label (session)
   "Return SESSION's runtime ID and, when it has a live chat, its buffer name."
   (let ((buffer (pichat-session-buffer session)))
@@ -1290,8 +1620,8 @@ narrowest displaying window."
 
 (defun pichat-jobs--disclosure (key label &optional refresh)
   "Insert a disclosure for KEY with LABEL, redrawing with REFRESH or Jobs.
-Fold toggles are the only buttons Jobs reports insert; commands and
-navigation live in Actions."
+Jobs reports insert only fold toggles and links to other views; commands
+live in Actions."
   (insert-text-button
    (concat (if (member key pichat-jobs--expanded) "▾ " "▸ ") label)
    'follow-link t 'pichat-job-disclosure t 'keymap pichat-jobs--disclosure-map
@@ -1428,27 +1758,50 @@ Actions' Navigate group opens the after-run run."
     ("lifecycle" "After run") ("once" "Once") ("interval" "Interval")
     (_ (if (plist-get (plist-get run :trigger) :requested-by) "Requested by a job run" "Manual"))))
 
-(defun pichat-jobs--insert-chain (owner record)
-  "Insert RECORD's requester and run chain from OWNER's store, as plain text.
-Actions' Navigate group opens them."
-  (let* ((store (pichat-job-executor-store owner))
-         (id (plist-get record :id))
-         (chain (pichat-job-chain store id))
-         (members (plist-get chain :members))
-         (caller (plist-get (plist-get record :trigger) :requested-by)))
-    (when caller
-      (insert "Requested by: ")
-      (if-let* ((run (seq-find (lambda (run) (equal caller (plist-get run :id))) members)))
-          (insert (pichat-jobs--display (plist-get (plist-get run :spec) :title)))
-        (insert "deleted run " caller))
-      (insert "\n"))
-    (when (> (length members) 1)
-      (insert (format "Run chain: round %d · %d runs\n" (plist-get chain :round) (length members)))
-      (seq-doseq (run members)
-        (insert "  " (pichat-jobs--display (plist-get (plist-get run :spec) :title))
-                (if (equal (plist-get run :id) id) " (this run)"
-                  (concat " · " (pichat-jobs--status owner run)))
-                "\n")))))
+(defun pichat-jobs--insert-requester (owner record)
+  "Insert the job run in OWNER's store that requested RECORD, as plain text.
+Actions' Navigate group opens it."
+  (when-let* ((caller (plist-get (plist-get record :trigger) :requested-by)))
+    (insert "Requested by: ")
+    (if-let* ((run (condition-case nil
+                       (pichat-job-record (pichat-job-executor-store owner) 'runs caller)
+                     (pichat-job-error nil))))
+        (insert (pichat-jobs--display (plist-get (plist-get run :spec) :title)))
+      (insert "deleted run " caller))
+    (insert "\n")))
+
+(defun pichat-jobs--insert-link (label open)
+  "Insert a link with LABEL that calls OPEN, a function showing another view."
+  (insert-text-button label 'follow-link t 'pichat-job-link t
+                      'help-echo "RET or click to open"
+                      'action (lambda (_button) (funcall open))))
+
+(defun pichat-jobs--chain-rounds-p (chain)
+  "Return non-nil if run CHAIN has more than one round."
+  (> (seq-reduce #'max (plist-get chain :rounds) 1) 1))
+
+(defun pichat-jobs--chain-step (owner run number)
+  "Return \"NUMBER. LABEL · STATUS\" for RUN of a run chain in OWNER."
+  (format "%d. %s · %s" number (pichat-jobs--label run) (pichat-jobs--status owner run)))
+
+(defun pichat-jobs--insert-chain-line (owner record)
+  "Insert a link to RECORD's run chain in OWNER, with RECORD's place in it.
+Name the chain's latest run when it is not RECORD.  Insert nothing for a
+run that is not part of a run chain."
+  (let* ((id (plist-get record :id))
+         (chain (pichat-job-chain (pichat-job-executor-store owner) id))
+         (members (append (plist-get chain :members) nil))
+         (count (length members))
+         (number (1+ (seq-position (mapcar (lambda (run) (plist-get run :id)) members) id))))
+    (when (> count 1)
+      (pichat-jobs--insert-link "Run chain"
+                                (lambda () (pichat-jobs--show-chain-report owner id)))
+      (insert (format ": run %d of %d" number count))
+      (when (pichat-jobs--chain-rounds-p chain)
+        (insert (format " · round %d" (plist-get chain :round))))
+      (unless (= number count)
+        (insert " · latest: " (pichat-jobs--chain-step owner (car (last members)) count)))
+      (insert "\n"))))
 
 (defun pichat-jobs--cancellable-p (owner record)
   "Whether RECORD in OWNER still offers cancellation."
@@ -1678,7 +2031,7 @@ A list scope opened without a row returns nil; it offers only list entries."
       ('delete-job (pichat-jobs--delete-job owner id))
       ('history (pichat-jobs--show-history owner (if (eq kind 'jobs) id (plist-get record :job-id))))
       ('definition (pichat-jobs--show-detail owner 'jobs (plist-get record :job-id)))
-      ('chain (pichat-jobs--show-chain owner id))
+      ('chain (pichat-jobs--show-chain-report owner id))
       ((or 'latest 'last-occurrence 'previous 'triggered-by 'requested-by 'after-run 'blocking)
        (pichat-jobs--show-detail
         owner 'runs
@@ -1864,6 +2217,8 @@ When a row includes COMMAND after ACTION, use that command instead."
   "Return an Actions target for the current Jobs or Runs row or report."
   (let* ((list (derived-mode-p 'pichat-jobs-mode))
          (detail (cond (list (cons pichat-jobs--kind (tabulated-list-get-id)))
+                       ((eq (car pichat-jobs--detail) 'chain)
+                        (user-error "Open a run's report first; Actions are there"))
                        ((and pichat-jobs--detail (null pichat-jobs--section))
                         pichat-jobs--detail)
                        (t (user-error "Open a job or run report first"))))
@@ -1965,6 +2320,7 @@ When a row includes COMMAND after ACTION, use that command instead."
     (when (member (plist-get (plist-get record :dispatch) :state) '("not-dispatched" "interrupted"))
       (pichat-jobs--insert-followup owner record))
     (when (equal state "uncertain") (insert "Reservation held · Inspect before releasing\n"))
+    (pichat-jobs--insert-chain-line owner record)
     (pichat-jobs--disclosure 'execution "Details")
     (when (member 'execution pichat-jobs--expanded)
       (insert "\n")
@@ -1982,7 +2338,7 @@ When a row includes COMMAND after ACTION, use that command instead."
         (insert "State: Execution uncertain\nReservation: Held\n"))
       (when-let* ((event (plist-get record :event)))
         (insert "Triggered by: " (pichat-jobs--display (plist-get event :title)) "\n"))
-      (pichat-jobs--insert-chain owner record)
+      (pichat-jobs--insert-requester owner record)
       ;; Only a chain started from a chat has one; kept while Emacs runs.
       (when-let* ((text (pichat-job-executor-chain-delivery-text
                          (pichat-job-executor-chain-entry owner id))))
@@ -2050,8 +2406,13 @@ When a row includes COMMAND after ACTION, use that command instead."
       (pichat-job-schedule-ui-insert owner record t))))
 
 (defun pichat-jobs--render-detail ()
+  "Render this report from cached records: a job, a job run or a run chain."
+  (if (eq (car pichat-jobs--detail) 'chain)
+      (pichat-jobs--render-chain)
+    (pichat-jobs--render-record)))
+
+(defun pichat-jobs--render-record ()
   "Render exact cached details with progressive disclosure of captured inputs."
-  (interactive)
   (let* ((owner pichat-jobs--owner)
          (kind (car pichat-jobs--detail)) (id (cdr pichat-jobs--detail))
          (record (seq-find (lambda (item) (equal (plist-get item :id) id))
@@ -2125,12 +2486,14 @@ When a row includes COMMAND after ACTION, use that command instead."
     (define-key map (kbd "S-<tab>") #'backward-button)
     (define-key map (kbd "g") #'revert-buffer)
     (define-key map (kbd "a") #'pichat-jobs-actions)
+    (define-key map (kbd "l") #'pichat-jobs-chain)
     (define-key map (kbd "w") #'pichat-jobs-copy-response)
     map))
 (define-derived-mode pichat-jobs-detail-mode pichat-view-mode "PiChat Job Details"
   "Read-only cached job/run details with contextual commands.
 \\<pichat-jobs-detail-mode-map>\\[pichat-jobs-actions] opens Actions.
-With Evil Normal state, use g a."
+\\[pichat-jobs-chain] opens the run chain the run belongs to.
+With Evil Normal state, use g a and g l."
   (setq-local revert-buffer-function
               (lambda (&rest _) (pichat-jobs-detail-refresh)))
   (add-hook 'window-size-change-functions #'pichat-jobs--resize nil t)

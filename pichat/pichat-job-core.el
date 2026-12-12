@@ -1206,9 +1206,10 @@ Links: requested by a job run's tool, follow-up origin, Repeat and Continue."
 (defun pichat-job--chain (data id)
   "Return the run chain of run ID in store DATA, derived on demand.
 The plist has :root (root run ID), :members (a vector of run records in
-store order) and
-:round: 1 plus the runs of the root's job, up to and including ID, that a job
-run requested.  Repeats and follow-ups do not raise it.  Missing ancestors (a
+store order), :round and :rounds.  A member's round is 1 plus the runs of
+the root's job, up to and including that member, that a job run requested;
+Repeats and follow-ups do not raise it.  :round is ID's round and :rounds a
+vector of every member's round, in member order.  Missing ancestors (a
 deleted run) end the walk, so that run's nearest surviving ancestor is the root."
   (let ((runs (make-hash-table :test #'equal)) (roots (make-hash-table :test #'equal)))
     (seq-doseq (run (plist-get data :runs)) (puthash (plist-get run :id) run runs))
@@ -1229,12 +1230,16 @@ deleted run) end the walk, so that run's nearest surviving ancestor is the root.
              (members (seq-filter (lambda (run) (equal top (root (plist-get run :id))))
                                   (append (plist-get data :runs) nil)))
              (job (plist-get (gethash top runs) :job-id))
-             (upto (seq-take members (1+ (seq-position members (gethash id runs) #'eq)))))
+             (round 1)
+             (rounds (mapcar (lambda (run)
+                               (when (and (equal job (plist-get run :job-id))
+                                          (plist-get (plist-get run :trigger) :requested-by))
+                                 (cl-incf round))
+                               round)
+                             members)))
         (list :root top :members (vconcat members)
-              :round (1+ (seq-count (lambda (run)
-                                      (and (equal job (plist-get run :job-id))
-                                           (plist-get (plist-get run :trigger) :requested-by)))
-                                    upto)))))))
+              :round (nth (seq-position members (gethash id runs) #'eq) rounds)
+              :rounds (vconcat rounds))))))
 
 (defun pichat-job-chain (store id)
   "Return the run chain of run ID in STORE; see `pichat-job--chain'.

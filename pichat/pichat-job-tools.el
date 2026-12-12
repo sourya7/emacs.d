@@ -360,8 +360,10 @@ Every check runs before the first store change, so an error changes nothing."
       (unless (eq (plist-get admission :ready) t)
         (plist-get admission :reason)))))
 
-(defun pichat-job-tools-run-now (params)
+(defun pichat-job-tools-run-now (params &optional guard remember)
   "Start the saved job in PARAMS as in Jobs and return JSON.
+GUARD checks resolved options just before enqueue.  REMEMBER receives
+the starting chat's chain entry after commit, before launch.
 Timing is unchanged.  As in Jobs, a job with the default concurrency has at
 most one unfinished run, so such a job run can never start its own saved
 job; see `pichat-job-conflicting-run'.  The run uses the job's own
@@ -418,9 +420,11 @@ unfinished run, nothing starts and the result names that run with
                                 (progn
                                   (pichat-job-executor-chat-run-started owner chat)
                                   (pichat-job-tools--deliver-chain-finishes)
-                                  (pichat-job-executor-chain-remember owner new chat))
+                                  (let ((entry (pichat-job-executor-chain-remember owner new chat)))
+                                    (when (and entry remember) (funcall remember entry))))
                               (error (message "PiChat could not remember the starting chat: %s"
-                                              (error-message-string err)))))))
+                                              (error-message-string err))))))
+                        guard)
                      ;; Another request already covers this task: name its run.
                      (pichat-job-duplicate
                       (setq duplicate (cadr err))

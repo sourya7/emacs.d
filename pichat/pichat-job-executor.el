@@ -1260,16 +1260,17 @@ Continue work, using the run input.  Callers never supply the task."
                 options)
       options)))
 
-(defun pichat-job-executor-submit-options (executor options &optional accepted)
+(defun pichat-job-executor-submit-options (executor options &optional accepted guard)
   "Persist OPTIONS before admission in EXECUTOR; notify ACCEPTED after commit.
 A run on a task gets its task from its adapter first; another unfinished
 run on the task signals `pichat-job-duplicate' (see
-`pichat-job-enqueue-options')."
-  (let ((id (pichat-job-enqueue-options
-             (pichat-job-executor-store executor)
-             (plist-put (copy-sequence (pichat-job-executor--task-options
-                                        (pichat-job-executor-store executor) options))
-                        :queue-limit pichat-jobs-queue-limit))))
+`pichat-job-enqueue-options').  GUARD may refuse the resolved options
+right before enqueue, after any adapter calls."
+  (let* ((store (pichat-job-executor-store executor))
+         (resolved (pichat-job-executor--task-options store options))
+         (_ (when guard (funcall guard resolved)))
+         (id (pichat-job-enqueue-options
+              store (plist-put (copy-sequence resolved) :queue-limit pichat-jobs-queue-limit))))
     (when accepted (funcall accepted id))
     (pichat-job-executor-notify-changed executor)
     (pichat-job-executor-pump executor)

@@ -447,6 +447,11 @@ characters without control characters."
             (pichat-job-label-check (cadr label)))
           ;; Added without a version bump: older builds load and preserve it.
           (pichat-job--validate-task record)
+          (when (plist-member record :verdict)
+            (unless (and (equal "after-run" (plist-get (plist-get record :task) :role))
+                         (plist-get (plist-get record :trigger) :origin-run)
+                         (member (plist-get record :verdict) '("ACCEPT" "CHANGES" "STOP")))
+              (pichat-job--fail "Invalid task verdict")))
           (let ((workspace (plist-get record :workspace))
                 (per-workspace (member (pichat-job-run-concurrency record)
                                        '("workspace" "task"))))
@@ -1559,6 +1564,45 @@ deleted run) end the walk, so that run's nearest surviving ancestor is the root.
   "Return the run chain of run ID in STORE; see `pichat-job--chain'.
 Members are detached copies."
   (pichat-job--copy (pichat-job--chain (pichat-job-store-data store) id)))
+
+(defun pichat-job-verdict (run)
+  "Return RUN's reported verdict only after successful settlement."
+  (and (equal (plist-get run :state) "finished")
+       (equal (plist-get run :result) "completed")
+       (plist-get run :verdict)))
+
+(defun pichat-job-report-verdict (store id origin round verdict)
+  "Record VERDICT once for running task reviewer ID in STORE.
+ORIGIN and ROUND must identify its direct work run.  The caller must
+check the reporting runtime and the adapter's task identity."
+  (let* ((data (pichat-job--copy (pichat-job-store-data store)))
+         (run (pichat-job--find data :runs id))
+         (work (pichat-job--find data :runs origin))
+         (task (plist-get work :task))
+         (chain (pichat-job--chain data id))
+         (requests (seq-filter
+                    (lambda (child)
+                      (equal id (plist-get (plist-get child :trigger) :requested-by)))
+                    (append (plist-get chain :members) nil))))
+    (unless (and (equal "running" (plist-get run :state))
+                 (not (plist-get run :verdict))
+                 (equal "work" (plist-get task :role))
+                 (equal (plist-put (copy-sequence task) :role "after-run") (plist-get run :task))
+                 (equal id (plist-get (plist-get work :dispatch) :run-id))
+                 (equal origin (plist-get (plist-get run :trigger) :origin-run))
+                 (equal origin (plist-get (plist-get run :event) :run-id))
+                 (eql round (plist-get chain :round))
+                 (eql round (plist-get (plist-get run :event) :round))
+                 (pcase verdict
+                   ("STOP" t)
+                   ("ACCEPT" (not requests))
+                   ("CHANGES" (and (= 1 (length requests))
+                                   (equal "queued" (plist-get (car requests) :state))
+                                   (equal (plist-get task :key)
+                                          (plist-get (plist-get (car requests) :task) :key))))))
+      (pichat-job--fail "Verdict does not match an unreported review and its requests"))
+    (pichat-job--stamp run :verdict verdict)
+    (pichat-job--commit store data)))
 
 (defun pichat-job-chain-delete (store id expected)
   "Delete the whole run chain of run ID from STORE in one transaction.

@@ -78,7 +78,7 @@ Return the stored rule, `allow' or `deny', if there is one.  Otherwise
 return `ask' if MUTATING-P is non-nil, or `allow' if the tool only reads."
   (pichat-approval-load)
   (pcase (pichat-approval-decision tool-name)
-    ('allow 'allow)
+    ('allow (if (eq mutating-p 'once) 'ask 'allow))
     ('deny 'deny)
     (_ (if mutating-p 'ask 'allow))))
 
@@ -125,7 +125,11 @@ PARAMS and optional SUMMARY.  Without a rule, read-only tools are allowed."
   (pcase (pichat-approval-resolve tool-name mutating-p)
     ('allow t)
     ('deny nil)
-    (_ (pichat-approval-prompt tool-name params summary))))
+    (_ (let ((pichat-approval-choices
+              (if (eq mutating-p 'once)
+                  (remove "Always allow" pichat-approval-choices)
+                pichat-approval-choices)))
+         (pichat-approval-prompt tool-name params summary)))))
 
 (provide 'pichat-approval)
 ;;; pichat-approval.el ends here

@@ -129,6 +129,11 @@ before its review asks for corrections."
    ((not (plist-get (plist-get workspace :local) :workspace_path))
     (format "Plan %s's workspace is not on this machine; check it with the plans skill" plan))))
 
+(defvar my/plan-loop-advance nil
+  "Root and binding of the reviewed chain during automatic submission.")
+
+(declare-function my/plan-advance-recheck "pichat-plan-control" (record data))
+
 (defun my/plan-loop-resolve (directory input &optional lookup)
   "Return the task of a plan-worker run in DIRECTORY with run INPUT.
 LOOKUP checks the task key for duplicates and returns a linked run, if any.
@@ -149,6 +154,10 @@ when it has none, and return the task for PiChat Jobs."
     (my/plan-loop--check-plan record plan heading correction)
     (when (and findings (not correction))
       (user-error "Only a linked review can submit findings; start the task without them"))
+    (when (and my/plan-loop-advance
+               (not (equal (cdr my/plan-loop-advance)
+                           (plist-get (plist-get workspace :binding) :binding_id))))
+      (user-error "Workspace changed; inspect the plan before continuing"))
     (when (and (not previous) (equal (plist-get workspace :state) "unbound"))
       (setq workspace (apply #'my/plan-loop--helper directory "workspace" "create" plan
                              "--scope" heading (and from (list "--from" from)))))
@@ -164,6 +173,7 @@ when it has none, and return the task for PiChat Jobs."
       (list :key key :workspace path :label (my/plan-loop--label plan heading)
             :data (append (list :project project :plan plan :task heading :binding binding
                                 :path path)
+                          (and my/plan-loop-advance (list :advance-from (car my/plan-loop-advance)))
                           (and correction '(:correction "yes")))))))
 
 (defun my/plan-loop-recheck (directory data)
@@ -189,7 +199,8 @@ and task that can still run."
      (t (condition-case err
             (progn (my/plan-loop--check-plan record plan (plist-get data :task)
                                             (plist-get data :correction))
-                   nil)
+                   (when (plist-get data :advance-from)
+                     (my/plan-advance-recheck record data)))
           (user-error (error-message-string err)))))))
 
 (defun my/plan-loop--next-task (summary tasks)

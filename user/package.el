@@ -19,6 +19,7 @@
    java
    pichat
    pichat-plan-loop
+   pichat-plan-control
    org
    ;ruby
    ;clojure

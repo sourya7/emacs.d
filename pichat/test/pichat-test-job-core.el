@@ -3115,5 +3115,114 @@ two active runs share a workspace.  Return the run IDs in start order."
         (should-not (plist-get review :workspace))
         (pichat-job-cancel-queued store other)))))
 
+(defun pichat-test-job--with-run-changed (store id function)
+  "Return a copy of STORE's data with FUNCTION applied to run ID's copy."
+  (let ((data (copy-tree (pichat-job-store-data store) t)))
+    (setf (plist-get data :runs)
+          (vconcat (seq-map (lambda (run)
+                              (if (equal id (plist-get run :id)) (funcall function run) run))
+                            (plist-get data :runs))))
+    data))
+
+(ert-deftest pichat-job-task-verdict-is-stored-only-on-a-direct-review ()
+  (pichat-test-job--with-tasks
+    (let* ((a1 (pichat-test-job--on-task store worker "A t1" (task "A t1")))
+           (_ (pichat-job-claim store a1 9))
+           (_ (pichat-test-job--stop store a1))
+           (review (pichat-test-job--after-run store a1))
+           (before (pichat-job-store-data store)))
+      (cl-flet ((refused (id function &optional message)
+                  (let ((data (pichat-test-job--with-run-changed store id function)))
+                    (should (equal (or message "Invalid task verdict")
+                                   (cadr (should-error (pichat-job--commit store data)
+                                                       :type 'pichat-job-error))))
+                    ;; Nor does a store file holding it load.
+                    (let ((copy (expand-file-name "invalid.json" directory)))
+                      (with-temp-file copy
+                        (insert (decode-coding-string
+                                 (json-serialize data :null-object nil :false-object :false)
+                                 'utf-8)))
+                      (should-error (pichat-job-store-open copy) :type 'pichat-job-error)))))
+        ;; Only after-run runs on a task carry a verdict.
+        (refused a1 (lambda (run) (plist-put run :verdict "ACCEPT")))
+        ;; It names its origin run (follow-up provenance is checked first).
+        (refused review (lambda (run)
+                          (plist-put run :trigger (plist-put (copy-sequence (plist-get run :trigger))
+                                                             :origin-run nil))
+                          (plist-put run :verdict "ACCEPT"))
+                 "Invalid lifecycle provenance or recursive follow-up")
+        ;; Only the three verdicts.
+        (dolist (verdict '("accept" "MAYBE" 1))
+          (refused review (lambda (run) (plist-put run :verdict verdict))))
+        (should (equal before (pichat-job-store-data store)))
+        ;; A valid verdict survives a reload.
+        (pichat-job--commit store (pichat-test-job--with-run-changed
+                                   store review (lambda (run) (plist-put run :verdict "STOP"))))
+        (should (equal "STOP" (plist-get (pichat-job-record (pichat-job-store-open file) 'runs review)
+                                         :verdict)))
+        ;; The same serialization of valid data loads.
+        (let ((copy (expand-file-name "valid.json" directory)))
+          (with-temp-file copy
+            (insert (decode-coding-string
+                     (json-serialize (pichat-job-store-data store)
+                                     :null-object nil :false-object :false)
+                     'utf-8)))
+          (should (pichat-job-store-open copy)))))))
+
+(ert-deftest pichat-job-task-verdict-is-reported-once-by-the-running-direct-review ()
+  (pichat-test-job--with-tasks
+    (let* ((a1 (pichat-test-job--on-task store worker "A t1" (task "A t1")))
+           (_ (pichat-job-claim store a1 9))
+           (_ (pichat-test-job--stop store a1))
+           (review (pichat-test-job--after-run store a1))
+           (token (plist-get (pichat-job-claim store review 9) :attempt))
+           (b1 (pichat-test-job--on-task store worker "B t1" (task "B t1"))))
+      (cl-flet ((refused (id origin round verdict)
+                  (let ((before (pichat-job-store-data store)))
+                    (should-error (pichat-job-report-verdict store id origin round verdict)
+                                  :type 'pichat-job-error)
+                    (should (equal before (pichat-job-store-data store)))))
+                (verdict (id) (plist-get (pichat-job-record store 'runs id) :verdict)))
+        ;; Not running yet.
+        (refused review a1 1 "ACCEPT")
+        (pichat-job-advance store review token "running")
+        ;; Wrong origin, round, verdict, or a run that is not a review.
+        (refused review b1 1 "ACCEPT")
+        (refused review review 1 "ACCEPT")
+        (refused review a1 2 "ACCEPT")
+        (refused review a1 1 "MAYBE")
+        (refused a1 a1 1 "ACCEPT")
+        ;; CHANGES needs the review's queued correction of the same task.
+        (refused review a1 1 "CHANGES")
+        (let ((a2 (pichat-test-job--on-task store worker "A t1" (task "A t1")
+                                            :requested-by review)))
+          ;; Once corrections are requested, ACCEPT no longer fits.
+          (refused review a1 1 "ACCEPT")
+          (pichat-job-report-verdict store review a1 1 "CHANGES")
+          (should (equal "CHANGES" (verdict review)))
+          ;; Reported once: neither a repeat nor another verdict.
+          (refused review a1 1 "CHANGES")
+          (refused review a1 1 "STOP")
+          ;; Hidden until the review settles successfully.
+          (should-not (pichat-job-verdict (pichat-job-record store 'runs review)))
+          (pichat-job-advance store review token "settling")
+          (should-not (pichat-job-verdict (pichat-job-record store 'runs review)))
+          (pichat-job-advance store review token "finished"
+                              '(:result "completed" :safe-to-release t :synchronized t))
+          (should (equal "CHANGES" (pichat-job-verdict (pichat-job-record store 'runs review))))
+          ;; A finished review reports nothing more.
+          (refused review a1 1 "STOP")
+          (should (equal a2 (plist-get (pichat-job-record store 'runs a2) :id))))
+        ;; A failed review keeps its stored verdict hidden.
+        (pichat-job-claim store b1 9)
+        (pichat-test-job--stop store b1)
+        (let* ((review-b (pichat-test-job--after-run store b1))
+               (token-b (plist-get (pichat-job-claim store review-b 9) :attempt)))
+          (pichat-job-advance store review-b token-b "running")
+          (pichat-job-report-verdict store review-b b1 1 "STOP")
+          (pichat-test-job--stop store review-b)
+          (should (equal "STOP" (verdict review-b)))
+          (should-not (pichat-job-verdict (pichat-job-record store 'runs review-b))))))))
+
 (provide 'pichat-test-job-core)
 ;;; pichat-test-job-core.el ends here

@@ -243,6 +243,50 @@
       (setq pichat-approval-rules nil)
       (should-not (pichat-approval-approve-p "mutate" t)))))
 
+(ert-deftest pichat-approval-once-tool-asks-every-call-despite-a-stored-allow ()
+  (pichat-test-with-clean-state
+    (pichat-test-with-approval-file
+      (let ((executions 0) collections answer)
+        (pichat-define-tool pichat-test-once (:mutating once)
+          (cl-incf executions)
+          "ran")
+        (pichat-define-tool pichat-test-always (:mutating t)
+          (cl-incf executions)
+          "ran")
+        (should (eq 'once (pichat-tool-mutating-p (gethash "pichat-test-once" pichat-tools-registry))))
+        (setq pichat-approval-rules '(("pichat-test-once" . allow) ("pichat-test-always" . allow)))
+        (pichat-approval-save)
+        (cl-letf (((symbol-function 'completing-read)
+                   (lambda (_message choices &rest _)
+                     (push choices collections)
+                     answer)))
+          (cl-flet ((call (name)
+                      (json-parse-string
+                       (pichat-tools-execute-json
+                        (format "{\"name\":\"%s\",\"params\":{}}" name) nil 'all)
+                       :object-type 'plist :array-type 'list)))
+            ;; A stored allow still asks, without offering a rule to store.
+            (setq answer "Deny")
+            (should (eq t (plist-get (call "pichat-test-once") :isError)))
+            (should (= 0 executions))
+            (should (equal '(("Allow once" "Deny")) collections))
+            (setq answer "Allow once")
+            (should-not (plist-get (call "pichat-test-once") :isError))
+            (should (= 1 executions))
+            (should (= 2 (length collections)))
+            ;; A plain mutating tool keeps using its stored allow.
+            (should-not (plist-get (call "pichat-test-always") :isError))
+            (should (= 2 executions))
+            (should (= 2 (length collections)))
+            ;; A stored deny still blocks the once tool without asking.
+            (setq pichat-approval-rules '(("pichat-test-once" . deny)))
+            (pichat-approval-save)
+            (should (eq t (plist-get (call "pichat-test-once") :isError)))
+            (should (= 2 executions))
+            (should (= 2 (length collections)))))
+        ;; Nothing the prompt offered changed the stored rules.
+        (should (equal '(("pichat-test-once" . deny)) pichat-approval-rules))))))
+
 (ert-deftest pichat-approval-mutating-tool-can-be-allowed-once-without-saving-rule ()
   (pichat-test-with-clean-state
     (pichat-test-with-approval-file

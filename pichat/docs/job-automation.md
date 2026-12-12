@@ -181,6 +181,33 @@ or prove approval. **One per workspace** makes jobs take turns in a jj
 workspace, but nothing stops other processes there; avoid changing one plan
 from two checkouts at once.
 
+### Stopping after a reviewed task
+
+With the `plan-orchestrator` configuration, ask to run a plan for one
+task or to completion. Check **One task only** or **Continue after each
+ACCEPT** in the `pichat_plan_start` approval before choosing **Allow once**.
+In the starting chat, **Actions → Job run chain** shows the task, plan and
+workspace links, the reviewer run and whether the next task is automatic.
+
+- **Stop after this task** turns off automatic starts for this chain, even
+  if its message reaches the chat later. The current task, its review and
+  any correction rounds can finish. Once the next task has been submitted,
+  open its chain instead. For an immediate stop use **Cancel run** on the
+  specific run. Its after-run job can still run; check for **Needs
+  inspection** before doing anything else in that workspace.
+- The orchestrator uses `pichat_plan_chain` to inspect a notification and
+  `pichat_plan_continue` to advance. Only a completed review that reported
+  **ACCEPT** with `pichat_job_report_verdict` can advance. A new task
+  starts a new chain. Decision tasks, run limits and workspace checks still
+  apply. Automatic starts require the same live chat and Pi session.
+- **Not notified** means to inspect the chain yourself. Check the reviewer's
+  answer and plan, then request a fresh start if appropriate. Jobs does not
+  replay a missed notification or restore permission after restart.
+
+Use the `plan-reviewer` preset for the reviewer. Re-import the saved job
+when its preset changes. For unattended reviews and advances, check the
+approval rules for the verdict, correction and continuation tools first.
+
 ### Several plans at once
 
 To run a worker and reviewer loop on several plans at once, define a task

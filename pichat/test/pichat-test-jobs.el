@@ -2905,6 +2905,35 @@ A caller never supplies the task, and Repeat checks it again."
             (should (equal "A t1" (plist-get (pichat-job-record store 'runs repeat) :input)))
             (should (member repeat started))))))))
 
+(ert-deftest pichat-job-executor-submit-guard-refuses-resolved-options-before-enqueue ()
+  (pichat-test-with-job-views
+    (let* ((pichat-job-task-adapters nil)
+           (tasks (pichat-test-job-tasks store project-dir))
+           (worker (plist-get tasks :worker))
+           seen accepted started)
+      (cl-letf (((symbol-function 'pichat-job-executor--start)
+                 (lambda (_executor run) (push (plist-get run :id) started))))
+        (should (equal "No more tasks"
+                       (cadr (should-error
+                              (pichat-job-executor-submit-options
+                               executor (list :job-id worker :input "A t1")
+                               (lambda (id) (push id accepted))
+                               (lambda (options)
+                                 (setq seen options)
+                                 (user-error "No more tasks")))
+                              :type 'user-error))))
+        ;; The guard saw the task the adapter resolved; nothing was queued.
+        (should (equal "A/t1" (plist-get (plist-get seen :task) :key)))
+        (should (= 0 (length (pichat-job-records store 'runs))))
+        (should-not accepted)
+        (should-not started)
+        ;; A guard that returns lets the run start.
+        (let ((id (pichat-job-executor-submit-options
+                   executor (list :job-id worker :input "A t1")
+                   (lambda (id) (push id accepted)) #'ignore)))
+          (should (equal (list id) accepted))
+          (should (equal (list id) started)))))))
+
 (ert-deftest pichat-jobs-editor-sets-runs-at-once-and-checks-the-workspace-before-saving ()
   (pichat-test-with-job-views
     (let* ((repo (pichat-test-jj-repository (expand-file-name "repo" project-dir)))
@@ -6485,6 +6514,57 @@ FIELD is :created-at, :started-at or :finished-at."
           (should (string-match-p "^Answer\n[^▸]*Changes needed\\." text))
           (should-not (string-match-p "^Outcome:\\|^Started:\\|^After:\\|^Next:" text)))
         (should (equal (pichat-test-jobs-button-labels) '("▸ Details")))))))
+
+(ert-deftest pichat-jobs-review-report-shows-a-verdict-only-after-successful-settlement ()
+  (pichat-test-with-job-views
+    (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))
+      (let* ((pichat-job-task-adapters nil)
+             (tasks (pichat-test-job-tasks store project-dir))
+             (worker (plist-get tasks :worker))
+             (digest (pichat-job-evidence-save store '(:version 1 :response "Accepted."
+                                                       :transcript "T"))))
+        (cl-labels ((review (input)
+                      (let* ((work (pichat-job-enqueue-options
+                                    store (list :job-id worker :input input
+                                                :task (pichat-job-task-resolve
+                                                       (pichat-job-record store 'jobs worker)
+                                                       input))))
+                             (_ (pichat-test-jobs-finish store work "completed"))
+                             (id (plist-get (plist-get (pichat-job-record store 'runs work)
+                                                       :dispatch)
+                                            :run-id))
+                             (token (plist-get (pichat-job-claim store id) :attempt)))
+                        (pichat-job-advance store id token "running")
+                        (list work id token)))
+                    (outcome (id)
+                      (pichat-test-job-report executor 'runs id)
+                      (let ((text (buffer-string)))
+                        (and (string-match "^Outcome: \\([^;\n]*\\);" text)
+                             (match-string 1 text)))))
+          (pcase-let ((`(,work-a ,review-a ,token-a) (review "A t1"))
+                      (`(,work-b ,review-b ,token-b) (review "B t1")))
+            ;; Simultaneous reviews of two plans report different verdicts.
+            (pichat-job-report-verdict store review-a work-a 1 "ACCEPT")
+            (pichat-job-executor-submit-options
+             executor (list :job-id worker :requested-by review-b
+                            :input "B t1\nfindings (round 1):\n1. Fix"))
+            (pichat-job-report-verdict store review-b work-b 1 "CHANGES")
+            ;; Still running: no outcome, and never the stored verdict.
+            (should-not (outcome review-a))
+            (should-not (string-match-p "ACCEPT" (buffer-string)))
+            (pichat-job-advance store review-a token-a "settling")
+            (pichat-job-advance store review-a token-a "finished"
+                                (list :result "completed" :safe-to-release t :synchronized t
+                                      :evidence digest))
+            (should (equal "ACCEPT" (outcome review-a)))
+            (should (string-match-p "^Outcome: ACCEPT; read the Answer$" (buffer-string)))
+            ;; A failed review hides its verdict: not reported.
+            (pichat-job-advance store review-b token-b "finished"
+                                '(:result "failed" :safe-to-release t :synchronized t))
+            (should (equal "not reported" (outcome review-b)))
+            (should-not (string-match-p "CHANGES" (buffer-string)))
+            ;; The worker it reviewed reports no verdict of its own.
+            (should (equal "not reported" (outcome work-a)))))))))
 
 (ert-deftest pichat-jobs-repeated-and-continued-review-link-after-to-the-original-worker ()
   (pichat-test-with-job-views

@@ -232,9 +232,10 @@ The summary of a run report:
 - **Execution:** whether the run completed, failed, was cancelled or needs
   inspection. **Completed** means the run ended normally, not that its work
   was accepted.
-- **Outcome:** in a run chain, a finished run says that it reported no
-  outcome and links to its answer. Jobs records no verdict of its own;
-  read the answer.
+- **Outcome:** a task reviewer can report **ACCEPT**, **CHANGES** or
+  **STOP** for the run named under **After**. The verdict appears on that
+  reviewer's report only after the reviewer completes. **Not reported**
+  means to check the **Answer** link, not to assume acceptance.
 - **After:** the run this after-run job followed (also for a Repeat or
   Continue work of it, which keeps the same stop event), and **Started:** each run
   this run started with `pichat_job_run_now`, with its round. **Run input it

@@ -111,7 +111,8 @@ encode as JSON, so a registered tool can always be declared to Pi."
 (defmacro pichat-define-tool (name args &rest body)
   "Define an Emacs-defined tool named NAME.
 ARGS is a plist accepting :label, :description, :parameters, :instructions,
-:mutating, :group and :approval-summary.  :group names
+:mutating, :group and :approval-summary.  Use :mutating once to require
+explicit approval for every call, even with an allow rule.  :group names
 the Tools list group; it affects presentation and selection convenience,
 never approval.  :approval-summary is evaluated to a function (for example
 #\='my-summary) called with the call's params; it returns a short human
@@ -132,7 +133,7 @@ runtime is `pichat-tools-calling-session'."
          :parameters ',(or (plist-get args :parameters) '(:type "object" :additionalProperties t))
          :function #',fn
          :instructions ,(plist-get args :instructions)
-         :mutating-p ,(if (plist-get args :mutating) t nil)
+         :mutating-p ',(plist-get args :mutating)
          :group ,(plist-get args :group)
          :approval-summary ,(plist-get args :approval-summary))))))
 

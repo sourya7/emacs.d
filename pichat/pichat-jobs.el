@@ -1344,6 +1344,10 @@ says how it started."
                 (pichat-job-error nil)))
             ids))
 
+(defvar pichat-jobs-chain-report-functions nil
+  "Functions inserting task details in a chain report, given OWNER and CHAIN.
+Use only cached state; do not prompt or change windows during refresh.")
+
 (defun pichat-jobs--insert-chain-overview (owner chain numbers)
   "Insert run CHAIN's size, rounds, times and current step from OWNER.
 NUMBERS maps member run IDs to their place in the chain."
@@ -1434,6 +1438,7 @@ Point and window points stay on the same runs."
     (if (null members)
         (insert "Run chain deleted. Evidence and saved sessions retained.\n")
       (pichat-jobs--insert-chain-overview owner chain numbers)
+      (pichat-hooks-run 'pichat-jobs-chain-report-functions owner chain)
       (cl-loop with rounds = (pichat-jobs--chain-rounds-p chain)
                for run in members
                for round across (plist-get chain :rounds)
@@ -2431,8 +2436,7 @@ redraws the report and does nothing."
 (defun pichat-jobs--insert-related (owner record chain answer)
   "Insert what RECORD in OWNER reported and the runs it follows or started.
 CHAIN is RECORD's run chain.  ANSWER is non-nil when the report shows an
-answer.  Jobs records no outcome besides the execution result, so a run
-in a chain says that none was reported and points to its answer.  After
+answer.  Without a settled verdict, point to the answer.  After
 names the run whose stop event RECORD received, also when RECORD repeats
 or continues an after-run run, and only when that run is in CHAIN.  A run
 started with a job tool by RECORD is listed with its round, and its run
@@ -2454,7 +2458,7 @@ input is folded below it."
                                 (equal id (plist-get (plist-get run :trigger) :requested-by)))
                               members)))
     (when (and (> (length members) 1) (member (plist-get record :state) '("finished" "uncertain")))
-      (insert "Outcome: not reported; ")
+      (insert "Outcome: " (or (pichat-job-verdict record) "not reported") "; ")
       (if answer
           (progn (insert "read the ")
                  (pichat-jobs--insert-link

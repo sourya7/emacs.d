@@ -803,6 +803,91 @@ Use the whole 80-column terminal, or half of it when NARROW."
 (ert-deftest pichat-integration-jobs-live-ui-run-once-then-save-narrow ()
   (pichat-test-jobs-live-ui--run-once-then-save t))
 
+(defun pichat-test-jobs-live-ui--independent-failure (narrow)
+  "Plan A fails, Plan B runs with the same saved worker; A still needs you.
+Open A from Needs attention and Repeat it by keys, in the whole 80-column
+terminal or half of it when NARROW."
+  (should-not noninteractive)
+  (pichat-test-with-job-executor
+      (:script '(:turns [(:text "PLAN_B_RESULT" :delayMs 100)]))
+    (let* ((pichat-jobs--executor executor)
+           (pichat-jobs-file (pichat-job-store-file store))
+           (pichat-jobs-initial-view 'current)
+           (pichat-jobs--last-view nil)
+           (worker (pichat-job-save store (plist-put (pichat-test-job-spec project-dir)
+                                                     :title "Worker")))
+           (plan-a (pichat-job-enqueue-options store (list :job-id worker :label "Plan A")))
+           (status (lambda (id)
+                     (substring-no-properties (aref (cadr (assoc id tabulated-list-entries)) 2))))
+           plan-b retry)
+      (let ((token (plist-get (pichat-job-claim store plan-a) :attempt)))
+        (pichat-job-advance store plan-a token "finished"
+                            '(:result "failed" :safe-to-release t :synchronized t)))
+      (unwind-protect
+          (save-window-excursion
+            (delete-other-windows)
+            (should (= 80 (frame-width)))
+            (when narrow (split-window-right))
+            ;; Plan B with the same saved worker runs to completion.
+            (setq plan-b (pichat-job-executor-submit-options
+                          executor (list :job-id worker :label "Plan B")))
+            (pichat-test-job-wait store plan-b "finished")
+            (pichat-test-assert-provider-script-consumed status-file)
+            (execute-kbd-macro (kbd "M-x pichat-jobs RET"))
+            (if narrow (should (< (window-body-width) 45))
+              (should (>= (window-body-width) 78)))
+            ;; Current opens with Plan A first, still needing attention.
+            (should (eq (pichat-jobs--view) 'current))
+            (should (equal (caar tabulated-list-entries) plan-a))
+            (should (equal (funcall status plan-a) "! Failed"))
+            (should (equal (funcall status plan-b) "Completed"))
+            (should (string-match-p "\\`Current · 1 need attention" mode-line-process))
+            ;; Runs filtered by Needs attention lists exactly Plan A.
+            (execute-kbd-macro (kbd "TAB"))
+            (should (eq (pichat-jobs--view) 'runs))
+            (execute-kbd-macro (kbd (if (pichat-view-evil-normal-p) "g f" "f")))
+            (should (equal (mapcar #'car tabulated-list-entries) (list plan-a)))
+            (should (string-match-p "Plan A" (buffer-string)))
+            ;; Open A and retry it explicitly.
+            (goto-char (point-min))
+            (pichat-jobs--select plan-a)
+            (execute-kbd-macro (kbd "RET"))
+            (should (equal pichat-jobs--detail (cons 'runs plan-a)))
+            (with-temp-file script-file
+              (insert "{\"turns\":[{\"text\":\"PLAN_A_RETRY\"}]}"))
+            (execute-kbd-macro (kbd (if (pichat-view-evil-normal-p) "g a r" "a r")))
+            (should (eq (pichat-job--composer-kind (pichat-job--menu-composer)) 'repeat))
+            (execute-kbd-macro (kbd "r"))
+            (setq retry (plist-get (seq-find (lambda (run)
+                                               (equal plan-a (plist-get (plist-get run :trigger)
+                                                                        :repeat-of)))
+                                             (pichat-job-records store 'runs))
+                                   :id))
+            (should retry)
+            (pichat-test-job-wait store retry "finished")
+            (pichat-test-assert-provider-script-consumed status-file)
+            (should (equal (plist-get (pichat-job-record store 'runs retry) :label) "Plan A"))
+            ;; Back in the list, Plan A no longer needs attention.
+            (execute-kbd-macro (kbd "q"))
+            (should (derived-mode-p 'pichat-jobs-mode))
+            (should (eq (pichat-jobs--view) 'runs))
+            (revert-buffer nil t)
+            (should (string-match-p "\\`Runs · 0 need attention" mode-line-process))
+            ;; The open row stays under the filter until it is applied again.
+            (should (equal (funcall status plan-a) "Failed"))
+            (execute-kbd-macro (kbd (if (pichat-view-evil-normal-p) "g f" "f")))
+            (should (equal (funcall status retry) "Completed"))
+            (should (equal (funcall status plan-b) "Completed"))
+            (execute-kbd-macro (kbd (if (pichat-view-evil-normal-p) "g f" "f")))
+            (should-not tabulated-list-entries))
+        (when transient--prefix (transient-quit-all))))))
+
+(ert-deftest pichat-integration-jobs-live-ui-independent-failure ()
+  (pichat-test-jobs-live-ui--independent-failure nil))
+
+(ert-deftest pichat-integration-jobs-live-ui-independent-failure-narrow ()
+  (pichat-test-jobs-live-ui--independent-failure t))
+
 (ert-deftest pichat-integration-jobs-live-ui-manual-flow ()
   (should-not noninteractive)
   (pichat-test-with-job-executor

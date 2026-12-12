@@ -2466,11 +2466,11 @@
       (should (string-match-p "Nothing needs you" (buffer-string)))
       (should-error (pichat-jobs-goto-blocker) :type 'user-error))))
 
-(ert-deftest pichat-jobs-old-and-replaced-failures-do-not-need-attention ()
+(ert-deftest pichat-jobs-old-and-retried-failures-do-not-need-attention ()
   (pichat-test-with-job-views
     (let* ((spec (pichat-test-job-spec project-dir))
            (worker (pichat-job-save store (plist-put (copy-tree spec) :title "Worker")))
-           (replaced (pichat-test-jobs-finish store (pichat-job-enqueue store nil worker) "failed"))
+           (earlier (pichat-test-jobs-finish store (pichat-job-enqueue store nil worker) "failed"))
            (latest (pichat-test-jobs-finish store (pichat-job-enqueue store nil worker) "failed"))
            (one-off (pichat-test-jobs-finish store (pichat-job-enqueue store spec) "failed"))
            (repeat (pichat-job-enqueue-options store (list :repeat-of one-off)))
@@ -2480,23 +2480,24 @@
       (pichat-jobs)
       (pichat-jobs-toggle-back)
       (should (eq (pichat-jobs--view) 'runs))
-      ;; Only the latest, recent problem of each piece of work needs attention.
-      (should (string-match-p "\\`Runs · 1 need attention " mode-line-process))
+      ;; Recent problems need attention until retried; a later run of the same
+      ;; job is independent work and replaces nothing.
+      (should (string-match-p "\\`Runs · 2 need attention " mode-line-process))
       (let ((status (lambda (id)
                       (substring-no-properties (aref (cadr (assoc id tabulated-list-entries)) 2)))))
         (should (equal (funcall status latest) "! Failed"))
-        (should (equal (funcall status replaced) "Failed"))
+        (should (equal (funcall status earlier) "! Failed"))
         (should (equal (funcall status one-off) "Failed"))
         (should (equal (funcall status (car old)) "Failed"))
-        (should (eq (get-text-property 0 'face (aref (cadr (assoc replaced tabulated-list-entries)) 2))
+        (should (eq (get-text-property 0 'face (aref (cadr (assoc one-off tabulated-list-entries)) 2))
                     'error)))
       (call-interactively (key-binding (kbd "f")))
-      (should (equal (mapcar #'car tabulated-list-entries) (list latest)))
-      ;; Current shows replaced failures as recent results, never old ones.
+      (should (equal (mapcar #'car tabulated-list-entries) (list latest earlier)))
+      ;; Current shows retried failures as recent results, never old ones.
       (pichat-jobs-toggle-back)
       (should (eq (pichat-jobs--view) 'current))
-      (should (equal (mapcar #'car tabulated-list-entries) (list latest repeat one-off replaced)))
-      (should (equal (pichat-test-jobs-statuses) '("! Failed" "Waiting" "Failed" "Failed")))
+      (should (equal (mapcar #'car tabulated-list-entries) (list latest earlier repeat one-off)))
+      (should (equal (pichat-test-jobs-statuses) '("! Failed" "! Failed" "Waiting" "Failed")))
       ;; A shorter recent window turns the latest problem into an old one.
       ;; (The selected row would stay; select the waiting run instead.)
       (pichat-jobs--select repeat)
@@ -2525,10 +2526,10 @@
               (pichat-jobs-toggle-back)
               (call-interactively (key-binding (kbd "f")))
               (should (equal (mapcar #'car tabulated-list-entries) (list third second first)))
-              ;; A scheduled run of the selected failure's job replaces it in the
-              ;; background; the row stays selected but no longer needs attention.
+              ;; A Repeat of the selected failure replaces it in the background;
+              ;; the row stays selected but no longer needs attention.
               (pichat-jobs--select first)
-              (pichat-job-enqueue store nil first-job)
+              (pichat-job-enqueue-options store (list :repeat-of first))
               (pichat-job-executor-notify-changed executor)
               (should (equal (tabulated-list-get-id) first))
               (should (equal (mapcar #'car tabulated-list-entries) (list third second first)))
@@ -2538,7 +2539,7 @@
               (set-window-point list-window (save-excursion (pichat-jobs--select second) (point)))
               (select-window (split-window-below))
               (switch-to-buffer (setq elsewhere (get-buffer-create " *pichat-test elsewhere*")))
-              (pichat-job-enqueue store nil second-job)
+              (pichat-job-enqueue-options store (list :continue-of second))
               (pichat-job-executor-notify-changed executor)
               (should (eq (current-buffer) elsewhere))
               (with-current-buffer jobs
@@ -2556,6 +2557,85 @@
               (should (equal (mapcar #'car tabulated-list-entries) (list third)))
               (should-not (pichat-session-list))))
         (when (buffer-live-p elsewhere) (kill-buffer elsewhere))))))
+
+(ert-deftest pichat-jobs-independent-runs-of-one-job-keep-unresolved-work-visible ()
+  "Other runs of the same saved job never clear a run's problem.
+Plan A fails and Plan A's review never starts; the same jobs then run for
+Plan B.  Only an explicit Repeat of a Plan A run resolves it."
+  (pichat-test-with-job-views
+    (let* ((spec (pichat-test-job-spec project-dir))
+           (worker (pichat-job-save store (plist-put (copy-tree spec) :title "Worker")))
+           (reviewer (pichat-job-save store (plist-put (copy-tree spec) :title "Reviewer")))
+           (reviewed (pichat-job-save store (plist-put (plist-put (copy-tree spec) :title "Reviewed")
+                                                      :after-job-id reviewer)))
+           (plan-a (pichat-test-jobs-finish
+                    store (pichat-job-enqueue-options store (list :job-id worker :label "Plan A"))
+                    "failed"))
+           ;; Plan A's worker completes, but its after-run review cannot start.
+           (review-a (let ((id (pichat-job-enqueue-options
+                                store (list :job-id reviewed :label "Plan A reviewed"))))
+                       (cl-letf (((symbol-function 'pichat-job--enqueue-data)
+                                  (lambda (&rest _) (error "No follow-up"))))
+                         (pichat-test-jobs-finish store id "completed"))))
+           (status (lambda (id)
+                     (substring-no-properties (aref (cadr (assoc id tabulated-list-entries)) 2))))
+           (expect
+            (lambda (count a-status review-status)
+              (should (string-match-p (format "\\`Runs · %d need attention " count)
+                                      mode-line-process))
+              (should (equal (funcall status plan-a) a-status))
+              (should (equal (funcall status review-a) review-status))))
+           (filter (lambda ()
+                     (call-interactively (key-binding (kbd "f")))
+                     (prog1 (mapcar #'car tabulated-list-entries)
+                       (call-interactively (key-binding (kbd "f")))))))
+      (should (equal (plist-get (plist-get (pichat-job-record store 'runs review-a) :dispatch) :state)
+                     "not-dispatched"))
+      (pichat-jobs)
+      (pichat-jobs-toggle-back)
+      (should (eq (pichat-jobs--view) 'runs))
+      (funcall expect 2 "! Failed" "! Completed")
+      (should (equal (funcall filter) (list review-a plan-a)))
+      ;; Plan B with the same saved jobs, queued: Plan A still needs you.
+      (let ((plan-b (pichat-job-enqueue-options store (list :job-id worker :label "Plan B")))
+            (review-b (pichat-job-enqueue-options store (list :job-id reviewed :label "Plan B reviewed"))))
+        (pichat-job-executor-notify-changed executor)
+        (funcall expect 2 "! Failed" "! Completed")
+        (should (equal (funcall filter) (list review-a plan-a)))
+        ;; And after Plan B finished, its review dispatched normally.
+        (pichat-test-jobs-finish store plan-b "completed")
+        (pichat-test-jobs-finish store review-b "completed")
+        (should (equal (plist-get (plist-get (pichat-job-record store 'runs review-b) :dispatch) :state)
+                       "queued"))
+        (pichat-job-executor-notify-changed executor)
+        (funcall expect 2 "! Failed" "! Completed")
+        (should (equal (funcall status plan-b) "Completed"))
+        (should (equal (funcall status review-b) "Completed"))
+        (should (equal (funcall filter) (list review-a plan-a)))
+        ;; Current lists Plan A's runs first, as needing attention.
+        (pichat-jobs-toggle-back)
+        (should (eq (pichat-jobs--view) 'current))
+        (should (equal (seq-take (mapcar #'car tabulated-list-entries) 2) (list review-a plan-a)))
+        (should (equal (seq-take (pichat-test-jobs-statuses) 2) '("! Completed" "! Failed")))
+        (should (string-match-p "\\`Current · 2 need attention " mode-line-process))
+        (pichat-jobs-toggle))
+      ;; Retrying Plan A explicitly resolves it; the open row keeps its place.
+      (call-interactively (key-binding (kbd "f")))
+      (pichat-jobs--select plan-a)
+      (let ((retry (pichat-job-enqueue-options store (list :repeat-of plan-a))))
+        (should (equal (plist-get (pichat-job-record store 'runs retry) :label) "Plan A")))
+      (pichat-job-executor-notify-changed executor)
+      (should (equal (tabulated-list-get-id) plan-a))
+      (should (equal (mapcar #'car tabulated-list-entries) (list review-a plan-a)))
+      (call-interactively (key-binding (kbd "f")))
+      (funcall expect 1 "Failed" "! Completed")
+      (should (equal (funcall filter) (list review-a)))
+      ;; So does a Repeat of the run whose review never started.
+      (pichat-job-enqueue-options store (list :repeat-of review-a))
+      (pichat-job-executor-notify-changed executor)
+      (funcall expect 0 "Failed" "Completed")
+      (should (equal (funcall filter) nil))
+      (should-not (pichat-session-list)))))
 
 (ert-deftest pichat-jobs-goto-blocker-explains-waits-and-reaches-the-blocker ()
   (pichat-test-with-job-views

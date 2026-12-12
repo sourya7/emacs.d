@@ -112,9 +112,11 @@ A status starting with `!` needs you now:
   the list keeps its row.
 - **Needs inspection**: see [Uncertain runs](#uncertain-runs).
 - **Failed**, **Needs review**, or a follow-up that did not start, while it
-  is recent (`pichat-jobs-recent-days`) and no later run of the same job, no
-  Repeat and no Continue work replaced it. Older or replaced ones stay in
-  Runs without `!`.
+  is recent (`pichat-jobs-recent-days`) and you have not retried it with
+  Repeat or Continue work. Older or retried ones stay in Runs without `!`.
+  Other runs of the same job, for example the same worker on another plan,
+  never clear it: each run's problem stays until you retry that run or it
+  is no longer recent.
 
 Under `f`, a selected or marked run stays listed after it stops needing
 you, for example once you answer its question, until you change the view

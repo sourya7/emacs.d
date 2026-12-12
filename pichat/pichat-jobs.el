@@ -40,8 +40,8 @@ After you switch views, Jobs reopens in the view you chose last."
 (defcustom pichat-jobs-recent-days 7
   "Days for which a finished job run counts as recent.
 Current lists recent results, and a failed or review-needing run older
-than this no longer needs attention.  So does one that a later run of the
-same job, a Repeat or a Continue work replaced."
+than this no longer needs attention.  So does one that a Repeat or a
+Continue work of it replaced; a later run of the same job does not."
   :type 'natnum :group 'pichat-jobs)
 
 (defconst pichat-jobs--recent-limit 10
@@ -199,17 +199,14 @@ every definition row."
 
 (defun pichat-jobs--superseded-table (runs)
   "Return a table of the IDs of RUNS that a later run replaced.
-A run is replaced by a later run of the same saved job, and by a Repeat or
-Continue work of it.  RUNS are in creation order."
-  (let ((table (make-hash-table :test #'equal))
-        (latest (make-hash-table :test #'equal)))
+Only an explicit Repeat or Continue work replaces the run it names.  The
+same saved job, workspace, run chain or label, or a later time, does not:
+independent runs of one job each keep their own unresolved result."
+  (let ((table (make-hash-table :test #'equal)))
     (seq-doseq (run runs)
-      (let ((trigger (plist-get run :trigger)) (job (plist-get run :job-id)))
+      (let ((trigger (plist-get run :trigger)))
         (dolist (key '(:repeat-of :continue-of))
-          (when-let* ((origin (plist-get trigger key))) (puthash origin t table)))
-        (when job
-          (when-let* ((previous (gethash job latest))) (puthash previous t table))
-          (puthash job (plist-get run :id) latest))))
+          (when-let* ((origin (plist-get trigger key))) (puthash origin t table)))))
     table))
 
 (defun pichat-jobs--superseded-p (owner run)
@@ -236,7 +233,8 @@ See `pichat-jobs--superseded-table'."
   "Return non-nil if cached RUN in OWNER needs human attention now.
 An uncertain run and a run waiting for input always do.  A failed or
 review-needing run, or one whose follow-up was not dispatched, does while it
-is recent and no later run replaced it; otherwise it is an old failure."
+is recent and no Repeat or Continue work of it exists; otherwise it is an
+old failure.  Later runs of the same job do not change this."
   (or (equal (plist-get run :state) "uncertain")
       (equal (pichat-jobs--state owner run) "Needs input")
       (and (pichat-jobs--problem-p run)
@@ -624,7 +622,7 @@ echo area says why."
       (pichat-jobs--show-detail owner 'runs (plist-get run :id))
       (message "%s" (if (pichat-jobs--attention-p owner run)
                         "Read the result; Actions offers Continue work and Repeat"
-                      "An old result: a later run replaced it, or it is no longer recent")))
+                      "An old result: a Repeat or Continue work replaced it, or it is no longer recent")))
      ((equal state "scheduled") (message "Scheduled; nothing blocks it yet"))
      ((equal state "finished") (message "Finished; nothing needs you here"))
      (t (message "%s; nothing blocks it" (pichat-jobs--state owner run))))))

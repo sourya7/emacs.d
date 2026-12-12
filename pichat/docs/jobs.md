@@ -9,8 +9,28 @@ After-run jobs, review loops and schedules are in
 
 ## Writing a job
 
-`M-x pichat-job-new` opens the job composer. It starts nothing until you
-choose to.
+`M-x pichat-job-new` (Jobs `+`) opens a job composer buffer for the
+current project, where you write the instructions. Above the text it shows
+the workspace, target, preset and model, from your defaults. It starts
+nothing until you choose to:
+
+- `C-c C-c` **Run once** runs the text without saving a job, and its report
+  takes the buffer's place;
+- `C-c C-s` **Save job** saves it without running it, and opens the job's
+  report;
+- `C-c C-o` **Options** shows the other settings (below);
+- `C-c C-k` **Discard** discards the draft, after asking.
+
+Running and saving ask only for what is missing: a model when none is
+configured, and a name when saving, suggesting the first line. Quitting
+any of these questions starts and saves nothing and keeps the text. The
+model list loads in the background; if you leave the draft before it
+arrives, PiChat asks nothing, starts nothing and keeps the draft for
+you to run again. Running and saving always use the whole text, also
+when the buffer is narrowed. While a composer buffer is open,
+`pichat-job-new` shows it again.
+
+The options menu edits the same draft. Its keys:
 
 | Key | Field            | Key | Field             |
 |-----|------------------|-----|-------------------|
@@ -20,20 +40,21 @@ choose to.
 | `a` | After this run   | `t` | Target            |
 | `u` | Run input prompt | `v` | View all settings |
 
-Then:
+It also has `r` **Run once** and `s` **Save job**. `i` and `C-g` return to
+the text with the draft kept. Changing the preset asks before resetting the
+chosen tools.
 
-- `r` **Run once** runs it without saving a job;
-- `s` **Save job** saves it (it needs a name) and opens its report;
-- `C-g` discards the draft.
-
-In the settings review and authored import inspector, `t` returns to the
-menu; `q` quits the window without reopening the menu.
-
-Instructions open in an editor where `C-c C-c` applies and `C-c C-k`
-cancels. Choose a model if none is configured. Changing the preset asks
-before resetting the chosen tools.
+Repeat, Continue work, Save as job and editing a saved job (Actions
+**Edit…**) open the same menu over the report or list. There, `i` opens
+the instructions in an editor where `C-c C-c` applies and `C-c C-k`
+cancels, and `C-g` discards the draft. In the settings review and authored
+import inspector, `t` returns to the menu; `q` quits the window without
+reopening the menu.
 
 Starting a job from a chat does not use that chat's runtime, draft or images.
+
+To keep a run that you started once, use **Save as job…** in its report.
+Give the job a run input prompt (`u`) if each run should ask for new input.
 
 ### Run input
 
@@ -148,8 +169,9 @@ The summary of a run report:
 `TAB` and `S-TAB` move between links and buttons; `RET` follows one. A few
 buttons offer the next step and do exactly what the Actions entry of the
 same name does, with the same questions: **View chat** for a run waiting
-for input, **Continue work…** for a failed, cancelled or released run, and
-the inspection steps of an uncertain run. A button the run no longer
+for input, **Continue work…** for a failed, cancelled or released run,
+**Save as job…** for a finished run that is not a saved job's, and the
+inspection steps of an uncertain run. A button the run no longer
 supports redraws the report instead. Showing a result never starts work.
 
 Every command is in **Actions**: `a`, or `g a` in Evil Normal state. Press

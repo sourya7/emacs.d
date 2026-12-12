@@ -2462,10 +2462,18 @@ and a few buttons for the next step, then the answer.  Details are folded."
       (pichat-jobs--insert-followup owner record))
     (when (equal state "uncertain")
       (pichat-jobs--insert-inspection owner record evidence))
-    (when (pichat-job-continuable-p record)
-      (insert "Next: ")
-      (pichat-jobs--insert-command record 'continue "Continue work…")
-      (insert "\n"))
+    (let ((continue (pichat-job-continuable-p record))
+          ;; A run that is not a saved job's can become one.
+          (save (and (equal state "finished") (not conversation)
+                     (not (plist-get record :job-id)))))
+      (when (or continue save)
+        (insert "Next: ")
+        (when continue
+          (pichat-jobs--insert-command record 'continue "Continue work…"))
+        (when (and continue save) (insert " · "))
+        (when save
+          (pichat-jobs--insert-command record 'save "Save as job…"))
+        (insert "\n")))
     (let ((start (point)))
       (setq pichat-jobs--response-source nil)
       (when answer
@@ -2680,9 +2688,12 @@ With Evil Normal state, use g a and g l."
 ;;; instruction edits.  Explicit execution changes re-resolve after review.
 
 (cl-defstruct (pichat-job--composer (:constructor pichat-job--composer-create))
-  "Detached working copy of a job or scheduled continuation."
+  "Detached working copy of a job or scheduled continuation.
+EDITOR is nil for a menu over a list, report or chat.  For a job composer
+buffer, which is then the origin and holds the instructions, it names the
+surface in use: `text' for the buffer, `menu' for its options menu."
   kind origin origin-owner owner context draft job run conversation due
-  closed pending submitted-run-id tool-discovery)
+  closed pending submitted-run-id tool-discovery editor)
 
 (defclass pichat-job--composer-prefix (pichat-transient-draft-prefix) ()
   "Prefix whose value is a job composer rather than infix arguments.")
@@ -2747,11 +2758,13 @@ CAPTURE identifies a conversation when composing a scheduled continuation."
   (or (pichat-job--composer-conversation-p) (pichat-job--settings-continuation-p)))
 
 (defun pichat-job--composer-check (scope)
-  "Require current SCOPE with no pending picker or prior final action."
+  "Require current SCOPE with no pending picker or prior final action.
+In a job composer buffer, also take the buffer's text as the instructions."
   (pichat-transient-check-target
    (pichat-job--settings-current-p scope)
    "Job context changed or closed; reopen the composer")
-  (when (pichat-job--composer-pending scope) (user-error "Finish the pending picker first")))
+  (when (pichat-job--composer-pending scope) (user-error "Finish the pending picker first"))
+  (pichat-job--compose-sync scope))
 
 (defun pichat-job--composer-submit (scope save)
   "Save or submit SCOPE through existing capture/admission paths.
@@ -2809,14 +2822,21 @@ SAVE creates a definition only.  Failures retain a recoverable detached draft."
                        (setf (pichat-job--composer-submitted-run-id scope) accepted-id)
                        (pichat-job--close-context scope)))))
             (pichat-job--close-context scope)
-            (if save
-                (progn
-                  (pichat-jobs--changed owner)
-                  (pichat-jobs--show-detail owner 'jobs id)
-                  (message "Saved job; nothing started"))
+            ;; A job composer buffer is done; its report takes its place.
+            (when (pichat-job--composer-editor scope)
+              (pichat-view-close (pichat-job--composer-origin scope) t))
+            (cond
+             (save
+              (pichat-jobs--changed owner)
+              (pichat-jobs--show-detail owner 'jobs id)
+              (message "Saved job; nothing started"))
+             ((pichat-job--composer-editor scope)
+              (pichat-jobs--show-detail owner 'runs id)
+              (message "PiChat queued %s once; no job saved" id))
+             (t
               ;; There is no setup view to kill, and no worker chat to select.
               (pichat-view-focus (pichat-job--composer-origin scope))
-              (message "PiChat queued %s; inspect it in Jobs → Runs" id))))
+              (message "PiChat queued %s; inspect it in Jobs → Runs" id)))))
       ((error quit)
        (if (and scope (pichat-job--composer-closed scope))
            (when-let* ((id (pichat-job--composer-submitted-run-id scope)))
@@ -2826,15 +2846,68 @@ SAVE creates a definition only.  Failures retain a recoverable detached draft."
          (pichat-job--settings-show scope))
        (signal (car err) (cdr err))))))
 
+(defun pichat-job--default-title (text)
+  "Return a job name made from the first nonblank line of TEXT."
+  (truncate-string-to-width (string-trim (car (split-string text "\n" t "[ \t]+")))
+                            60 nil nil "…"))
+
+(defun pichat-job--composer-ask-name (scope)
+  "Read a name for SCOPE's job, suggesting one made from its instructions."
+  (let* ((draft (pichat-job--composer-draft scope))
+         (default (pichat-job--default-title (plist-get draft :instructions)))
+         (token (list 'name)) name)
+    (setf (pichat-job--composer-pending scope) token)
+    (unwind-protect
+        (setq name (string-trim (read-string (format-prompt "Job name" default) nil
+                                             'pichat-job-name-history default)))
+      (when (eq token (pichat-job--composer-pending scope))
+        (setf (pichat-job--composer-pending scope) nil)))
+    (unless (and (pichat-job--settings-current-p scope)
+                 (eq draft (pichat-job--composer-draft scope)))
+      (user-error "Job draft changed; save it again"))
+    (when (string-empty-p name) (user-error "Job name is required; nothing saved"))
+    (let ((updated (copy-tree draft t)))
+      (setf (plist-get updated :title) name (plist-get updated :dirty) t)
+      (setf (pichat-job--composer-draft scope) updated))))
+
+(defun pichat-job--composer-finish (scope save)
+  "Run SCOPE's work once, or SAVE it as a job, asking for what is missing.
+Saving without a name asks for one.  Without a model, list the models;
+choosing one continues, and quitting starts and saves nothing."
+  (condition-case err
+      (progn
+        (pichat-job--composer-check scope)
+        (unless (pichat-job--text-p (plist-get (pichat-job--composer-draft scope) :instructions))
+          (user-error "Write the instructions first"))
+        (when (and save
+                   (not (memq (pichat-job--composer-kind scope) '(edit schedule)))
+                   (not (plist-get (pichat-job--composer-draft scope) :continue-of))
+                   (not (pichat-job--text-p
+                         (plist-get (pichat-job--composer-draft scope) :title))))
+          (pichat-job--composer-ask-name scope)))
+    ((error quit)
+     (pichat-job--settings-show scope)
+     (signal (car err) (cdr err))))
+  (let ((draft (pichat-job--composer-draft scope)))
+    (if (or (plist-get draft :spec)
+            (stringp (plist-get (plist-get draft :profile) :model)))
+        (pichat-job--composer-submit scope save)
+      (setf (pichat-job--composer-pending scope) (list 'picker))
+      (message "Choose a model to %s" (if save "save the job" "run once"))
+      (pichat-job--settings-model scope (copy-tree draft t)
+                                  (lambda () (pichat-job--composer-finish scope save))))))
+
 (transient-define-suffix pichat-job-composer-run ()
-  "Submit independent work once, without saving a definition."
+  "Submit independent work once, without saving a definition.
+Ask for a model when none is chosen."
   (interactive)
-  (pichat-job--composer-submit (pichat-job--menu-composer) nil))
+  (pichat-job--composer-finish (pichat-job--menu-composer) nil))
 
 (transient-define-suffix pichat-job-composer-save ()
-  "Save a reviewed reusable definition without starting work."
+  "Save a reusable definition without starting work.
+Ask for a name, and a model when none is chosen."
   (interactive)
-  (pichat-job--composer-submit (pichat-job--menu-composer) t))
+  (pichat-job--composer-finish (pichat-job--menu-composer) t))
 
 (defvar-local pichat-job--inspection-scope nil)
 
@@ -2947,11 +3020,192 @@ SAVE creates a definition only.  Failures retain a recoverable detached draft."
                        :model (or pichat-default-model 'prompt) :tools nil)
         :dirty nil))
 
+;;; A job composer buffer starts with the instructions.  It is the origin of
+;;; its composer: its text is the draft's instructions, and its options menu
+;;; edits the same draft.  It lives until it runs, saves or is discarded.
+
+(defvar-local pichat-job--compose-overlay nil
+  "Overlay that shows the draft's settings above the instructions.")
+
+(defvar pichat-job-compose-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "C-c C-c") #'pichat-job-compose-run)
+    (define-key map (kbd "C-c C-s") #'pichat-job-compose-save)
+    (define-key map (kbd "C-c C-o") #'pichat-job-compose-options)
+    (define-key map (kbd "C-c C-k") #'pichat-job-compose-discard)
+    map)
+  "Keymap of a job composer buffer.")
+
+(define-derived-mode pichat-job-compose-mode text-mode "PiChat-Job"
+  "Write instructions, then run them once or save them as a job.
+The lines above the text show the workspace, target, preset and model;
+they are not part of the instructions.  Nothing starts until you run or
+save, and each asks only for what is missing: a model when none is
+configured, and a name when saving.  Running once saves no job.
+
+\\[pichat-job-compose-options] shows the other settings: name,
+workspace, after-run job, run input prompt, preset, model, tools and
+target.  Changing them keeps the text.
+
+\\{pichat-job-compose-mode-map}"
+  (setq-local header-line-format
+              (substitute-command-keys
+               "\\<pichat-job-compose-mode-map>\\[pichat-job-compose-run] Run once  \
+\\[pichat-job-compose-save] Save job  \\[pichat-job-compose-options] Options  \
+\\[pichat-job-compose-discard] Discard")))
+
+(defun pichat-job--compose-buffer (owner)
+  "Return OWNER's open job composer buffer, or nil."
+  (seq-find (lambda (buffer)
+              (let ((scope (buffer-local-value 'pichat-job--settings buffer)))
+                (and scope
+                     (eq 'pichat-job-compose-mode (buffer-local-value 'major-mode buffer))
+                     (eq owner (pichat-job--composer-owner scope))
+                     (not (pichat-job--composer-closed scope)))))
+            (buffer-list)))
+
+(defun pichat-job--compose-settings (scope)
+  "Describe the workspace and settings of SCOPE's draft in a few lines.
+Optional settings appear only when set."
+  (let* ((draft (pichat-job--composer-draft scope))
+         (config (plist-get (plist-get draft :spec) :configuration))
+         (profile (plist-get draft :profile))
+         (directory (plist-get draft :directory))
+         (target (if config
+                     (plist-get (plist-get config :transport) :label)
+                   (let ((target (plist-get profile :target)))
+                     (or (ignore-errors
+                           (pichat-transport-label
+                            (pichat-transport-resolve
+                             directory (unless (eq target 'inferred) target))))
+                         (format "%s" target)))))
+         (preset (if config (plist-get (plist-get config :preset) :name)
+                   (plist-get profile :preset)))
+         (model (if config (plist-get config :model) (plist-get profile :model))))
+    (concat
+     "Workspace: " (pichat-jobs--display (abbreviate-file-name directory)) "\n"
+     (format "Target: %s · Preset: %s · Model: %s\n"
+             (pichat-jobs--display (format "%s" target))
+             (pichat-jobs--display (format "%s" preset))
+             (if (stringp model) (pichat-jobs--display model) "chosen when you run"))
+     (when (pichat-job--text-p (plist-get draft :title))
+       (concat "Name: " (pichat-jobs--display (plist-get draft :title)) "\n"))
+     (when (plist-get draft :after-job-id)
+       (concat "After this run: "
+               (let ((pichat-jobs--owner (pichat-job--composer-owner scope)))
+                 (pichat-job--after-job-title (plist-get draft :after-job-id)))
+               "\n"))
+     (when (plist-get draft :input)
+       (concat "Run input: asked when run (" (pichat-jobs--display (plist-get draft :input))
+               ")\n")))))
+
+(defun pichat-job--compose-summary (scope)
+  "Show the settings of SCOPE's draft above its job composer buffer's text."
+  (let ((buffer (pichat-job--composer-origin scope)))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (unless (overlayp pichat-job--compose-overlay)
+          ;; Empty and not advancing: text typed at the start stays below.
+          (setq pichat-job--compose-overlay (make-overlay 1 1 nil nil nil)))
+        (move-overlay pichat-job--compose-overlay (point-min) (point-min))
+        (overlay-put pichat-job--compose-overlay 'before-string
+                     (concat (propertize (pichat-job--compose-settings scope)
+                                         'face 'shadow)
+                             "\n"))))))
+
+(defun pichat-job--compose-sync (scope)
+  "Make the text of SCOPE's job composer buffer its draft's instructions.
+Do nothing for a composer without such a buffer."
+  (when (pichat-job--composer-editor scope)
+    (let ((text (with-current-buffer (pichat-job--composer-origin scope)
+                  ;; All of it, also when narrowed.
+                  (save-restriction
+                    (widen)
+                    (buffer-substring-no-properties (point-min) (point-max)))))
+          (draft (pichat-job--composer-draft scope)))
+      (unless (equal text (plist-get draft :instructions))
+        (let ((updated (copy-tree draft t)))
+          (setf (plist-get updated :instructions) text
+                (plist-get updated :dirty) t)
+          (setf (pichat-job--composer-draft scope) updated))))))
+
 ;;;###autoload
-(defun pichat-job-new ()
-  "Compose one-off work or save a reusable job; no runtime is launched yet."
+(defun pichat-job-new (&optional directory)
+  "Write instructions in a job composer buffer, then run them or save a job.
+The job works in the project of DIRECTORY, by default the current one.
+Nothing starts until you run or save; see `pichat-job-compose-mode'.  If
+a job composer buffer is open already, show it instead.  Return it."
   (interactive)
-  (pichat-job--compose (pichat-jobs--engine) 'new))
+  (let ((owner (pichat-jobs--engine)))
+    (if-let* ((open (pichat-job--compose-buffer owner)))
+        (progn
+          (pichat-view-display open 'pichat-compose)
+          (message "%s" (substitute-command-keys
+                         "A job draft is open; \\<pichat-job-compose-mode-map>\
+\\[pichat-job-compose-discard] discards it"))
+          open)
+      (let* ((directory (or directory default-directory))
+             (buffer (generate-new-buffer (pichat-buffer-name "Job" "new"))))
+        (with-current-buffer buffer
+          (pichat-job-compose-mode)
+          (setq default-directory (file-name-as-directory directory))
+          (setq pichat-job--settings
+                (pichat-job--composer-create
+                 :kind 'new :origin buffer :owner owner :editor 'text
+                 :context (pichat-job--edit-context)
+                 :draft (pichat-job--make-draft nil nil directory)))
+          (add-hook 'kill-buffer-hook #'pichat-job--settings-origin-killed nil t)
+          (pichat-job--compose-summary pichat-job--settings))
+        (pichat-view-display buffer 'pichat-compose)))))
+
+(defun pichat-job--compose-current ()
+  "Return the composer of this job composer buffer; make the text its surface."
+  (let ((scope pichat-job--settings))
+    (unless (and (derived-mode-p 'pichat-job-compose-mode) scope)
+      (user-error "Not a job composer buffer; use M-x pichat-job-new"))
+    (pichat-transient-check-target
+     (pichat-job--settings-current-p scope)
+     "Job draft closed; start another with M-x pichat-job-new")
+    (setf (pichat-job--composer-editor scope) 'text)
+    scope))
+
+(defun pichat-job-compose-run ()
+  "Run this buffer's instructions once without saving a job.
+Ask for a model when none is set, and for run input when the draft has
+a run input prompt.  The run's report then replaces this buffer."
+  (interactive)
+  (pichat-job--composer-finish (pichat-job--compose-current) nil))
+
+(defun pichat-job-compose-save ()
+  "Save this buffer's instructions and settings as a job without running it.
+Ask for a name, suggesting the first line, and for a model when none is
+set.  The job's report then replaces this buffer."
+  (interactive)
+  (pichat-job--composer-finish (pichat-job--compose-current) t))
+
+(defun pichat-job-compose-options ()
+  "Show the other settings of this buffer's draft in the composer menu.
+In the menu, \\`i' returns to the text and \\`C-g' leaves the menu; both
+keep the draft."
+  (interactive)
+  (let ((scope (pichat-job--compose-current)))
+    (pichat-job--composer-check scope)
+    (setf (pichat-job--composer-editor scope) 'menu)
+    (pichat-job--settings-show scope)))
+
+(defun pichat-job-compose-discard ()
+  "Discard this buffer's draft without running or saving anything.
+Ask first when the buffer has text."
+  (interactive)
+  (unless (derived-mode-p 'pichat-job-compose-mode)
+    (user-error "Not a job composer buffer"))
+  (when (and (not (string-blank-p (save-restriction (widen) (buffer-string))))
+             (not (y-or-n-p "Discard this job draft? ")))
+    (user-error "Draft kept"))
+  (when pichat-job--settings
+    (pichat-job--close-context pichat-job--settings))
+  (pichat-view-close (current-buffer) t)
+  (message "Job draft discarded; nothing started"))
 
 (defun pichat-job--continuation-notice-context ()
   "Return this chat's exact notice context, rejecting rebound/dead sources."
@@ -3149,6 +3403,14 @@ This stages the time only; Schedule remains a separate explicit action."
   (interactive)
   (setq scope (or scope pichat-job--settings))
   (pichat-job--composer-check scope)
+  (if (pichat-job--composer-editor scope)
+      ;; A job composer buffer is the instructions editor.
+      (progn (setf (pichat-job--composer-editor scope) 'text)
+             (pichat-view-focus (pichat-job--composer-origin scope)))
+    (pichat-job--edit-instructions-buffer scope)))
+
+(defun pichat-job--edit-instructions-buffer (scope)
+  "Open an editor for the instructions of SCOPE, a menu's composer."
   (let* ((origin (pichat-job--composer-origin scope))
          (owner (buffer-local-value 'pichat-jobs--owner origin))
          (draft (pichat-job--composer-draft scope))
@@ -3229,17 +3491,24 @@ This stages the time only; Schedule remains a separate explicit action."
                                           (pichat-job-records (pichat-jobs--store) 'jobs))))))))))
 
 (defun pichat-job--settings-show (scope)
-  "Redisplay the configuration menu for current SCOPE."
+  "Redisplay the configuration menu for current SCOPE.
+For a job composer buffer, update its settings and show the surface in
+use: the buffer or its options menu."
   (when (pichat-job--settings-current-p scope)
-    (with-current-buffer (pichat-job--composer-origin scope)
-      (transient-setup 'pichat-job-edit-menu nil nil
-                       :scope (current-buffer) :draft scope))))
+    (when (pichat-job--composer-editor scope)
+      (pichat-job--compose-summary scope))
+    (if (eq (pichat-job--composer-editor scope) 'text)
+        (pichat-view-focus (pichat-job--composer-origin scope))
+      (with-current-buffer (pichat-job--composer-origin scope)
+        (transient-setup 'pichat-job-edit-menu nil nil
+                         :scope (current-buffer) :draft scope)))))
 
 (defun pichat-job--menus-open-p ()
   "Return non-nil while a composer or Actions target is still open."
   (seq-some (lambda (buffer)
               (with-current-buffer buffer
                 (or (and pichat-job--settings
+                         (not (pichat-job--composer-editor pichat-job--settings))
                          (not (pichat-job--composer-closed pichat-job--settings)))
                     (and pichat-jobs--actions
                          (not (plist-get pichat-jobs--actions :closed))))))
@@ -3266,10 +3535,13 @@ composer or Actions target is open."
     (remove-hook 'transient-post-exit-hook #'pichat-job--settings-abandoned)))
 
 (defun pichat-job--settings-stop ()
-  "Close old editing scopes without changing their owning drafts."
+  "Close old editing scopes without changing their owning drafts.
+A job composer buffer keeps its draft until it is run, saved, discarded
+or killed; quitting its options menu returns to it."
   (dolist (buffer (buffer-list))
     (with-current-buffer buffer
-      (when pichat-job--settings
+      (when (and pichat-job--settings
+                 (not (pichat-job--composer-editor pichat-job--settings)))
         (pichat-job--close-context pichat-job--settings)))))
 
 (defun pichat-job--settings-origin-killed ()
@@ -3292,29 +3564,56 @@ has become SCOPE's installed draft."
   (and (eq (pichat-job--composer-pending scope) token)
        (pichat-job--settings-current-p scope)))
 
-(defun pichat-job--settings-finish-picker (scope token draft)
-  "Apply DRAFT only for SCOPE's exact pending TOKEN; nil retains prior choices."
+(defun pichat-job--settings-finish-picker (scope token draft &optional then)
+  "Apply DRAFT only for SCOPE's exact pending TOKEN; nil retains prior choices.
+Then call THEN if DRAFT was applied, else show SCOPE's composer again."
   (when (pichat-job--settings-picker-owner-p scope token)
     (setf (pichat-job--composer-pending scope) nil)
     (when draft (setf (pichat-job--composer-draft scope) draft))
-    (pichat-job--settings-show scope)))
+    (if (and draft then)
+        (funcall then)
+      (pichat-job--settings-show scope))))
 
-(defun pichat-job--settings-model (scope draft)
-  "Choose a concrete model asynchronously for staged DRAFT in SCOPE."
+(defun pichat-job--settings-drop-picker (scope token)
+  "Retire SCOPE's exact pending TOKEN without showing or changing anything."
+  (when (pichat-job--settings-picker-owner-p scope token)
+    (setf (pichat-job--composer-pending scope) nil)))
+
+(defun pichat-job--settings-selected-p (scope)
+  "Whether SCOPE's origin is the buffer of the selected window.
+A late picker result may prompt or continue only then; not while the
+user works elsewhere or answers another prompt."
+  (eq (window-buffer (selected-window)) (pichat-job--composer-origin scope)))
+
+(defun pichat-job--settings-model (scope draft &optional then)
+  "Choose a concrete model asynchronously for staged DRAFT in SCOPE.
+Once a model is chosen, call THEN instead of showing the composer again.
+If the listing cannot start, retire SCOPE's pending picker and signal.
+If the models arrive after the user left SCOPE's origin, prompt for
+nothing: cancel the choice and keep the draft unchanged."
   (let* ((token (pichat-job--composer-pending scope))
          (target (plist-get (plist-get draft :profile) :target))
          (process
-          (pichat-list-models-async
-           nil (lambda (models)
-                 (when (pichat-job--settings-picker-owner-p scope token)
-                   (condition-case err
-                       (let ((model (pichat-read-model-table-choice "Job model: " models t)))
-                         (setf (plist-get (plist-get draft :profile) :model) model)
-                         (pichat-job--settings-finish-picker scope token draft))
-                     ((error quit)
-                      (pichat-job--settings-finish-picker scope token nil)
-                      (message "%s" (error-message-string err))))))
-           (plist-get draft :directory) (unless (eq target 'inferred) target))))
+          (condition-case err
+              (pichat-list-models-async
+               nil (lambda (models)
+                     (when (pichat-job--settings-picker-owner-p scope token)
+                       (if (not (pichat-job--settings-selected-p scope))
+                           (progn
+                             (pichat-job--settings-drop-picker scope token)
+                             (message "Job draft not selected; model choice cancelled, nothing started"))
+                         (condition-case err
+                             (let ((model (pichat-read-model-table-choice "Job model: " models t)))
+                               (setf (plist-get (plist-get draft :profile) :model) model)
+                               (pichat-job--settings-finish-picker scope token draft then))
+                           ((error quit)
+                            (pichat-job--settings-finish-picker scope token nil)
+                            (message "%s" (error-message-string err)))))))
+               (plist-get draft :directory) (unless (eq target 'inferred) target))
+            ((error quit)
+             (when (eq token (pichat-job--composer-pending scope))
+               (setf (pichat-job--composer-pending scope) nil))
+             (signal (car err) (cdr err))))))
     ;; Empty/error listings do not call the model helper's success callback.
     (when (processp process)
       (let ((sentinel (process-sentinel process)))
@@ -3323,7 +3622,10 @@ has become SCOPE's installed draft."
          (lambda (process event)
            (unwind-protect (when sentinel (funcall sentinel process event))
              (when (memq (process-status process) '(exit signal))
-               (pichat-job--settings-finish-picker scope token nil)))))))))
+               ;; Show the composer again only where the user still is.
+               (if (pichat-job--settings-selected-p scope)
+                   (pichat-job--settings-finish-picker scope token nil)
+                 (pichat-job--settings-drop-picker scope token))))))))))
 
 (defun pichat-job--settings-edit (choice)
   "Edit CHOICE transactionally within the current settings menu."
@@ -3669,7 +3971,7 @@ Show the job's workspace and model."
          (text (plist-get draft :instructions))
          (_ (unless (pichat-job--text-p text) (user-error "Enter job instructions first")))
          (title (or (and (pichat-job--text-p (plist-get draft :title)) (plist-get draft :title))
-                    (truncate-string-to-width (car (split-string text "\n" t)) 60 nil nil "…"))))
+                    (pichat-job--default-title text))))
     (unless (pichat-job--text-p text) (user-error "Enter job instructions first"))
     (let ((spec
            (if-let* ((captured (plist-get draft :spec)))

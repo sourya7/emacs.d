@@ -73,7 +73,8 @@ PiChat's display defaults. For example, to show reports in the selected window:
   views, run transcript previews and artifact previews.
 - `pichat-details`: Session History, entry and tool details, job response
   source, job composer details, and the job import inspector.
-- `pichat-compose`: compose editors, job drafts and artifact editing buffers.
+- `pichat-compose`: compose editors, job composer buffers, job instruction
+  editors and artifact editing buffers.
 - `pichat-result`: artifact result views and Markdown transcript exports.
 - `pichat-manager`: the runtime manager.
 - `pichat-jobs`: Jobs and Runs, and the job file list.

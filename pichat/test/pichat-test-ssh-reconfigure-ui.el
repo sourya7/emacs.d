@@ -69,6 +69,7 @@ Leave that list current."
            (unwind-protect
                (progn
                  (execute-kbd-macro (kbd "M-x pichat-job-new RET"))
+                 (execute-kbd-macro (kbd "C-c C-o"))
                  (minibuffer-with-setup-hook
                      (lambda () (insert "coding") (setq unread-command-events (list ?\r)))
                    (execute-kbd-macro (kbd "p")))
@@ -80,6 +81,9 @@ Leave that list current."
                  (execute-kbd-macro (kbd "RET"))
                  (should (eq 'pichat-job-edit-menu (oref transient--prefix command)))
                  (execute-kbd-macro (kbd "C-g"))
+                 ;; Quitting the menu returns to the kept draft.
+                 (should (derived-mode-p 'pichat-job-compose-mode))
+                 (kill-buffer)
                  (should (equal [] (pichat-job-records pichat-jobs--owned-store 'runs)))
                  (should (equal [] (pichat-job-records pichat-jobs--owned-store 'jobs))))
              (when transient--prefix (transient-quit-all))

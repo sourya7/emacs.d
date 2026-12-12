@@ -6,7 +6,7 @@ on a schedule, or send a prompt to an existing chat later. Basic jobs are in
 
 ## After-run jobs
 
-In the composer, `a` **After this run** picks a saved job to run when this
+In the composer's options, `a` **After this run** picks a saved job to run when this
 run stops, for example to review or report. The after-run job uses its own
 model, preset, tools and target.
 

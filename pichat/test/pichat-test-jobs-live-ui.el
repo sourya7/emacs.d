@@ -722,6 +722,87 @@
               (should-not (pichat-session-list)))
           (when transient--prefix (transient-quit-all)))))))
 
+(defun pichat-test-jobs-live-ui--run-once-then-save (narrow)
+  "Write, run once, save from the report and run with new input, by keys.
+Use the whole 80-column terminal, or half of it when NARROW."
+  (should-not noninteractive)
+  (pichat-test-with-job-executor
+      (:script '(:turns [(:text "ONE_OFF_RESULT" :delayMs 100)]))
+    (let ((pichat-jobs--executor executor)
+          (pichat-jobs-file (pichat-job-store-file store))
+          (origin (window-buffer (selected-window))))
+      (unwind-protect
+          (save-window-excursion
+            (switch-to-buffer origin)
+            (delete-other-windows)
+            (should (= 80 (frame-width)))
+            ;; Half of the terminal: keys and settings still show.
+            (when narrow (split-window-right))
+            (execute-kbd-macro (kbd "M-x pichat-job-new RET"))
+            (let ((composer (current-buffer)) once job)
+              (should (derived-mode-p 'pichat-job-compose-mode))
+              (if narrow
+                  (should (< (window-body-width) 45))
+                (should (>= (window-body-width) 78))
+                ;; All four keys fit in the header line.
+                (should (string-match-p "Run once.*Save job.*Options.*Discard"
+                                        (format-mode-line header-line-format))))
+              (should (string-prefix-p "C-c C-c Run once" (format-mode-line header-line-format)))
+              (insert "Summarize the fixture.\nKeep it short.")
+              (should (string-match-p "Model: pichat-fake/pichat-fake"
+                                      (overlay-get pichat-job--compose-overlay 'before-string)))
+              (execute-kbd-macro (kbd "C-c C-c"))
+              (should-not (buffer-live-p composer))
+              (setq once (plist-get (aref (pichat-job-records store 'runs) 0) :id))
+              (should (equal pichat-jobs--detail (cons 'runs once)))
+              (should (equal (pichat-job-records store 'jobs) []))
+              (pichat-test-job-wait store once "finished")
+              (pichat-test-assert-provider-script-consumed status-file)
+              (revert-buffer nil t)
+              (should (string-match-p "ONE_OFF_RESULT" (buffer-string)))
+              (should (string-match-p "^Next: Save as job…$" (buffer-string)))
+              ;; TAB reaches the button; RET opens Save as job.
+              (goto-char (point-min))
+              (dotimes (_ 6)
+                (unless (equal "Save as job…" (and (button-at (point))
+                                                   (button-label (button-at (point)))))
+                  (execute-kbd-macro (kbd "TAB"))))
+              (should (equal "Save as job…" (button-label (button-at (point)))))
+              (execute-kbd-macro (kbd "RET"))
+              (should (eq (oref transient--prefix command) 'pichat-job-edit-menu))
+              (minibuffer-with-setup-hook
+                  (lambda () (insert "Plan and scope") (setq unread-command-events (list ?\r)))
+                (execute-kbd-macro (kbd "u")))
+              (execute-kbd-macro (kbd "s"))
+              (setq job (plist-get (aref (pichat-job-records store 'jobs) 0) :id))
+              (should (equal pichat-jobs--detail (cons 'jobs job)))
+              (should (equal "Summarize the fixture.\nKeep it short."
+                             (plist-get (plist-get (pichat-job-record store 'jobs job) :spec)
+                                        :instructions)))
+              (should (= 1 (length (pichat-job-records store 'runs))))
+              ;; Run the saved job with new input.
+              (with-temp-file script-file
+                (insert "{\"turns\":[{\"text\":\"SAVED_RUN_RESULT\",\"expectContextIncludes\":[\"plan: next\"]}]}"))
+              (execute-kbd-macro (kbd (if (pichat-view-evil-normal-p) "g a" "a")))
+              (minibuffer-with-setup-hook
+                  (lambda () (insert "plan: next") (setq unread-command-events (list ?\r)))
+                (execute-kbd-macro (kbd "r")))
+              (let ((run (seq-find (lambda (run) (equal job (plist-get run :job-id)))
+                                   (pichat-job-records store 'runs))))
+                (should (equal "plan: next" (plist-get run :input)))
+                (pichat-test-job-wait store (plist-get run :id) "finished")
+                (should (equal "completed"
+                               (plist-get (pichat-job-record store 'runs (plist-get run :id))
+                                          :result))))
+              (pichat-test-assert-provider-script-consumed status-file)))
+        (when transient--prefix (transient-quit-all))))))
+
+(ert-deftest pichat-integration-jobs-live-ui-run-once-then-save ()
+  (pichat-test-jobs-live-ui--run-once-then-save nil))
+
+(ert-deftest pichat-integration-jobs-live-ui-run-once-then-save-narrow ()
+  (pichat-test-jobs-live-ui--run-once-then-save t))
+
 (ert-deftest pichat-integration-jobs-live-ui-manual-flow ()
   (should-not noninteractive)
   (pichat-test-with-job-executor
@@ -734,15 +815,22 @@
             (switch-to-buffer origin)
             (execute-kbd-macro (kbd "M-x pichat-job-new RET"))
             (setq setup (current-buffer))
-            (should (eq setup origin))
-            (should (eq (oref transient--prefix command) 'pichat-job-edit-menu))
-            (execute-kbd-macro (kbd "i"))
+            (should-not (eq setup origin))
+            (should (derived-mode-p 'pichat-job-compose-mode))
+            (should-not transient--prefix)
             (insert "Inspect the supplied files.\nExplain the result briefly.")
-            (execute-kbd-macro (kbd "C-c C-c"))
-            (should (eq (current-buffer) origin))
+            ;; Options and back keep the text.
+            (execute-kbd-macro (kbd "C-c C-o"))
+            (should (eq (oref transient--prefix command) 'pichat-job-edit-menu))
             (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Live review")))
               (execute-kbd-macro (kbd "n")))
-            (execute-kbd-macro (kbd "s"))
+            (execute-kbd-macro (kbd "C-g"))
+            (should-not transient--prefix)
+            (should (eq (current-buffer) setup))
+            (should (equal (buffer-string)
+                           "Inspect the supplied files.\nExplain the result briefly."))
+            (execute-kbd-macro (kbd "C-c C-s"))
+            (should-not (buffer-live-p setup))
             (setq job (plist-get (aref (pichat-job-records store 'jobs) 0) :id))
             (should (equal pichat-jobs--detail (cons 'jobs job)))
             (should (equal (pichat-job-records store 'runs) []))
@@ -756,7 +844,11 @@
               (should (eq (current-buffer) origin))
               ;; The completed run forgot its runtime and killed its hidden chat.
               (should-not (pichat-job-execution-session execution))
-              (call-interactively #'pichat-jobs)
+              ;; Start in Current, whatever an earlier test chose; TAB shows Runs.
+              (when (get-buffer pichat-jobs--buffer-name)
+                (kill-buffer pichat-jobs--buffer-name))
+              (let ((pichat-jobs--last-view nil) (pichat-jobs-initial-view 'current))
+                (call-interactively #'pichat-jobs))
               (call-interactively (key-binding (kbd "TAB")))
               (goto-char (point-min))
               (call-interactively (key-binding (kbd "RET")))
@@ -894,7 +986,7 @@
       (should-not (active-minibuffer-window))
       (setf (pichat-job-execution-cancelling execution) t)
       (pichat-job-executor--advance execution "settling")
-      (should (string-prefix-p "Cancelling · " (buffer-string)))
+      (should (string-prefix-p "Execution: Cancelling · " (buffer-string)))
       (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))
         (pichat-job-executor--advance execution "uncertain" '(:reason "Inspect descendants/workspace")))
       (should (string-match-p "Needs inspection" (buffer-string)))

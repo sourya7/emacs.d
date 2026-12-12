@@ -98,7 +98,8 @@ such names:
   `pichat-job-schedule.el`, `pichat-job-conversation.el`, `pichat-jobs.el`,
   `pichat-job-schedule-ui.el`, `pichat-job-tools.el`,
   `pichat-job-definition.el`, `pichat-job-import.el`,
-  `pichat-job-definition-ui.el`, `pichat-job-workspace.el`.
+  `pichat-job-definition-ui.el`, `pichat-job-workspace.el`,
+  `pichat-job-task.el`.
 - Launch: `pichat.el`, `pichat-presets.el`, `pichat-reconfigure.el`.
 - Code runs: `pichat-artifacts.el`, `pichat-artifact-runner.el`,
   `pichat-artifact-mermaid.el`, `pichat-artifact-result.el`,
@@ -193,7 +194,16 @@ only; the ones meant for other packages are listed in
     may overlap (one per job, one per workspace, or independent) is
     decided there, from records only. Turn-taking compares workspaces
     loosely (same root, or same repository and name); the recheck before
-    a run starts compares them strictly.
+    a run starts compares them strictly. A run on a task reserves its
+    task's workspace for its run chain: its after-run step and the
+    corrections that step requests go before other waiting runs, and a
+    second request for an unfinished task is refused with that task's run
+    in the same transaction that would have queued it.
+  - `pichat-job-task.el`: the task adapter registry. Adapters (in user
+    configuration, for example plans) are named by authored job ID and
+    resolve run input to a task key, label and workspace; Jobs stores the
+    result and asks the adapter again before a work run starts. It knows
+    no task domain and owns no store.
   - `pichat-job-workspace.el`: verified local jj workspace identity from
     jj's metadata files (workspace name, membership in the repository's
     current operation, registered path and a per-creation stamp); reads

@@ -19,9 +19,11 @@
 (require 'subr-x)
 (require 'pichat-job-followup)
 (require 'pichat-job-schedule)
+(require 'pichat-job-task)
 (require 'pichat-job-workspace)
 
 (define-error 'pichat-job-error "PiChat job error")
+(define-error 'pichat-job-duplicate "PiChat job run already exists" 'pichat-job-error)
 
 (cl-defstruct (pichat-job-store (:constructor pichat-job--make-store))
   "An owned store.  DATA is private; public readers return detached snapshots."
@@ -156,6 +158,25 @@ verified local jj workspace, shared by every job with this setting.
 \"parallel\" lets runs overlap.  Every run still counts against the run
 limit and the queue.  This coordinates only runs in one job store."
   (or (plist-get spec :concurrency) "job"))
+
+(defun pichat-job-run-concurrency (run)
+  "Return which runs RUN may overlap, as a string.
+A run on a task (see `pichat-job-task-define') has \"task\": it reserves
+its task's workspace instead of following its job's setting.  Other
+runs follow `pichat-job-concurrency'."
+  (if (plist-get run :task) "task" (pichat-job-concurrency (plist-get run :spec))))
+
+(defun pichat-job--validate-task (record)
+  "Validate RECORD's optional task: adapter, key, role and data."
+  (when (plist-member record :task)
+    (let ((task (plist-get record :task)))
+      (unless (and (listp task)
+                   (pichat-job-task-text-p (plist-get task :adapter) 40)
+                   (pichat-job-task-text-p (plist-get task :key)
+                                           pichat-job-task-key-max-length)
+                   (member (plist-get task :role) pichat-job-task-roles)
+                   (pichat-job-task-data-p (plist-get task :data)))
+        (pichat-job--fail "Invalid run task")))))
 
 (defun pichat-job--workspace (directory)
   "Return the verified workspace identity of DIRECTORY, or signal a job error.
@@ -425,9 +446,10 @@ characters without control characters."
           (when-let* ((label (plist-member record :label)))
             (pichat-job-label-check (cadr label)))
           ;; Added without a version bump: older builds load and preserve it.
+          (pichat-job--validate-task record)
           (let ((workspace (plist-get record :workspace))
-                (per-workspace (equal (pichat-job-concurrency (plist-get record :spec))
-                                      "workspace")))
+                (per-workspace (member (pichat-job-run-concurrency record)
+                                       '("workspace" "task"))))
             (unless (if per-workspace (pichat-job-workspace-key-p workspace)
                       (not (plist-member record :workspace)))
               (pichat-job--fail "Invalid run workspace")))
@@ -1017,35 +1039,149 @@ Return :context and optional :warning requiring review before submission."
        "Missing/excerpted evidence is not proof that no work occurred.\n"
        (plist-get continuation :context))))))
 
-(defun pichat-job--job-conflict-p (job-id spec other)
-  "Return non-nil if a run of saved JOB-ID with SPEC must not overlap OTHER.
+(defun pichat-job--job-conflict-p (job-id mine other)
+  "Return non-nil if a run of saved JOB-ID must not overlap OTHER.
+MINE is the new run's concurrency (see `pichat-job-run-concurrency').
 Runs of one saved job exclude each other when either has the default
 setting \"job\", or when their settings differ, so changing a job's
-setting never lets a new run overlap a run started under the old one."
+setting never lets a new run overlap a run started under the old one.
+Runs on tasks of one job exclude each other only through their
+workspaces (see `pichat-job--workspace-wait-p')."
   (and job-id (equal job-id (plist-get other :job-id))
-       (let ((mine (pichat-job-concurrency spec)))
-         (or (equal mine "job")
-             (not (equal mine (pichat-job-concurrency (plist-get other :spec))))))))
+       (or (equal mine "job")
+           (not (equal mine (pichat-job-run-concurrency other))))))
 
-(defun pichat-job--conflicting-run (runs job-id spec)
+(defun pichat-job--conflicting-run (runs job-id mine)
   "Return the first unfinished run among RUNS that a new run of JOB-ID excludes.
-SPEC is the new run's captured settings."
+MINE is the new run's concurrency."
   (seq-find (lambda (run)
               (and (not (equal (plist-get run :state) "finished"))
-                   (pichat-job--job-conflict-p job-id spec run)))
+                   (pichat-job--job-conflict-p job-id mine run)))
             runs))
 
-(defun pichat-job-conflicting-run (store job-id &optional spec)
+(defun pichat-job-conflicting-run (store job-id &optional spec task)
   "Return a detached unfinished run of saved JOB-ID in STORE that blocks a new run.
-SPEC defaults to the saved job's settings.  Starting a run while this
-returns non-nil is refused; with the setting \"job\" that is any
+SPEC defaults to the saved job's settings.  TASK non-nil means the new
+run works on a task (see `pichat-job-task-define').  Starting a run while
+this returns non-nil is refused; with the setting \"job\" that is any
 unfinished run of the job (see `pichat-job-concurrency').  Return nil when
 a new run may be queued.  Every entry point uses this decision."
   (let ((data (pichat-job-store-data store)))
     (when-let* ((run (pichat-job--conflicting-run
                       (plist-get data :runs) job-id
-                      (or spec (plist-get (pichat-job--find data :jobs job-id) :spec)))))
+                      (if task "task"
+                        (pichat-job-concurrency
+                         (or spec (plist-get (pichat-job--find data :jobs job-id) :spec)))))))
       (pichat-job--copy run))))
+
+(defun pichat-job-task-job-p (store job-id)
+  "Return the task adapter of saved JOB-ID in STORE, or nil.
+Runs of such a job work on a task; see `pichat-job-task-define'."
+  (when-let* ((job (seq-find (lambda (job) (equal job-id (plist-get job :id)))
+                             (plist-get (pichat-job-store-data store) :jobs))))
+    (pichat-job-task-adapter job "work")))
+
+(defun pichat-job--task-of (data options job-id spec origin event)
+  "Return (TASK WORKSPACE LABEL) of a new run in store DATA, or nil.
+OPTIONS are the submission options, JOB-ID and SPEC the run's saved job
+and settings, ORIGIN the run it repeats or continues and EVENT its
+after-run envelope.  An after-run job of a task run continues that task
+when its task adapter names it; Repeat and Continue work of such a run
+keep its task.  A work run needs :task from `pichat-job-task-resolve',
+whose workspace must be a verified jj workspace of the job's repository.
+A saved job with a task adapter never runs without its task."
+  (let ((given (plist-get options :task))
+        (job (and job-id (seq-find (lambda (job) (equal job-id (plist-get job :id)))
+                                   (plist-get data :jobs)))))
+    (cond
+     (event
+      (when given (pichat-job--fail "An after-run job takes its task from its origin"))
+      (let* ((source (seq-find (lambda (run) (equal (plist-get event :run-id)
+                                                    (plist-get run :id)))
+                               (plist-get data :runs)))
+             (task (plist-get source :task)))
+        (when (and task job
+                   (equal (pichat-job-task-adapter job "after-run") (plist-get task :adapter)))
+          (list (list :adapter (plist-get task :adapter) :key (plist-get task :key)
+                      :role "after-run" :data (plist-get task :data))
+                (plist-get source :workspace)
+                (plist-get source :label)))))
+     ((equal (plist-get (plist-get origin :task) :role) "after-run")
+      (when given (pichat-job--fail "An after-run job takes its task from its origin"))
+      (list (plist-get origin :task) (plist-get origin :workspace) (plist-get origin :label)))
+     (given
+      (unless (and job (equal (pichat-job-task-adapter job "work") (plist-get given :adapter)))
+        (pichat-job--fail "This job does not work on %s tasks" (plist-get given :adapter)))
+      (let ((own (pichat-job--workspace (plist-get spec :directory)))
+            (identity (pichat-job--workspace (plist-get given :workspace))))
+        (unless (equal (plist-get identity :directory) (plist-get identity :root))
+          (pichat-job--fail "Workspace %s: the task names a directory inside a workspace, not its root"
+                            (plist-get given :workspace)))
+        (unless (equal (plist-get own :repository) (plist-get identity :repository))
+          (pichat-job--fail "Workspace %s belongs to another repository than %s"
+                            (plist-get identity :root) (plist-get own :root)))
+        (list (list :adapter (plist-get given :adapter) :key (plist-get given :key)
+                    :role "work" :data (plist-get given :data))
+              (pichat-job-workspace-key identity)
+              (plist-get given :label))))
+     ((or (plist-get (plist-get origin :task) :role)
+          (and job (pichat-job-task-adapter job "work")))
+      (pichat-job--fail "This job works on a task; check the task again and start it from Jobs or a job tool")))))
+
+(defun pichat-job--duplicate (data task requested-by)
+  "Signal `pichat-job-duplicate' if TASK already has an unfinished run in DATA.
+TASK is a new work run's task.  An after-run run on the task (for
+example a review) that asks for corrections as REQUESTED-BY is no
+duplicate, unless another work run on the task is already queued or
+active.  The error data are the message and the ID of
+the matching run, its newest unfinished work run if any.
+Return the requesting review for a correction, nil for fresh work."
+  (let* ((matches (seq-filter
+                   (lambda (run)
+                     (and (not (equal (plist-get run :state) "finished"))
+                          (equal (plist-get task :adapter)
+                                 (plist-get (plist-get run :task) :adapter))
+                          (equal (plist-get task :key) (plist-get (plist-get run :task) :key))))
+                   (append (plist-get data :runs) nil)))
+         (caller (and requested-by (pichat-job--find data :runs requested-by)))
+         (review (and (equal (plist-get (plist-get caller :task) :role) "after-run")
+                      (equal (plist-get (plist-get caller :task) :adapter) (plist-get task :adapter))
+                      (equal (plist-get (plist-get caller :task) :key) (plist-get task :key))
+                      caller))
+         (pending (seq-filter (lambda (run)
+                                (and (equal (plist-get (plist-get run :task) :role) "work")
+                                     (not (equal (plist-get run :state) "uncertain"))))
+                              matches)))
+    (when (and review (not (member (plist-get review :state) '("starting" "running"))))
+      (pichat-job--fail "Only a running review can request corrections"))
+    (when (and matches (not (and review (null pending))))
+      (let ((run (car (last (or (seq-filter (lambda (run)
+                                              (equal (plist-get (plist-get run :task) :role)
+                                                     "work"))
+                                            matches)
+                                matches)))))
+        (signal 'pichat-job-duplicate
+                (list (format "Task %s already has run %s (%s); nothing was started"
+                              (or (plist-get run :label) (plist-get task :key))
+                              (plist-get run :id) (plist-get run :state))
+                      (plist-get run :id)))))
+    review))
+
+(defun pichat-job-resolve-task (store job input origin requested-by)
+  "Resolve JOB's INPUT against STORE before preparing a workspace.
+ORIGIN is a run being retried and REQUESTED-BY a requesting run ID."
+  (let* ((adapter (pichat-job-task-adapter job "work"))
+         (lookup
+          (lambda (key)
+            (let ((task (list :adapter adapter :key key)))
+              (when (and origin
+                         (not (and (equal adapter (plist-get (plist-get origin :task) :adapter))
+                                   (equal key (plist-get (plist-get origin :task) :key)))))
+                (pichat-job--fail "Retry the original task or start a new run"))
+              (or (pichat-job--copy
+                   (pichat-job--duplicate (pichat-job-store-data store) task requested-by))
+                  origin)))))
+    (pichat-job-task-resolve job input lookup)))
 
 (defun pichat-job--choose-workspace (spec directory allowed)
   "Return (COPY . WORKSPACE): saved-job SPEC run in the workspace of DIRECTORY.
@@ -1113,6 +1249,12 @@ user starts with :job-id.
 Whether the run may be queued next to the job's unfinished runs follows
 `pichat-job-conflicting-run'; a run with one run per workspace records
 its verified workspace as :workspace.
+:task, from `pichat-job-task-resolve', is required by a saved job with a
+task adapter (see `pichat-job-task-define'): the run records it and
+reserves its workspace.  Another unfinished run on the same task makes
+this signal `pichat-job-duplicate' with that run's ID, unless a review
+of the task asks for corrections (see `pichat-job--duplicate').  An
+after-run job continues its origin's task when the adapter names it.
 Legacy manual submission delegates here; lifecycle dispatch uses the same data
 constructor inside its originating transition's atomic transaction."
   (when (or (plist-get options :destination) (plist-get options :scheduled))
@@ -1142,6 +1284,8 @@ constructor inside its originating transition's atomic transaction."
          ;; The run being repeated or continued.
          (origin nil)
          (workspace nil)
+         ;; (TASK WORKSPACE LABEL), see `pichat-job--task-of'.
+         (task nil)
          ;; The workspace the user chose with :directory.
          (chosen nil)
          (input nil)
@@ -1191,10 +1335,25 @@ constructor inside its originating transition's atomic transaction."
     (when job-id
       (unless (or repeat-of continue-of lifecycle)
         (when spec (pichat-job--fail "Choose inline work or a saved job, not both"))
-        (setq spec (plist-get (pichat-job--find data :jobs job-id) :spec)))
-      ;; Follow-ups wait in admission instead; see `pichat-job-admission'.
-      (when (and (not lifecycle) (pichat-job--conflicting-run runs job-id spec))
-        (pichat-job--fail "This job already has a queued or active attempt")))
+        (setq spec (plist-get (pichat-job--find data :jobs job-id) :spec))))
+    (setq task (pichat-job--task-of data options job-id spec origin event))
+    (when task
+      (setq workspace (nth 1 task) label (or label (nth 2 task)))
+      (when (plist-get options :directory)
+        (pichat-job--fail "A run on a task works in the task's workspace; it cannot choose another"))
+      ;; Atomic with the commit: two requests for one task never both queue.
+      (when (equal (plist-get (car task) :role) "work")
+        (let ((review (pichat-job--duplicate data (car task) requested-by)))
+          (when-let* ((previous (or review origin)))
+            (unless (and (equal workspace (plist-get previous :workspace))
+                         (equal (plist-get (car task) :key)
+                                (plist-get (plist-get previous :task) :key)))
+              (pichat-job--fail "Task or workspace changed; check the original run"))))))
+    ;; Follow-ups wait in admission instead; see `pichat-job-admission'.
+    (when (and job-id (not lifecycle)
+               (pichat-job--conflicting-run runs job-id
+                                            (if task "task" (pichat-job-concurrency spec))))
+      (pichat-job--fail "This job already has a queued or active attempt"))
     (when-let* ((directory (plist-get options :directory)))
       (let ((choice (pichat-job--choose-workspace
                      spec directory
@@ -1202,7 +1361,7 @@ constructor inside its originating transition's atomic transaction."
                                           (plist-get options :schedule-trigger)))))))
         (setq spec (car choice)
               chosen (cdr choice))))
-    (when (equal (pichat-job-concurrency spec) "workspace")
+    (when (and (not task) (equal (pichat-job-concurrency spec) "workspace"))
       (setq workspace (pichat-job-workspace-key
                        (pichat-job--workspace (plist-get spec :directory))))
       ;; The run holds the workspace the user chose, never another one its
@@ -1252,8 +1411,10 @@ constructor inside its originating transition's atomic transaction."
         (setf (plist-get run :event) (pichat-job--copy (or event inherited))))
       (when input
         (setf (plist-get run :input) (copy-sequence input)))
+      (when task
+        (setf (plist-get run :task) (pichat-job--copy (car task))))
       (when workspace
-        (setf (plist-get run :workspace) workspace))
+        (setf (plist-get run :workspace) (pichat-job--copy workspace)))
       (when label
         (setf (plist-get run :label) (copy-sequence (pichat-job-label-check label))))
       (when (and (not lifecycle) (plist-get spec :after-job-id))
@@ -1346,6 +1507,27 @@ Links: requested by a job run's tool, follow-up origin, Repeat and Continue."
     (or (plist-get trigger :requested-by) (plist-get trigger :origin-run)
         (plist-get trigger :repeat-of) (plist-get trigger :continue-of))))
 
+(defun pichat-job--root-table (runs)
+  "Return a hash table from the ID of each of RUNS to its run chain's root ID.
+Missing ancestors (a deleted run) end the walk, so that run's nearest
+surviving ancestor is the root."
+  (let ((table (make-hash-table :test #'equal)) (roots (make-hash-table :test #'equal)))
+    (seq-doseq (run runs) (puthash (plist-get run :id) run table))
+    (cl-labels ((root (run-id)
+                  (or (gethash run-id roots)
+                      (puthash run-id
+                               (let ((seen nil) (current run-id))
+                                 ;; Links always point to older runs; the guard
+                                 ;; only protects against corrupt data.
+                                 (while (let ((parent (pichat-job--chain-parent (gethash current table))))
+                                          (and parent (gethash parent table) (not (member parent seen))))
+                                   (push current seen)
+                                   (setq current (pichat-job--chain-parent (gethash current table))))
+                                 current)
+                               roots))))
+      (seq-doseq (run runs) (root (plist-get run :id))))
+    roots))
+
 (defun pichat-job--chain (data id)
   "Return the run chain of run ID in store DATA, derived on demand.
 The plist has :root (root run ID), :members (a vector of run records in
@@ -1354,35 +1536,24 @@ the root's job, up to and including that member, that a job run requested;
 Repeats and follow-ups do not raise it.  :round is ID's round and :rounds a
 vector of every member's round, in member order.  Missing ancestors (a
 deleted run) end the walk, so that run's nearest surviving ancestor is the root."
-  (let ((runs (make-hash-table :test #'equal)) (roots (make-hash-table :test #'equal)))
+  (let ((runs (make-hash-table :test #'equal))
+        (roots (pichat-job--root-table (plist-get data :runs))))
     (seq-doseq (run (plist-get data :runs)) (puthash (plist-get run :id) run runs))
     (unless (gethash id runs) (pichat-job--fail "Unknown job run: %s" id))
-    (cl-labels ((root (run-id)
-                  (or (gethash run-id roots)
-                      (puthash run-id
-                               (let ((seen nil) (current run-id))
-                                 ;; Links always point to older runs; the guard
-                                 ;; only protects against corrupt data.
-                                 (while (let ((parent (pichat-job--chain-parent (gethash current runs))))
-                                          (and parent (gethash parent runs) (not (member parent seen))))
-                                   (push current seen)
-                                   (setq current (pichat-job--chain-parent (gethash current runs))))
-                                 current)
-                               roots))))
-      (let* ((top (root id))
-             (members (seq-filter (lambda (run) (equal top (root (plist-get run :id))))
-                                  (append (plist-get data :runs) nil)))
-             (job (plist-get (gethash top runs) :job-id))
-             (round 1)
-             (rounds (mapcar (lambda (run)
-                               (when (and (equal job (plist-get run :job-id))
-                                          (plist-get (plist-get run :trigger) :requested-by))
-                                 (cl-incf round))
-                               round)
-                             members)))
-        (list :root top :members (vconcat members)
-              :round (nth (seq-position members (gethash id runs) #'eq) rounds)
-              :rounds (vconcat rounds))))))
+    (let* ((top (gethash id roots))
+           (members (seq-filter (lambda (run) (equal top (gethash (plist-get run :id) roots)))
+                                (append (plist-get data :runs) nil)))
+           (job (plist-get (gethash top runs) :job-id))
+           (round 1)
+           (rounds (mapcar (lambda (run)
+                             (when (and (equal job (plist-get run :job-id))
+                                        (plist-get (plist-get run :trigger) :requested-by))
+                               (cl-incf round))
+                             round)
+                           members)))
+      (list :root top :members (vconcat members)
+            :round (nth (seq-position members (gethash id runs) #'eq) rounds)
+            :rounds (vconcat rounds)))))
 
 (defun pichat-job-chain (store id)
   "Return the run chain of run ID in STORE; see `pichat-job--chain'.
@@ -1449,19 +1620,67 @@ Later resolution of an uncertain job run does not count as another stop."
       (pichat-job--stamp run :stop-event event)
       (pichat-job--stamp run :dispatch dispatch))))
 
-(defun pichat-job--excludes (run other)
+(defun pichat-job--handoff-p (run runs)
+  "Return non-nil if RUN continues its run chain's hold on its workspace.
+Only direct dispatch and corrections requested by a review on the same
+task and workspace qualify.  Repeat and Continue work compete for the
+workspace again.  RUNS maps IDs to runs."
+  (when-let* (((plist-get run :task))
+              (trigger (plist-get run :trigger))
+              (parent (gethash (or (plist-get trigger :origin-run)
+                                   (plist-get trigger :requested-by))
+                               runs)))
+    (and (equal (plist-get run :workspace) (plist-get parent :workspace))
+         (equal (plist-get (plist-get run :task) :adapter)
+                (plist-get (plist-get parent :task) :adapter))
+         (equal (plist-get (plist-get run :task) :key)
+                (plist-get (plist-get parent :task) :key))
+         (if (plist-get trigger :origin-run)
+             (equal (plist-get run :id) (plist-get (plist-get parent :dispatch) :run-id))
+           (equal "after-run" (plist-get (plist-get parent :task) :role))))))
+
+(defun pichat-job--admission-context (runs)
+  "Index RUNS by ID for `pichat-job--workspace-wait-p'."
+  (let ((table (make-hash-table :test #'equal)))
+    (seq-doseq (run runs) (puthash (plist-get run :id) run table))
+    table))
+
+(defun pichat-job--workspace-wait-p (run other earlier context)
+  "Return non-nil if queued RUN must wait for OTHER in their shared workspace.
+OTHER is active or queued, EARLIER non-nil when it was queued before
+RUN.  CONTEXT indexes runs by ID.  Only the direct after-run job may
+report on an uncertain run.  Handoffs take precedence over other queued
+runs; otherwise runs take turns in queue order."
+  (let ((mine (pichat-job--handoff-p run context)))
+    (if (member (plist-get other :state) pichat-job--active-states)
+        (not (and mine (equal (plist-get other :state) "uncertain")
+                  (equal (plist-get (plist-get run :task) :role) "after-run")
+                  (equal (plist-get (plist-get run :trigger) :origin-run)
+                         (plist-get other :id))))
+      (let ((theirs (pichat-job--handoff-p other context)))
+        (if (eq (not mine) (not theirs)) earlier theirs)))))
+
+(defun pichat-job--excludes (run other earlier context)
   "Return why queued RUN must wait for OTHER: `job', `workspace' or nil.
-OTHER is an active run, or a run queued before RUN.  Two runs with one
-run per workspace exclude each other when their recorded workspaces
-overlap (`pichat-job-workspace-overlap-p'): same root, or same
-repository and name.  This is deliberately looser than the strict
-recheck before a run starts, so a renamed or recreated workspace stays
-held by a run that is active or uncertain there."
+OTHER is an active or queued run, EARLIER non-nil when it was queued
+before RUN, and CONTEXT indexes runs by ID, see
+`pichat-job--workspace-wait-p'.  A run waits for an active or earlier run
+of its job that it excludes (see `pichat-job--job-conflict-p').  Runs
+that reserve a workspace (one run per workspace, or a task) exclude each
+other when their recorded workspaces overlap
+(`pichat-job-workspace-overlap-p'): same root, or same repository and
+name.  This is deliberately looser than the strict recheck before a run
+starts, so a renamed or recreated workspace stays held by a run that is
+active or uncertain there."
   (cond
-   ((pichat-job--job-conflict-p (plist-get run :job-id) (plist-get run :spec) other) 'job)
-   ((and (equal (pichat-job-concurrency (plist-get run :spec)) "workspace")
-         (equal (pichat-job-concurrency (plist-get other :spec)) "workspace")
-         (pichat-job-workspace-overlap-p (plist-get run :workspace) (plist-get other :workspace)))
+   ((and (or earlier (member (plist-get other :state) pichat-job--active-states))
+         (pichat-job--job-conflict-p (plist-get run :job-id)
+                                     (pichat-job-run-concurrency run) other))
+    'job)
+   ((and (member (pichat-job-run-concurrency run) '("workspace" "task"))
+         (member (pichat-job-run-concurrency other) '("workspace" "task"))
+         (pichat-job-workspace-overlap-p (plist-get run :workspace) (plist-get other :workspace))
+         (pichat-job--workspace-wait-p run other earlier context))
     'workspace)))
 
 (defun pichat-job-admission (store id &optional concurrency)
@@ -1469,8 +1688,10 @@ held by a run that is active or uncertain there."
 CONCURRENCY caps concurrent job runs.  Uncertain job runs retain their
 slots and exclusions.
 A run waits for an active or earlier queued run it excludes (see
-`pichat-job-concurrency'), then for a free slot; independent runs queued
-later are admitted past it.  Nothing outside the store is locked.
+`pichat-job-concurrency'), or for a run chain that holds its workspace
+(see `pichat-job--workspace-wait-p'), then for a free slot; independent
+runs queued later are admitted past it.  Nothing outside the store is
+locked.
 Keys are :ready, :reason, :wait (\"job\", \"workspace\" or \"limit\")
 and, when another run excludes it, :blocking-run."
   (let* ((data (pichat-job-store-data store))
@@ -1487,13 +1708,17 @@ and, when another run excludes it, :blocking-run."
       ((not (equal (plist-get run :state) "queued"))
        '(:ready :false :reason "Run is not queued"))
       ((catch 'blocked
-         (let ((earlier t))
+         (let ((earlier t) context)
            (seq-doseq (other runs)
              (if (equal id (plist-get other :id))
                  (setq earlier nil)
                (when (or (member (plist-get other :state) pichat-job--active-states)
-                         (and earlier (equal (plist-get other :state) "queued")))
-                 (pcase (pichat-job--excludes run other)
+                         (equal (plist-get other :state) "queued"))
+                 ;; Chains matter only when one of the two runs is on a task.
+                 (when (and (null context)
+                            (or (plist-get run :task) (plist-get other :task)))
+                   (setq context (pichat-job--admission-context runs)))
+                 (pcase (pichat-job--excludes run other earlier context)
                    ('job (throw 'blocked
                                 (list :ready :false :reason "Previous run of this job"
                                       :wait "job" :blocking-run (plist-get other :id))))
@@ -1509,12 +1734,17 @@ and, when another run excludes it, :blocking-run."
 (defun pichat-job-workspace-recheck (store id)
   "Return why queued ID in STORE can no longer start in its workspace, or nil.
 A run with one run per workspace starts only while its directory still
-belongs to the verified workspace recorded when it was queued.  This
-reads the workspace's jj metadata and changes nothing."
+belongs to the verified workspace recorded when it was queued.  A work
+run on a task starts only while its task's workspace root is still that
+workspace; an after-run run on a task is not checked, so it can report
+on whatever it finds.  This reads the workspace's jj metadata and
+changes nothing."
   (let* ((run (pichat-job--find (pichat-job-store-data store) :runs id))
          (recorded (plist-get run :workspace))
-         (directory (plist-get (plist-get run :spec) :directory)))
-    (when recorded
+         (task (plist-get run :task))
+         (directory (if task (plist-get recorded :root)
+                      (plist-get (plist-get run :spec) :directory))))
+    (when (and recorded (not (equal (plist-get task :role) "after-run")))
       (condition-case err
           (let ((now (pichat-job--workspace directory)))
             (unless (pichat-job-workspace-same-p now recorded)

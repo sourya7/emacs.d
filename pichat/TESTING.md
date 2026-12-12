@@ -105,8 +105,11 @@ exit "$status"
   display.
 - The plan-phase Jobs scenario runs only with
   `PICHAT_TEST_PLANS_SKILL=/PATH/TO/plans`; it uses a temporary plan.
-- The Jobs workspace scenarios need `jj` on `PATH` and Linux `/proc`; they
-  create temporary jj repositories with a private jj configuration.
+- The Jobs workspace and plans scenarios need `jj` on `PATH` and Linux
+  `/proc`; they create temporary jj repositories with a private jj
+  configuration. The plans scenario uses a test task adapter, not the
+  plans skill; the configuration's own plan adapter has offline tests in
+  `user/test/pichat-plan-loop-test.el` (command in that file).
 - For an Evil run, add the Evil and goto-chg build directories to the load
   path and, before `-l SUITE`, add
   this argument:

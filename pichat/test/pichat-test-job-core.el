@@ -2691,5 +2691,429 @@ and OTHER is a workspace named like W1 of another repository."
             (should-error (pichat-job-claim store queued) :type 'pichat-job-error)
             (should (equal "queued" (plist-get (pichat-job-record store 'runs queued) :state)))))))))
 
+;;; Runs on tasks (task adapters)
+
+(defun pichat-test-job--authored (directory id)
+  "Return authored source linkage of job file ID in DIRECTORY's project."
+  (list :version 1 :identity (vector "project" directory id)
+        :file (expand-file-name (concat ".pi/jobs/" id ".json") directory)
+        :authored-digest (make-string 64 ?a) :spec-digest (make-string 64 ?b)))
+
+(defmacro pichat-test-job--with-tasks (&rest body)
+  "Run BODY with workspaces, a fake task adapter and three saved jobs.
+The adapter \"plans\" names job files \"plan-worker\" (WORKER) and, as
+its after-run job, \"plan-reviewer\" (REVIEWER); both work in REPO.
+Input \"A t1\" is task t1 of plan A, in W1; plans B and C are in W2 and
+W3.  FORMATTER runs once per workspace in W1, without a task.  RECHECK,
+when non-nil, is called with a work run's task data before it starts.
+TASK returns the resolved task of a worker run with INPUT."
+  (declare (indent 0) (debug t))
+  `(pichat-test-job--with-workspaces
+     (let* ((w3 (pichat-test-jj-workspace repo (expand-file-name "ws/three" directory)))
+            (pichat-job-task-adapters nil)
+            (recheck nil)
+            (reviewer (pichat-job-save
+                       store (pichat-test-job--workspace-spec repo 'default "Reviewer")
+                       nil (pichat-test-job--authored repo "plan-reviewer")))
+            (worker (pichat-job-save
+                     store (append (list :after-job-id reviewer :input "Plan and task")
+                                   (pichat-test-job--workspace-spec repo 'default "Worker"))
+                     nil (pichat-test-job--authored repo "plan-worker")))
+            (formatter (pichat-job-save
+                        store (pichat-test-job--workspace-spec w1 "workspace" "Formatter"))))
+       (ignore w3 formatter)
+       (pichat-job-task-define
+        "plans" :jobs '("plan-worker") :after-run '("plan-reviewer")
+        :resolve (lambda (_directory input)
+                   (pcase-let ((`(,plan ,task) (split-string input " ")))
+                     (list :key (concat plan "/" task)
+                           :workspace (pcase plan ("A" w1) ("B" w2) ("C" w3) (_ other))
+                           :label (concat plan " · " task)
+                           :data (list :plan plan :task task))))
+        :recheck (lambda (_directory data) (and recheck (funcall recheck data))))
+       (cl-flet ((task (input)
+                   (pichat-job-task-resolve (pichat-job-record store 'jobs worker) input)))
+         ,@body))))
+
+(defun pichat-test-job--on-task (store job input task &rest options)
+  "Queue a run of saved JOB in STORE with INPUT on TASK and OPTIONS."
+  (pichat-job-enqueue-options store (append (list :job-id job :input input :task task)
+                                            options)))
+
+(defun pichat-test-job--after-run (store id)
+  "Return the run STORE queued after run ID stopped."
+  (plist-get (plist-get (pichat-job-record store 'runs id) :dispatch) :run-id))
+
+(defun pichat-test-job--blocker (store id)
+  "Return (WAIT . BLOCKING-RUN) of queued ID in STORE with nine slots."
+  (let ((admission (pichat-job-admission store id 9)))
+    (if (eq t (plist-get admission :ready)) 'ready
+      (cons (plist-get admission :wait) (plist-get admission :blocking-run)))))
+
+(ert-deftest pichat-job-task-runs-of-one-job-overlap-and-a-second-request-names-the-first ()
+  (pichat-test-job--with-tasks
+    (let ((a (pichat-test-job--on-task store worker "A t1" (task "A t1")))
+          (b (pichat-test-job--on-task store worker "B t1" (task "B t1")))
+          (c (pichat-test-job--on-task store worker "C t1" (task "C t1"))))
+      ;; Three plans, three workspaces: all start with three slots.
+      (dolist (id (list a b c))
+        (should (eq t (plist-get (pichat-job-admission store id 3) :ready)))
+        (pichat-job-claim store id 3))
+      (let ((run (pichat-job-record store 'runs a)))
+        (should (equal '(:adapter "plans" :key "A/t1" :role "work" :data (:plan "A" :task "t1"))
+                       (plist-get run :task)))
+        (should (equal w1 (plist-get (plist-get run :workspace) :root)))
+        (should (equal "A · t1" (plist-get run :label)))
+        (should (equal "task" (pichat-job-run-concurrency run)))
+        ;; The run still works in the job's own directory.
+        (should (equal repo (plist-get (plist-get run :spec) :directory))))
+      (should-not (pichat-job-conflicting-run store worker nil t))
+      ;; The same task again: nothing is queued, the error names the run.
+      (let* ((count (length (pichat-job-records store 'runs)))
+             (err (should-error (pichat-test-job--on-task store worker "A t1" (task "A t1"))
+                                :type 'pichat-job-duplicate)))
+        (should (equal a (nth 2 err)))
+        (should (string-match-p (concat "Task A · t1 already has run " a) (cadr err)))
+        (should (= count (length (pichat-job-records store 'runs)))))
+      ;; Another task of the same plan shares the workspace and waits.
+      (let ((a2 (pichat-test-job--on-task store worker "A t2" (task "A t2"))))
+        (should (equal (cons "workspace" a) (pichat-test-job--blocker store a2)))
+        (let ((admission (pichat-job-admission store a2 9)))
+          (should (equal "Workspace busy" (plist-get admission :reason)))))
+      ;; A job with an adapter never runs without its task, and a task
+      ;; outside the job's repository or below a workspace root is refused.
+      (should (string-match-p "works on a task"
+                              (cadr (should-error (pichat-job-enqueue-options
+                                                   store (list :job-id worker :input "A t3"))
+                                                  :type 'pichat-job-error))))
+      (should (string-match-p "another repository"
+                              (cadr (should-error (pichat-test-job--on-task
+                                                   store worker "D t1" (task "D t1"))
+                                                  :type 'pichat-job-error))))
+      (let ((inside (plist-put (task "A t4") :workspace
+                               (let ((sub (expand-file-name "sub/" w1)))
+                                 (make-directory sub t) sub))))
+        (should (string-match-p "not its root"
+                                (cadr (should-error (pichat-test-job--on-task
+                                                     store worker "A t4" inside)
+                                                    :type 'pichat-job-error)))))
+      ;; Only the jobs an adapter names take a task.
+      (should (string-match-p "does not work on plans tasks"
+                              (cadr (should-error (pichat-job-enqueue-options
+                                                   store (list :job-id formatter
+                                                               :task (task "A t5")))
+                                                  :type 'pichat-job-error))))
+      ;; Records survive a reload with their task.
+      (let ((reopened (pichat-job-store-open file)))
+        (should (equal (plist-get (pichat-job-record store 'runs a) :task)
+                       (plist-get (pichat-job-record reopened 'runs a) :task)))))))
+
+(ert-deftest pichat-job-task-chain-keeps-its-workspace-through-review-and-corrections ()
+  (pichat-test-job--with-tasks
+    (let* ((a1 (pichat-test-job--on-task store worker "A t1" (task "A t1")))
+           (_ (pichat-job-claim store a1 9))
+           ;; Another job in W1 queues while the worker runs.
+           (f (pichat-job-enqueue-options store (list :job-id formatter)))
+           review a2 review-2)
+      (should (equal (cons "workspace" a1) (pichat-test-job--blocker store f)))
+      (pichat-test-job--stop store a1)
+      (setq review (pichat-test-job--after-run store a1))
+      ;; The reviewer continues the task and goes before the earlier waiter.
+      (let ((run (pichat-job-record store 'runs review)))
+        (should (equal "after-run" (plist-get (plist-get run :task) :role)))
+        (should (equal "A/t1" (plist-get (plist-get run :task) :key)))
+        (should (equal w1 (plist-get (plist-get run :workspace) :root)))
+        (should (equal "A · t1" (plist-get run :label))))
+      (should (eq 'ready (pichat-test-job--blocker store review)))
+      (should (equal (cons "workspace" review) (pichat-test-job--blocker store f)))
+      (pichat-job-claim store review 9)
+      ;; The review asks for corrections: no duplicate, queued behind it.
+      (setq a2 (pichat-test-job--on-task store worker "A t1" (task "A t1")
+                                         :requested-by review))
+      (should (equal (cons "workspace" review) (pichat-test-job--blocker store a2)))
+      (should (= 2 (plist-get (pichat-job-chain store a2) :round)))
+      ;; Asking twice is a duplicate of the correction already queued.
+      (should (equal a2 (nth 2 (should-error (pichat-test-job--on-task
+                                               store worker "A t1" (task "A t1")
+                                               :requested-by review)
+                                              :type 'pichat-job-duplicate))))
+      ;; So is a request from outside the chain while the review runs.
+      (should (equal a2 (nth 2 (should-error (pichat-test-job--on-task
+                                               store worker "A t1" (task "A t1"))
+                                              :type 'pichat-job-duplicate))))
+      (pichat-test-job--stop store review "cancelled")
+      ;; The correction goes first; the formatter still waits, now for it.
+      (should (eq 'ready (pichat-test-job--blocker store a2)))
+      (should (equal (cons "workspace" a2) (pichat-test-job--blocker store f)))
+      (pichat-job-claim store a2 9)
+      (pichat-test-job--stop store a2)
+      (setq review-2 (pichat-test-job--after-run store a2))
+      (should (equal (cons "workspace" review-2) (pichat-test-job--blocker store f)))
+      (pichat-job-claim store review-2 9)
+      (pichat-test-job--stop store review-2 "cancelled")
+      ;; The chain is done: the workspace is free and nothing leaked.
+      (should (eq 'ready (pichat-test-job--blocker store f)))
+      (should-not (seq-remove (lambda (run) (member (plist-get run :id) (list f)))
+                              (seq-remove (lambda (run) (equal "finished" (plist-get run :state)))
+                                          (pichat-job-records store 'runs)))))))
+
+(ert-deftest pichat-job-task-historical-review-waits-for-correction-and-earlier-waiter ()
+  (pichat-test-job--with-tasks
+    (let ((first (pichat-test-job--on-task store worker "A t1" (task "A t1"))))
+      (pichat-job-claim store first 9)
+      (pichat-test-job--stop store first)
+      (let* ((review (pichat-test-job--after-run store first))
+             (_ (pichat-job-claim store review 9))
+             (fix (pichat-test-job--on-task store worker "A t1" (task "A t1")
+                                            :requested-by review)))
+        (pichat-test-job--stop store review "cancelled")
+        (pichat-job-claim store fix 9)
+        (let* ((early (pichat-job-enqueue-options store (list :repeat-of review)))
+               (outside (pichat-job-enqueue-options store (list :job-id formatter)))
+               (repeat (pichat-job-enqueue-options store (list :repeat-of review))))
+          (should (equal (cons "workspace" fix) (pichat-test-job--blocker store early)))
+          (pichat-test-job--stop store fix)
+          (let ((next (pichat-test-job--after-run store fix)))
+            (should (eq 'ready (pichat-test-job--blocker store next)))
+            (pichat-job-claim store next 9)
+            (should-not (eq 'ready (pichat-test-job--blocker store repeat)))
+            (pichat-test-job--stop store next "cancelled"))
+          (pichat-job-claim store early 9)
+          (pichat-test-job--stop store early "cancelled")
+          (should (equal (cons "workspace" outside) (pichat-test-job--blocker store repeat)))
+          (pichat-job-claim store outside 9)
+          (pichat-test-job--stop store outside "cancelled")
+          (should (eq 'ready (pichat-test-job--blocker store repeat))))))))
+
+(ert-deftest pichat-job-task-review-reports-on-uncertain-work-that-blocks-every-change ()
+  (pichat-test-job--with-tasks
+    (let* ((a1 (pichat-test-job--on-task store worker "A t1" (task "A t1")))
+           (token (plist-get (pichat-job-claim store a1 9) :attempt))
+           review a2 f)
+      ;; Cancelled after its prompt was sent: uncertain, its reviewer starts.
+      (pichat-job-advance store a1 token "running" '(:runtime-id "gone"))
+      (pichat-job-advance store a1 token "uncertain" '(:reason "Cancelled; not confirmed"))
+      (setq review (pichat-test-job--after-run store a1)
+            f (pichat-job-enqueue-options store (list :job-id formatter)))
+      (should (eq 'ready (pichat-test-job--blocker store review)))
+      (should (equal (cons "workspace" a1) (pichat-test-job--blocker store f)))
+      (pichat-job-claim store review 9)
+      ;; A correction waits for the uncertain run, so does every other job.
+      (setq a2 (pichat-test-job--on-task store worker "A t1" (task "A t1") :requested-by review))
+      (should (equal (cons "workspace" a1) (pichat-test-job--blocker store a2)))
+      (pichat-test-job--stop store review "cancelled")
+      (should (equal (cons "workspace" a1) (pichat-test-job--blocker store a2)))
+      (should (equal (cons "workspace" a1) (pichat-test-job--blocker store f)))
+      ;; Released by the user: the chain's correction goes first.
+      (pichat-job-resolve-uncertain store a1 "Inspected the workspace")
+      (should (eq 'ready (pichat-test-job--blocker store a2)))
+      (should (equal (cons "workspace" a2) (pichat-test-job--blocker store f)))
+      ;; Cancelled before it starts: its reviewer still reports, the formatter
+      ;; waits for that report.
+      (pichat-job-cancel-queued store a2)
+      (let ((review-2 (pichat-test-job--after-run store a2)))
+        (should (equal "after-run" (plist-get (plist-get (pichat-job-record store 'runs review-2)
+                                                         :task)
+                                              :role)))
+        (should (equal (cons "workspace" review-2) (pichat-test-job--blocker store f)))
+        (pichat-job-claim store review-2 9)
+        (pichat-test-job--stop store review-2 "cancelled"))
+      (should (eq 'ready (pichat-test-job--blocker store f))))))
+
+(ert-deftest pichat-job-task-repeat-and-restart-reacquire-the-workspace ()
+  (pichat-test-job--with-tasks
+    (let* ((a1 (pichat-test-job--on-task store worker "A t1" (task "A t1"))))
+      (pichat-job-claim store a1 9)
+      (pichat-test-job--stop store a1)
+      (let* ((review (pichat-test-job--after-run store a1))
+             (_ (progn (pichat-job-claim store review 9)
+                       (pichat-test-job--stop store review "cancelled")))
+             (f (pichat-job-enqueue-options store (list :job-id formatter)))
+             ;; Repeat checks its task again and takes its turn after F.
+             (repeat (pichat-job-enqueue-options
+                      store (list :repeat-of a1 :task (task "A t1")))))
+        (should (equal "work" (plist-get (plist-get (pichat-job-record store 'runs repeat) :task)
+                                         :role)))
+        (should (equal (cons "workspace" f) (pichat-test-job--blocker store repeat)))
+        (should (string-match-p "works on a task"
+                                (cadr (should-error (pichat-job-enqueue-options
+                                                     store (list :repeat-of a1))
+                                                    :type 'pichat-job-error))))
+        ;; Repeating the review keeps its task but is no handoff either.
+        (let ((again (pichat-job-enqueue-options store (list :repeat-of review))))
+          (should (equal "after-run" (plist-get (plist-get (pichat-job-record store 'runs again)
+                                                           :task)
+                                                :role)))
+          (should (equal (cons "workspace" f) (pichat-test-job--blocker store again)))
+          (should-error (pichat-job-enqueue-options store (list :repeat-of review
+                                                                :task (task "A t1")))
+                        :type 'pichat-job-error)
+          (pichat-job-cancel-queued store again))
+        (pichat-job-cancel-queued store repeat)
+        (pichat-job-cancel-queued store f)))
+    ;; Restart: a running worker becomes uncertain and keeps the workspace;
+    ;; a queued review is not replayed and holds nothing.
+    (let ((b1 (pichat-test-job--on-task store worker "B t1" (task "B t1")))
+          (c1 (pichat-test-job--on-task store worker "C t1" (task "C t1"))))
+      (pichat-job-claim store b1 9)
+      (pichat-job-claim store c1 9)
+      (pichat-test-job--stop store c1)
+      (let ((review (pichat-test-job--after-run store c1)))
+        (pichat-job-reconcile store)
+        (should (equal "uncertain" (plist-get (pichat-job-record store 'runs b1) :state)))
+        (should (equal "finished" (plist-get (pichat-job-record store 'runs review) :state)))
+        (should (equal "interrupted" (plist-get (plist-get (pichat-job-record store 'runs c1)
+                                                           :dispatch)
+                                                :state))))
+      (let ((b2 (pichat-test-job--on-task store worker "B t2" (task "B t2")))
+            (c2 (pichat-test-job--on-task store worker "C t2" (task "C t2"))))
+        (should (equal (cons "workspace" b1) (pichat-test-job--blocker store b2)))
+        (should (eq 'ready (pichat-test-job--blocker store c2)))))))
+
+(ert-deftest pichat-job-task-recheck-before-start-asks-the-adapter-for-work-runs-only ()
+  (pichat-test-job--with-tasks
+    (let* ((a1 (pichat-test-job--on-task store worker "A t1" (task "A t1")))
+           (seen nil))
+      (setq recheck (lambda (data) (push data seen) nil))
+      (should-not (pichat-job-task-recheck (pichat-job-record store 'runs a1)))
+      (should (equal '((:plan "A" :task "t1")) seen))
+      (setq recheck (lambda (_data) "Plan A was rebound; start it again"))
+      (should (equal "Plan A was rebound; start it again"
+                     (pichat-job-task-recheck (pichat-job-record store 'runs a1))))
+      (setq recheck (lambda (_data) (error "Helper crashed")))
+      (should (string-match-p "Task check failed: Helper crashed"
+                              (pichat-job-task-recheck (pichat-job-record store 'runs a1))))
+      ;; The workspace check uses the task's workspace, not the job's directory.
+      (should-not (pichat-job-workspace-recheck store a1))
+      (let ((type (expand-file-name ".jj/working_copy/type" w1)))
+        (set-file-times type (time-add (current-time) 10)))
+      (should (string-match-p "was replaced" (pichat-job-workspace-recheck store a1)))
+      ;; After-run runs report on whatever they find; they are not rechecked.
+      (setq recheck (lambda (_data) "Changed"))
+      (pichat-job-refuse-queued store a1 (pichat-job-workspace-recheck store a1))
+      (let ((review (pichat-job-record store 'runs (pichat-test-job--after-run store a1))))
+        (should-not (pichat-job-task-recheck review))
+        (should-not (pichat-job-workspace-recheck store (plist-get review :id))))
+      ;; Without its adapter a work run cannot start.
+      (let ((b1 (pichat-test-job--on-task store worker "B t1" (task "B t1"))))
+        (pichat-job-task-undefine "plans")
+        (should (string-match-p "not configured"
+                                (pichat-job-task-recheck (pichat-job-record store 'runs b1))))))))
+
+(ert-deftest pichat-job-task-adapter-results-and-records-are-checked ()
+  (let ((pichat-job-task-adapters nil))
+    (should-error (pichat-job-task-define "x" :jobs nil :resolve #'ignore :recheck #'ignore))
+    (should-error (pichat-job-task-define "x" :jobs '("w") :resolve #'ignore))
+    (pichat-job-task-define "x" :jobs '("w") :resolve (lambda (_d input) input)
+                            :recheck #'ignore)
+    (let ((job (list :spec '(:directory "/repo/")
+                     :source (list :identity ["project" "/repo/" "w"]))))
+      (should (equal "x" (pichat-job-task-adapter job "work")))
+      (should-not (pichat-job-task-adapter job "after-run"))
+      (should-not (pichat-job-task-adapter (list :spec '(:directory "/repo/")) "work"))
+      (dolist (bad (list nil '(:key "k" :workspace "relative/" :label "L")
+                         '(:key "k" :workspace "/w/" :label "two\nlines")
+                         (list :key "k" :workspace "/w/" :label (make-string 61 ?x))
+                         '(:key "k" :workspace "/w/" :label "L" :data (:plan 1))))
+        (should-error (pichat-job-task-resolve job bad) :type 'user-error))
+      (should (equal '(:adapter "x" :key "k" :workspace "/w/" :label "L" :data (:plan "p"))
+                     (pichat-job-task-resolve
+                      job '(:key "k" :workspace "/w" :label "L" :data (:plan "p")))))))
+  ;; A stored task must be well formed and keep its workspace.
+  (pichat-test-job--with-tasks
+    (let ((a1 (pichat-test-job--on-task store worker "A t1" (task "A t1"))))
+      (dolist (change (list (lambda (run) (setf (plist-get run :task) '(:adapter "plans")))
+                            (lambda (run) (setf (plist-get (plist-get run :task) :role) "boss"))
+                            (lambda (run) (setf (plist-get run :workspace) nil))))
+        (let ((data (pichat-job--copy (pichat-job-store-data store))))
+          (funcall change (pichat-job--find data :runs a1))
+          (should-error (pichat-job--validate data) :type 'pichat-job-error))))))
+
+(defun pichat-test-job--simulate (store worker limit)
+  "Run every queued run in STORE to its end, with LIMIT slots, like the executor.
+Start admitted runs in queue order, then stop the oldest active run.  A
+review of WORKER's tasks asks for corrections once per task.  Fail when
+two active runs share a workspace.  Return the run IDs in start order."
+  (let (started corrected (steps 0))
+    (while (seq-some (lambda (run) (not (equal "finished" (plist-get run :state))))
+                     (pichat-job-records store 'runs))
+      (should (< (cl-incf steps) 200))
+      (seq-doseq (run (pichat-job-records store 'runs))
+        (when (and (equal "queued" (plist-get run :state))
+                   (eq t (plist-get (pichat-job-admission store (plist-get run :id) limit) :ready)))
+          (pichat-job-claim store (plist-get run :id) limit)
+          (setq started (append started (list (plist-get run :id))))))
+      (let ((active (seq-filter (lambda (run) (member (plist-get run :state) pichat-job--active-states))
+                                (append (pichat-job-records store 'runs) nil))))
+        (should (<= (length active) limit))
+        (while active
+          (let ((run (pop active)))
+            (dolist (other active)
+              (should-not (pichat-job-workspace-overlap-p (plist-get run :workspace)
+                                                          (plist-get other :workspace))))))
+        (let* ((run (car (seq-filter (lambda (run) (member (plist-get run :state) pichat-job--active-states))
+                                     (append (pichat-job-records store 'runs) nil))))
+               (task (plist-get run :task)))
+          (when (and (equal "after-run" (plist-get task :role))
+                     (not (member (plist-get task :key) corrected)))
+            (push (plist-get task :key) corrected)
+            (let ((input (concat (plist-get (plist-get task :data) :plan) " "
+                                 (plist-get (plist-get task :data) :task))))
+              (pichat-test-job--on-task
+               store worker input
+               (pichat-job-task-resolve (pichat-job-record store 'jobs worker) input)
+               :requested-by (plist-get run :id))))
+          (pichat-test-job--stop store (plist-get run :id)
+                                 (if (plist-get task :role) "failed" "cancelled")))))
+    started))
+
+(ert-deftest pichat-job-task-interleaved-chains-take-turns-and-release-their-workspaces ()
+  (dolist (limit '(1 3))
+    (pichat-test-job--with-tasks
+      (let* ((a1 (pichat-test-job--on-task store worker "A t1" (task "A t1")))
+             (f (pichat-job-enqueue-options store (list :job-id formatter)))
+             (b1 (pichat-test-job--on-task store worker "B t1" (task "B t1")))
+             (a2 (pichat-test-job--on-task store worker "A t2" (task "A t2")))
+             (started (pichat-test-job--simulate store worker limit))
+             (on-a (seq-filter (lambda (id)
+                                 (equal w1 (plist-get (plist-get (pichat-job-record store 'runs id)
+                                                                 :workspace)
+                                                      :root)))
+                               started))
+             (chain (lambda (id) (plist-get (pichat-job-chain store id) :root))))
+        (ert-info ((format "%d slots" limit))
+          ;; Each chain ran worker, review, correction and review once.
+          (dolist (root (list a1 b1 a2))
+            (should (= 4 (length (plist-get (pichat-job-chain store root) :members)))))
+          ;; On A, the first chain kept the workspace through its corrections;
+          ;; the earlier formatter came next, then the second task.
+          (should (equal (append (make-list 4 a1) (list f) (make-list 4 a2))
+                         (mapcar (lambda (id) (if (equal id f) f (funcall chain id))) on-a)))
+          (should (= 9 (length on-a))))))))
+
+(ert-deftest pichat-job-task-missing-or-undispatched-review-releases-the-workspace ()
+  (pichat-test-job--with-tasks
+    ;; The queue was full: no review was dispatched, nothing holds A.
+    (let ((a1 (pichat-test-job--on-task store worker "A t1" (task "A t1"))))
+      (pichat-job-claim store a1 9)
+      (let ((f (pichat-job-enqueue-options store (list :job-id formatter))))
+        (pichat-job-advance store a1 (plist-get (pichat-job-record store 'runs a1) :attempt)
+                            "finished" '(:result "failed" :safe-to-release t) 1)
+        (should (equal "not-dispatched" (plist-get (plist-get (pichat-job-record store 'runs a1)
+                                                              :dispatch)
+                                                   :state)))
+        (should (eq 'ready (pichat-test-job--blocker store f)))
+        (pichat-job-cancel-queued store f)))
+    ;; The reviewer job was deleted: its captured run reports but holds nothing.
+    (let ((b1 (pichat-test-job--on-task store worker "B t1" (task "B t1"))))
+      (pichat-job-delete store reviewer)
+      (pichat-job-claim store b1 9)
+      (pichat-test-job--stop store b1)
+      (let ((review (pichat-job-record store 'runs (pichat-test-job--after-run store b1)))
+            (other (pichat-job-enqueue-options store (list :job-id formatter :directory w2))))
+        (should-not (plist-get review :task))
+        (should-not (plist-get review :workspace))
+        (pichat-job-cancel-queued store other)))))
+
 (provide 'pichat-test-job-core)
 ;;; pichat-test-job-core.el ends here

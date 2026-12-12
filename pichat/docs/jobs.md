@@ -92,6 +92,40 @@ or uncertain keeps its workspace directory, even if the workspace is renamed
 or created again there meanwhile; an uncertain run keeps it until you
 release it.
 
+### Runs on tasks
+
+A **task adapter** in your configuration can make each run of a job work
+on one task the adapter knows, such as one plan task, in that task's own
+jj workspace (see [Plan work](./job-automation.md#plan-work)). Such a job
+shows **Runs at once: One per task workspace**; Jobs cannot change it and
+its job file stays as it is.
+
+- **Run job** asks the adapter for the task (for plans: the plan, then one
+  of its tasks) instead of plain run input. The adapter checks the task
+  and names its workspace; the run itself keeps the job's directory.
+- Each run reserves its task's workspace for its run chain. The after-run
+  job the adapter names (for example a reviewer) and the corrections it
+  asks for go before other waiting runs. Every other run for that
+  workspace, also of jobs with **One per workspace**, shows **Waiting:
+  workspace busy** until the chain is done. Runs on other tasks overlap,
+  within the run limit.
+- Runs in the same chain also take turns. Only the after-run job started
+  by an uncertain run can report on it before you release that run.
+  Repeating an earlier review waits like any other new run.
+- Starting a task that already has a queued or running run starts nothing
+  and opens that run's report. Its review asking for corrections is not
+  such a duplicate.
+- Before a run starts, Jobs asks the adapter again and checks the
+  workspace. If either changed, the run fails with the reason and its
+  after-run job still reports.
+- **Repeat** and **Continue work** check the task again and take their
+  turn like a new run.
+- The run's report shows **Task:** with the task's label.
+
+A saved job with several unfinished runs does not stand for one of them:
+`b` and the run chain on its row ask you to choose the run in Current or
+Runs.
+
 ### Run input
 
 A job can ask for input each time it runs, such as "Plan and scope" (field
@@ -160,8 +194,9 @@ or filter. It loses its `!` and leaves the count.
 
 A waiting run says why: **Waiting: run limit** when every slot is taken,
 **Waiting: same job** when an earlier run of its job goes first, **Waiting:
-workspace busy** when another run holds or waits earlier for its workspace
-(see [Runs at once](#runs-at-once)). `b` moves to that run, or to the first
+workspace busy** when another run holds or waits earlier for its workspace,
+or a run chain keeps it (see [Runs at once](#runs-at-once) and
+[Runs on tasks](#runs-on-tasks)). `b` moves to that run, or to the first
 active run for the run limit, and says what it waits for. When the list does
 not show that run, `b` opens its report. Its report names the workspace and
 links to the run it waits for; **Cancel run…** cancels only the waiting run.
@@ -304,8 +339,9 @@ tool output and is sent to the chosen model.
 - `pichat-jobs-max-concurrency` limits how many runs execute at once;
   `pichat-jobs-queue-limit` limits how many wait.
 - **Runs at once** decides how runs of one job, and runs in one jj
-  workspace, take turns; see [Runs at once](#runs-at-once). Otherwise
-  directories are not locked: two jobs in one directory can conflict.
+  workspace, take turns; see [Runs at once](#runs-at-once) and
+  [Runs on tasks](#runs-on-tasks). Otherwise directories are not locked:
+  two jobs in one directory can conflict.
 - Jobs are not available with complete command wrappers or ephemeral
   sessions, and an explicit target never falls back to local.
 
@@ -313,7 +349,8 @@ tool output and is sent to the chosen model.
 
 When PiChat cannot tell whether a run's work has stopped, for example after
 cancelling a running turn, losing the process or failing to save the answer,
-the run shows **Needs inspection**. It keeps its slot and blocks its job.
+the run shows **Needs inspection**. It keeps its slot and blocks its job,
+or for a run on a task, that task's workspace.
 Its report shows how many slots are in use, which waiting runs it blocks,
 and what to check: its conversation (**View chat** or **Preview
 conversation**), what PiChat recorded (**Diagnostics**) and its workspace.

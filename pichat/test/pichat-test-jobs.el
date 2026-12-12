@@ -2813,6 +2813,98 @@ runs twice at once without another saved job."
           (should (string-match-p "leads to .*, outside it" (error-message-string err))))
         (should (seq-empty-p (pichat-job-records store 'runs)))))))
 
+(ert-deftest pichat-jobs-run-job-on-plan-tasks-asks-the-adapter-and-opens-an-existing-run ()
+  "Run job on a job with a task adapter asks for the task, not plain input.
+Runs on two plans start at once; asking for a task that already has a run
+opens that run's report and starts nothing."
+  (pichat-test-with-job-views
+    (let* ((pichat-jobs-max-concurrency 5)
+           (pichat-job-task-adapters nil)
+           (tasks (pichat-test-job-tasks store project-dir))
+           (worker (plist-get tasks :worker))
+           (answers (list "A t1" "B t1" "A t1"))
+           started messages)
+      (setf (plist-get (cdr (assoc "plans" pichat-job-task-adapters)) :read)
+            (lambda (_directory) (pop answers)))
+      (cl-letf (((symbol-function 'pichat-job-executor--start)
+                 (lambda (_executor run) (push (plist-get run :id) started)))
+                ((symbol-function 'read-string)
+                 (lambda (&rest _) (ert-fail "Asked for plain input")))
+                ((symbol-function 'message)
+                 (lambda (format &rest args) (push (apply #'format-message format args) messages))))
+        (pichat-jobs)
+        (dotimes (_ 2)
+          (pichat-jobs--select worker)
+          (pichat-test-jobs-run-key "r"))
+        (should (string-match-p (concat "queued for B · t1 in "
+                                        (regexp-quote (abbreviate-file-name (plist-get tasks :b))))
+                                (car messages)))
+        (let* ((runs (append (pichat-job-records store 'runs) nil))
+               (a (plist-get (car runs) :id)))
+          ;; Both started, each reserving its plan's workspace.
+          (should (equal (mapcar (lambda (run) (plist-get run :id)) runs) (reverse started)))
+          (should (equal '("A t1" "B t1") (mapcar (lambda (run) (plist-get run :input)) runs)))
+          (should (member "Run job" (pichat-test-job-actions)))
+          ;; The same task again: its run's report opens, nothing starts.
+          (pichat-jobs--select worker)
+          (pichat-test-jobs-run-key "r")
+          (should (= 2 (length (pichat-job-records store 'runs))))
+          (should (= 2 (length started)))
+          (should (equal (cons 'runs a) pichat-jobs--detail))
+          (should (string-match-p (concat "Task A · t1 already has run " a) (car messages)))
+          ;; The report names the task and the workspace it changes.
+          (pichat-test-job-report executor 'runs a)
+          (pichat-test-job-press "Details")
+          (let ((text (buffer-string)))
+            (should (string-match-p "^Task: A · t1 · changes its workspace (plans)$" text))
+            (should (string-match-p (concat "^Runs at once: One per task workspace · verified jj workspace "
+                                            (regexp-quote (plist-get tasks :a)))
+                                    text)))
+          ;; A saved job with two unfinished runs never stands for one of them.
+          (pichat-jobs)
+          (pichat-jobs--select worker)
+          (should (string-match-p "2 unfinished runs; choose one"
+                                  (error-message-string
+                                   (should-error (pichat-jobs-goto-blocker) :type 'user-error)))))))))
+
+(ert-deftest pichat-job-executor-asks-the-task-adapter-before-a-work-run-starts ()
+  "A work run whose task changed while queued fails unstarted; its review runs.
+A caller never supplies the task, and Repeat checks it again."
+  (pichat-test-with-job-views
+    (let* ((pichat-jobs-max-concurrency 5)
+           (pichat-job-task-adapters nil)
+           (tasks (pichat-test-job-tasks store project-dir))
+           (worker (plist-get tasks :worker))
+           (adapter (cdr (assoc "plans" pichat-job-task-adapters)))
+           (reason nil) (resolved 0) started)
+      (setf (plist-get adapter :recheck) (lambda (_directory _data) reason))
+      (let ((resolve (plist-get adapter :resolve)))
+        (setf (plist-get adapter :resolve)
+              (lambda (directory input) (cl-incf resolved) (funcall resolve directory input))))
+      (cl-letf (((symbol-function 'pichat-job-executor--start)
+                 (lambda (_executor run) (push (plist-get run :id) started))))
+        (should-error (pichat-job-executor-submit-options
+                       executor (list :job-id worker :input "A t1"
+                                      :task '(:adapter "plans" :key "A/t1" :workspace "/" :label "x")))
+                      :type 'user-error)
+        (setq reason "Plan A's workspace binding changed after the run was queued")
+        (let* ((id (pichat-job-executor-submit-options executor (list :job-id worker :input "A t1")))
+               (run (pichat-job-record store 'runs id))
+               (review (plist-get (plist-get run :dispatch) :run-id)))
+          (should (= 1 resolved))
+          (should (equal "failed" (plist-get run :result)))
+          (should (equal reason (plist-get run :reason)))
+          (should-not (member id started))
+          ;; The review is not rechecked: it reports on what it finds.
+          (should (equal (list review) started))
+          (pichat-job-advance store review (plist-get (pichat-job-record store 'runs review) :attempt)
+                              "finished" '(:result "failed" :safe-to-release t))
+          (setq reason nil)
+          (let ((repeat (pichat-job-executor-submit-options executor (list :repeat-of id))))
+            (should (= 2 resolved))
+            (should (equal "A t1" (plist-get (pichat-job-record store 'runs repeat) :input)))
+            (should (member repeat started))))))))
+
 (ert-deftest pichat-jobs-editor-sets-runs-at-once-and-checks-the-workspace-before-saving ()
   (pichat-test-with-job-views
     (let* ((repo (pichat-test-jj-repository (expand-file-name "repo" project-dir)))

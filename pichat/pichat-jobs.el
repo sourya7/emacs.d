@@ -274,7 +274,10 @@ REASON is `same-job' when an earlier run of the same saved job goes first,
 (defun pichat-jobs-concurrency-text (value)
   "Return the short name of concurrency VALUE.
 See `pichat-job-concurrency' for the values."
-  (or (nth 1 (assoc value pichat-jobs--concurrency-choices)) value))
+  (or (nth 1 (assoc value pichat-jobs--concurrency-choices))
+      ;; Set by a task adapter, never saved with the job.
+      (and (equal value "task") "One per task workspace")
+      value))
 
 (defun pichat-jobs--label (run)
   "Return RUN's task label, or its job name when it has none, for one line."
@@ -577,22 +580,29 @@ no longer need attention."
   (pichat-jobs-refresh))
 
 (defun pichat-jobs--job-run (store job-id)
-  "Return saved JOB-ID's unfinished run in STORE, else its latest run, or nil."
-  (let ((runs (pichat-job-records store 'runs)))
-    (or (seq-find (lambda (run) (and (equal job-id (plist-get run :job-id))
-                                     (not (equal (plist-get run :state) "finished"))))
-                  runs)
-        (pichat-jobs--latest store job-id runs))))
+  "Return saved JOB-ID's unfinished run in STORE, else its latest run, or nil.
+When the job has several unfinished runs (for example on different
+tasks), signal a user error instead of choosing one."
+  (let* ((runs (pichat-job-records store 'runs))
+         (unfinished (seq-filter (lambda (run)
+                                   (and (equal job-id (plist-get run :job-id))
+                                        (not (equal (plist-get run :state) "finished"))))
+                                 runs)))
+    (when (cdr unfinished)
+      (user-error "This job has %d unfinished runs; choose one in Current or Runs"
+                  (length unfinished)))
+    (or (car unfinished) (pichat-jobs--latest store job-id runs))))
 
 (defun pichat-jobs-goto-blocker ()
   "Go to what the run at point waits for, or to where it needs you.
-On a saved job, use its unfinished run, else its latest run.  A run waiting
-for input opens its chat, where the question is.  A run waiting for an
-earlier run of its job, or for the run that holds its workspace, selects
-that run's row, or opens its report.  A run waiting for a free slot
-selects the first active run, or opens the report of the longest-running
-one when the list does not show it.  An uncertain
-or failed run, or one whose follow-up did not start, opens its report.  The
+On a saved job, use its unfinished run, else its latest run; a job with
+several unfinished runs asks you to choose one in Current or Runs.  A
+run waiting for input opens its chat, where the question is.  A run
+waiting for an earlier run of its job, or for the run that holds its
+workspace, selects that run's row, or opens its report.  A run waiting
+for a free slot selects the first active run, or opens the report of the
+longest-running one when the list does not show it.  An uncertain or
+failed run, or one whose follow-up did not start, opens its report.  The
 echo area says why."
   (interactive nil pichat-jobs-mode)
   (let* ((owner pichat-jobs--owner) (store (pichat-jobs--store))
@@ -1003,12 +1013,22 @@ per workspace asks which jj workspace of its repository to use."
   (if target (pichat-jobs--action target 'run)
     (unless (eq pichat-jobs--kind 'jobs) (user-error "Use Repeat this run from run details"))
     (let* ((id (pichat-jobs-id-at-point))
-           (run (pichat-job-record (pichat-jobs--store) 'runs
-                                   (pichat-jobs--run-saved pichat-jobs--owner id))))
-      (message "PiChat job queued%s; your current chat is unchanged"
-               (if-let* ((workspace (plist-get run :workspace)))
-                   (concat " in " (abbreviate-file-name (plist-get workspace :root)))
-                 "")))))
+           (owner pichat-jobs--owner)
+           (run-id (condition-case err (pichat-jobs--run-saved owner id)
+                     ;; The task already has a run: show it, start nothing.
+                     (pichat-job-duplicate
+                      (pichat-jobs--show-detail owner 'runs (nth 2 err))
+                      (message "%s" (cadr err))
+                      nil))))
+      (when run-id
+        (let ((run (pichat-job-record (pichat-jobs--store) 'runs run-id)))
+          (message "PiChat job queued%s%s; your current chat is unchanged"
+                   (if (plist-get run :task)
+                       (concat " for " (pichat-jobs--label run))
+                     "")
+                   (if-let* ((workspace (plist-get run :workspace)))
+                       (concat " in " (abbreviate-file-name (plist-get workspace :root)))
+                     "")))))))
 
 (defun pichat-jobs--read-input (spec &optional initial)
   "Read run input for SPEC when it declares a prompt, else return nil.
@@ -1027,17 +1047,21 @@ before anything is queued; the store checks it again."
 (defun pichat-jobs--run-saved (owner id)
   "Queue saved job ID in OWNER and return the run ID.
 Ask for run input only when the job declares a prompt, and for the
-workspace when it allows one run per workspace."
+workspace when it allows one run per workspace.  A job with a task
+adapter asks its adapter for the task instead, when it has a reader;
+another unfinished run on that task signals `pichat-job-duplicate'."
   (let* ((store (pichat-job-executor-store owner))
          (job (pichat-job-record store 'jobs id))
          (spec (plist-get job :spec))
+         (task (pichat-job-task-adapter job "work"))
          ;; Refuse before asking anything when the job cannot run now.
-         (_ (when-let* ((pending (pichat-job-conflicting-run store id)))
+         (_ (when-let* ((pending (pichat-job-conflicting-run store id nil task)))
               (user-error "This job already has an unfinished run (%s); wait for it or cancel it"
                           (pichat-jobs--status owner pending))))
-         (directory (when (equal (pichat-job-concurrency spec) "workspace")
+         (directory (when (and (not task) (equal (pichat-job-concurrency spec) "workspace"))
                       (pichat-jobs--read-workspace owner spec)))
-         (input (pichat-jobs--read-input spec)))
+         (input (or (and task (pichat-job-task-read job))
+                    (pichat-jobs--read-input spec))))
     (pichat-job-executor-submit-options
      owner (append (list :job-id id :input input)
                    (when directory (list :directory directory))))))
@@ -1456,7 +1480,8 @@ Point goes to ID's run.  A run that is not part of a chain has none."
 
 (defun pichat-jobs--run-here ()
   "Return the job run ID of this Jobs row or report.
-A saved job stands for its unfinished run, else its latest run."
+A saved job stands for its unfinished run, else its latest run, and
+for none when it has several unfinished runs."
   (let* ((store (pichat-jobs--store))
          (job-run (lambda (job-id)
                     (or (plist-get (pichat-jobs--job-run store job-id) :id)
@@ -1979,7 +2004,9 @@ Each entry is (GROUP KEY LABEL ACTION).  This is presentation, not admission."
         (append
          (when (and (< (seq-count (lambda (run) (equal (plist-get run :state) "queued")) runs)
                        pichat-jobs-queue-limit)
-                    (not (pichat-job-conflicting-run store (plist-get record :id))))
+                    (not (pichat-job-conflicting-run
+                          store (plist-get record :id) nil
+                          (pichat-job-task-adapter record "work"))))
            '((work "r" "Run job" run)))
          '((work "e" "Edit…" edit))
          (mapcar (lambda (target) (cons 'navigate (seq-take target 3)))
@@ -2625,8 +2652,16 @@ and a few buttons for the next step, then the answer.  Details are folded."
       (insert (format "Workspace: %s · Target: %s\n"
                       (plist-get spec :directory)
                       (plist-get (plist-get (plist-get spec :configuration) :transport) :label)))
-      (unless (equal (pichat-job-concurrency spec) "job")
-        (insert "Runs at once: " (pichat-jobs-concurrency-text (pichat-job-concurrency spec))
+      (when-let* ((task (plist-get record :task)))
+        (insert "Task: " (pichat-jobs--label record)
+                (format " · %s (%s)\n"
+                        (if (equal (plist-get task :role) "work")
+                            "changes its workspace"
+                          "after-run step; keeps its workspace for this run chain")
+                        (plist-get task :adapter))))
+      (unless (equal (pichat-job-run-concurrency record) "job")
+        (insert "Runs at once: " (pichat-jobs-concurrency-text
+                                  (pichat-job-run-concurrency record))
                 (if-let* ((workspace (plist-get record :workspace)))
                     (format " · verified jj workspace %s of %s"
                             (plist-get workspace :root) (plist-get workspace :repository))

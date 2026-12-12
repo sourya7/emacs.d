@@ -47,7 +47,9 @@ A worker job and a reviewer job can take turns, one run at a time:
    instead of the job name.
 
 Keep progress in the work itself (files, checkpoints), so any run can be
-resumed by starting a new one with the same input.
+resumed by starting a new one with the same input. With a task adapter,
+loops on different tasks run at the same time; see
+[Plan work](#plan-work).
 
 ### Run chains and rounds
 
@@ -69,7 +71,8 @@ worker run it started, whose run input holds the findings (see
   and keep the round; a repeated reviewer uses its original envelope.
 - Two loops cannot share a worker job at the same time while its **Runs
   at once** is **One per job**, the default (see
-  [Runs at once](./jobs.md#runs-at-once)).
+  [Runs at once](./jobs.md#runs-at-once)), unless a task adapter names
+  the worker (see [Runs on tasks](./jobs.md#runs-on-tasks)).
 
 ### Letting a reviewer restart the worker
 
@@ -177,3 +180,41 @@ Choose a preset with the tools the work needs. PiChat does not parse plans
 or prove approval. **One per workspace** makes jobs take turns in a jj
 workspace, but nothing stops other processes there; avoid changing one plan
 from two checkouts at once.
+
+### Several plans at once
+
+To run a worker and reviewer loop on several plans at once, define a task
+adapter for the two job files in your configuration. The adapter turns a
+run's input into one task and the jj workspace that task changes; Jobs
+reserves that workspace for the run chain (see
+[Runs on tasks](./jobs.md#runs-on-tasks)):
+
+```elisp
+(with-eval-after-load 'pichat-job-task
+  (pichat-job-task-define
+   "plan-loop"
+   :jobs '("plan-worker")          ; job file IDs whose runs work on a task
+   :after-run '("plan-reviewer")   ; their after-run jobs that continue it
+   :resolve #'my-plan-task         ; (DIRECTORY INPUT) -> task or user-error
+   :recheck #'my-plan-task-recheck ; (DIRECTORY DATA) -> nil or reason
+   :read #'my-plan-task-read))     ; (DIRECTORY) -> run input, for Run job
+```
+
+`:resolve` returns `:key` (the task's identity: two unfinished runs with
+one key are duplicates), `:workspace` (the root of a jj workspace of the
+job's repository), `:label` (at most 60 characters) and `:data` (keywords
+and strings kept with the run and given to `:recheck` before a run
+starts). It may prepare the task, for example create the plan's
+workspace, but must not claim or start anything: the worker still claims
+the plan itself.
+
+Set `:lookup t` to give `:resolve` a third argument, a function to call
+with the task key before checking eligibility or creating a workspace.
+It signals a duplicate or returns the review asking for corrections, the
+run being retried, or `nil` for new work. Check the returned run's task
+and workspace before allowing another attempt. A findings header alone
+does not identify a review. See `pichat-job-task-define` for details.
+
+The adapter is configured by the job file's `id`, so the job files need no
+change. Runs do not move into the task's workspace: they keep the job's
+directory, and the worker's own instructions confine its edits.

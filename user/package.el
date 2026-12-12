@@ -18,6 +18,7 @@
    golang
    java
    pichat
+   pichat-plan-loop
    org
    ;ruby
    ;clojure

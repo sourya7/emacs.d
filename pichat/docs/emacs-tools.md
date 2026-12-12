@@ -104,6 +104,12 @@ approval; their prompts name the job, target and directory.
   The run uses the job's own workspace and its **Runs at once** setting
   (`concurrency` in `pichat_job_inspect`, see
   [Runs at once](./jobs.md#runs-at-once)); a tool can change neither.
+- For a job with a task adapter (`concurrency` `task`, see
+  [Runs on tasks](./jobs.md#runs-on-tasks)), the adapter reads the task
+  from `input`. When the task already has a queued or running run,
+  nothing starts: the result has `duplicate` true and that run's `run_id`.
+  A review in the task's run chain asking for corrections is not a
+  duplicate.
 - Times are Unix seconds, with UTC and local forms.
 - A request that fails changes nothing. Removing or disabling timing does
   not cancel runs.
@@ -111,7 +117,9 @@ approval; their prompts name the job, target and directory.
   chat, it starts a new chain and the chat is told when it finishes.
 - `pichat_job_run_inspect` returns the final answer (up to 4,000 characters)
   from the saved evidence, so it works after the run's chat is gone. Its
-  `runtime_id`, while retained, works with `pichat_chat_read`.
+  `runtime_id`, while retained, works with `pichat_chat_read`. `after_run`
+  is the after-run job's run that this run's stop started, so a caller
+  never has to guess it from that job's latest run.
 - Cancelling a run whose prompt was sent leaves it uncertain, holding its
   slot until you release it in Jobs. A run cannot cancel itself.
 - Using the tools starts Jobs if needed, which also activates your enabled

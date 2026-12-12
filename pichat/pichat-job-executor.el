@@ -1218,8 +1218,10 @@ error only reaches FAILURE as a report; a quit propagates."
                        executor (pichat-job-claim store id pichat-jobs-max-concurrency)))
                      ;; Recheck and claim with nothing in between: a run never
                      ;; starts in another workspace than the one it waited for.
-                     ((when-let* ((reason (and (plist-get run :workspace)
-                                               (pichat-job-workspace-recheck store id))))
+                     ;; A work run on a task also asks its task adapter.
+                     ((when-let* ((reason (or (and (plist-get run :workspace)
+                                                   (pichat-job-workspace-recheck store id))
+                                              (pichat-job-task-recheck run))))
                         (pichat-job-refuse-queued store id reason pichat-jobs-queue-limit)
                         (pichat-job-executor-notify-changed executor)
                         t))
@@ -1238,11 +1240,36 @@ Return the new run ID without selecting its runtime or displaying a chat."
                   :continue-of continue-of :guidance guidance :capture capture)
    accepted))
 
+(defun pichat-job-executor--task-options (store options)
+  "Return OPTIONS for STORE with the task of a work run on a task.
+A saved job that a task adapter names (see `pichat-job-task-define')
+checks its task with the adapter on every start, also for Repeat and
+Continue work, using the run input.  Callers never supply the task."
+  (when (plist-get options :task)
+    (user-error "A run's task comes from its task adapter"))
+  (let* ((origin-id (or (plist-get options :repeat-of) (plist-get options :continue-of)))
+         (origin (and origin-id (pichat-job-record store 'runs origin-id)))
+         (job-id (or (plist-get options :job-id) (plist-get origin :job-id)))
+         (job (and job-id (seq-find (lambda (job) (equal job-id (plist-get job :id)))
+                                    (pichat-job-records store 'jobs)))))
+    (if (and job (pichat-job-task-adapter job "work")
+             (not (equal (plist-get (plist-get origin :task) :role) "after-run")))
+        (append (list :task (pichat-job-resolve-task
+                             store job (or (plist-get options :input) (plist-get origin :input))
+                             origin (plist-get options :requested-by)))
+                options)
+      options)))
+
 (defun pichat-job-executor-submit-options (executor options &optional accepted)
-  "Persist OPTIONS before admission in EXECUTOR; notify ACCEPTED after commit."
+  "Persist OPTIONS before admission in EXECUTOR; notify ACCEPTED after commit.
+A run on a task gets its task from its adapter first; another unfinished
+run on the task signals `pichat-job-duplicate' (see
+`pichat-job-enqueue-options')."
   (let ((id (pichat-job-enqueue-options
              (pichat-job-executor-store executor)
-             (plist-put (copy-sequence options) :queue-limit pichat-jobs-queue-limit))))
+             (plist-put (copy-sequence (pichat-job-executor--task-options
+                                        (pichat-job-executor-store executor) options))
+                        :queue-limit pichat-jobs-queue-limit))))
     (when accepted (funcall accepted id))
     (pichat-job-executor-notify-changed executor)
     (pichat-job-executor-pump executor)

@@ -293,5 +293,42 @@ Return its fresh discovery record.  No import, store or executor initialization.
     (or (aref (plist-get (pichat-job-definition-discover nil directory) :definitions) 0)
         (error "Invalid authored test fixture"))))
 
+(defun pichat-test-job-tasks (store directory)
+  "Make plans A, B and C of a jj repository in DIRECTORY, and their jobs in STORE.
+Define the task adapter \"plans\" for job files \"plan-worker\" and, as its
+after-run job, \"plan-reviewer\"; bind `pichat-job-task-adapters' around
+the caller.  Input \"A t1\" names task t1 of plan A, whose workspace is
+:a (B and C in :b and :c).  Return (:worker ID :reviewer ID :repo ROOT
+:a W1 :b W2 :c W3).  Both jobs work in the repository's default workspace."
+  (let* ((repo (pichat-test-jj-repository (expand-file-name "repo" directory)))
+         (workspaces (mapcar (lambda (name)
+                               (pichat-test-jj-workspace
+                                repo (expand-file-name (concat "ws/" name) directory)))
+                             '("a" "b" "c")))
+         (authored (lambda (id)
+                     (list :version 1 :identity (vector "project" repo id)
+                           :file (expand-file-name (concat ".pi/jobs/" id ".json") repo)
+                           :authored-digest (make-string 64 ?a)
+                           :spec-digest (make-string 64 ?b))))
+         (reviewer (pichat-job-save store (plist-put (pichat-test-job-spec repo) :title "Reviewer")
+                                    nil (funcall authored "plan-reviewer")))
+         (worker (pichat-job-save store (append (list :after-job-id reviewer :input "Plan and task")
+                                                (plist-put (pichat-test-job-spec repo) :title "Worker"))
+                                  nil (funcall authored "plan-worker"))))
+    (pichat-job-task-define
+     "plans" :jobs '("plan-worker") :after-run '("plan-reviewer")
+     :resolve (lambda (_directory input)
+                (pcase-let ((`(,plan ,task) (split-string (car (split-string input "\n")) " ")))
+                  (unless (member plan '("A" "B" "C"))
+                    (user-error "Unknown plan %s" plan))
+                  (list :key (concat plan "/" task)
+                        :workspace (nth (- (aref plan 0) ?A) workspaces)
+                        :label (concat plan " · " task)
+                        :data (list :plan plan :task task))))
+     :recheck #'ignore
+     :read (lambda (_directory) "A t1"))
+    (list :worker worker :reviewer reviewer :repo repo
+          :a (nth 0 workspaces) :b (nth 1 workspaces) :c (nth 2 workspaces))))
+
 (provide 'pichat-test-job-support)
 ;;; pichat-test-job-support.el ends here

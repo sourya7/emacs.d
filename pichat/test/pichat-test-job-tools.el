@@ -1430,6 +1430,93 @@ chat's own synchronization) are left unanswered."
       (should (= 1 (pichat-job-executor-chat-runs executor session)))
       (should (= 0 (pichat-job-executor-chat-runs executor worker))))))
 
+;;; Runs on tasks
+
+(ert-deftest pichat-job-tools-a-lost-chain-notification-neither-holds-nor-leaks-a-workspace ()
+  (pichat-test-with-chain-chat
+    (let* ((pichat-job-task-adapters nil)
+           (tasks (pichat-test-job-tasks store project-dir))
+           (formatter (pichat-job-save store (plist-put (plist-put (pichat-test-job-spec (plist-get tasks :a))
+                                                                   :title "Formatter")
+                                                        :concurrency "workspace")))
+           (pichat-job-executor-chain-finished-functions
+            (list (lambda (&rest _) (error "Notification lost"))))
+           (root (plist-get (pichat-test-job-tool-ok
+                             "pichat_job_run_now"
+                             (list :job_id (plist-get tasks :worker) :input "A t1") session)
+                            :run_id))
+           (waiting (pichat-job-enqueue-options store (list :job-id formatter))))
+      (pichat-test-chain-end executor root "completed")
+      (let ((review (pichat-test-chain-followup store root)))
+        (should (equal review (plist-get (pichat-job-admission store waiting 9) :blocking-run)))
+        (pichat-test-chain-end executor review "failed"))
+      ;; The failing notification changed nothing: the workspace is free.
+      (should (eq t (plist-get (pichat-job-admission store waiting 9) :ready))))))
+
+
+(ert-deftest pichat-job-tools-run-now-on-tasks-names-the-existing-run-and-accepts-corrections ()
+  (pichat-test-with-chain-chat
+    (let* ((pichat-job-task-adapters nil)
+           (tasks (pichat-test-job-tasks store project-dir))
+           (worker (plist-get tasks :worker))
+           (count (lambda () (length (pichat-job-records store 'runs))))
+           (start (lambda (input &optional from)
+                    (pichat-test-job-tool-ok "pichat_job_run_now"
+                                             (list :job_id worker :input input) from))))
+      (should (equal "task" (plist-get (plist-get (pichat-test-job-tool-ok
+                                                     "pichat_job_inspect" (list :job_id worker))
+                                                    :job)
+                                         :concurrency)))
+      ;; Three plans start at once from one chat.
+      (let* ((a (funcall start "A t1" session))
+             (a-id (plist-get a :run_id)))
+        (should-not (plist-get a :duplicate))
+        (should (equal "A · t1" (plist-get (plist-get a :run) :label)))
+        (should (equal "work" (plist-get (plist-get a :run) :task_role)))
+        (should (equal (plist-get tasks :a) (plist-get (plist-get a :run) :workspace)))
+        (dolist (input '("B t1" "C t1"))
+          (should-not (plist-get (funcall start input session) :waiting_for)))
+        (should (= 3 (pichat-job-executor-chat-runs executor session)))
+        (seq-doseq (run (pichat-job-records store 'runs))
+          (should (eq t (plist-get (pichat-job-admission store (plist-get run :id) 3) :ready))))
+        ;; Another chat (or the same) asking for A again gets A's run.
+        (let ((before (funcall count))
+              (again (funcall start "A t1")))
+          (should (eq t (plist-get again :duplicate)))
+          (should (equal a-id (plist-get again :run_id)))
+          (should (string-match-p (concat "already has run " a-id) (plist-get again :message)))
+          (should (= before (funcall count)))
+          ;; Nothing was counted or remembered for the duplicate.
+          (should (= 3 (pichat-job-executor-chat-runs executor session))))
+        (should (eq t (plist-get (funcall start "A t1" session) :duplicate)))
+        (should (= 3 (pichat-job-executor-chat-runs executor session)))
+        ;; The caller cannot name the task itself.
+        (pichat-test-job-tool-error "pichat_job_run_now"
+                                    (list :job_id worker :input "A t2" :task "A/t2")
+                                    "Unknown argument")
+        (pichat-test-job-tool-error "pichat_job_run_now" (list :job_id worker :input "Z t1")
+                                    "Unknown plan Z")
+        ;; Its review asks for corrections: accepted, it waits for the review.
+        (pichat-test-chain-end executor a-id "completed")
+        (let* ((review (pichat-test-chain-followup store a-id))
+               (token (plist-get (pichat-job-claim store review 9) :attempt))
+               (review-session (pichat-session-make :cwd project-dir)))
+          (puthash review (pichat-job-execution--create :executor executor :id review
+                                                        :token token :session review-session)
+                   (pichat-job-executor-contexts executor))
+          (let* ((inspect (pichat-test-job-tool-ok "pichat_job_run_inspect" (list :run_id a-id)))
+                 (correction (funcall start "A t1\nfindings (round 1):\n1. Fix" review-session))
+                 (id (plist-get correction :run_id)))
+            (should (equal review (plist-get inspect :after_run)))
+            (should (equal "queued" (plist-get inspect :after_run_state)))
+            (should-not (plist-get correction :duplicate))
+            (should (equal "Workspace busy" (plist-get correction :waiting_for)))
+            (should (equal review (plist-get (pichat-test-job-tool-ok
+                                              "pichat_job_run_inspect" (list :run_id id))
+                                             :requested_by)))
+            ;; A second request from the review is a duplicate of the first.
+            (should (equal id (plist-get (funcall start "A t1" review-session) :run_id)))))))))
+
 (ert-deftest pichat-job-tools-approval-names-the-job-and-run ()
   (pichat-test-with-job-tools
     (let* ((job (pichat-job-save store (pichat-test-job-spec project-dir)))

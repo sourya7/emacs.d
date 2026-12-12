@@ -1015,6 +1015,204 @@ A job with independent runs then runs twice at once.  Use the whole
 (ert-deftest pichat-integration-jobs-live-ui-workspaces-narrow ()
   (pichat-test-jobs-live-ui--workspaces t))
 
+(defun pichat-test-jobs-live-ui--jj-status (directory)
+  "Return `jj status' of DIRECTORY with a private jj configuration."
+  (let* ((config (expand-file-name "../jj-config.toml" directory))
+         (process-environment (cons (concat "JJ_CONFIG=" config) process-environment))
+         (default-directory directory))
+    (with-temp-buffer
+      (call-process "jj" nil t nil "status" "--color=never")
+      (buffer-string))))
+
+(defun pichat-test-jobs-live-ui--plans (narrow)
+  "Run three plans through the same worker and reviewer at once, by keys.
+A task adapter maps plans A, B and C to three real jj workspaces.  Asking
+for A again opens its run.  A job limited per workspace queued on A
+during its review waits through the review's corrections.  Stopping B
+leaves A and C running.  Use the whole 80-column terminal, or half of
+it when NARROW."
+  (should-not noninteractive)
+  (should (executable-find "jj"))
+  (pichat-test-with-job-executor
+      (:script '(:turns [(:text "STEP_DONE" :delayMs 3000)]))
+    (let* ((pichat-jobs--executor executor)
+           (pichat-jobs-file (pichat-job-store-file store))
+           (pichat-jobs-max-concurrency 3)
+           (pichat-jobs-initial-view 'jobs)
+           (pichat-jobs--last-view nil)
+           (pichat-job-task-adapters nil)
+           (root (file-name-as-directory (expand-file-name "jj" project-dir)))
+           (_ (make-directory root))
+           (_ (pichat-test-jobs-live-ui--jj root "git" "init" "repo"))
+           (repo (file-name-as-directory (file-truename (expand-file-name "repo" root))))
+           (spaces (mapcar (lambda (name)
+                             (pichat-test-jobs-live-ui--jj repo "workspace" "add" (concat "../" name))
+                             (file-name-as-directory (file-truename (expand-file-name name root))))
+                           '("a" "b" "c")))
+           (authored (lambda (id)
+                       (list :version 1 :identity (vector "project" repo id)
+                             :file (expand-file-name (concat ".pi/jobs/" id ".json") repo)
+                             :authored-digest (make-string 64 ?a)
+                             :spec-digest (make-string 64 ?b))))
+           (reviewer (pichat-job-save store (plist-put (pichat-test-job-spec repo) :title "Reviewer")
+                                      nil (funcall authored "plan-reviewer")))
+           (worker (pichat-job-save store (append (list :after-job-id reviewer :input "Plan and task")
+                                                  (plist-put (pichat-test-job-spec repo) :title "Worker"))
+                                    nil (funcall authored "plan-worker")))
+           (formatter (pichat-job-save store (plist-put (plist-put (pichat-test-job-spec (car spaces))
+                                                                   :title "Formatter")
+                                                        :concurrency "workspace")))
+           (answers nil)
+           (run-of (lambda (input)
+                     (plist-get (seq-find (lambda (run) (and (equal worker (plist-get run :job-id))
+                                                             (equal input (plist-get run :input))))
+                                          (pichat-job-records store 'runs))
+                                :id)))
+           (record (lambda (id) (pichat-job-record store 'runs id)))
+           (status (lambda (id)
+                     (substring-no-properties (aref (cadr (assoc id tabulated-list-entries)) 2))))
+           (key (lambda (emacs evil) (execute-kbd-macro (kbd (if (pichat-view-evil-normal-p) evil emacs)))))
+           (run-job (lambda (job)
+                      (pichat-jobs--select job)
+                      (minibuffer-with-setup-hook
+                          (lambda () (setq unread-command-events (list ?\r)))
+                        (funcall key "r" "g x")))))
+      (pichat-job-task-define
+       "plans" :jobs '("plan-worker") :after-run '("plan-reviewer")
+       :resolve (lambda (_directory input)
+                  (let ((plan (substring input 0 1)))
+                    (list :key (concat plan "/t1")
+                          :workspace (nth (- (aref plan 0) ?A) spaces)
+                          :label (concat plan " · t1") :data (list :plan plan))))
+       :recheck #'ignore
+       :read (lambda (_directory) (pop answers)))
+      (unwind-protect
+          (save-window-excursion
+            (delete-other-windows)
+            (should (= 80 (frame-width)))
+            (when narrow (split-window-right))
+            (execute-kbd-macro (kbd "M-x pichat-jobs RET"))
+            (if narrow (should (< (window-body-width) 45))
+              (should (>= (window-body-width) 78)))
+            ;; Three plans with the same worker: all three start.
+            (setq answers (list "A t1" "B t1" "C t1" "A t1"))
+            (dotimes (_ 3) (funcall run-job worker))
+            (let ((a1 (funcall run-of "A t1")) (b1 (funcall run-of "B t1"))
+                  (c1 (funcall run-of "C t1")))
+              (dolist (id (list a1 b1 c1)) (pichat-test-job-wait store id "running"))
+              (should (equal spaces (mapcar (lambda (id) (plist-get (plist-get (funcall record id)
+                                                                               :workspace)
+                                                                    :root))
+                                            (list a1 b1 c1))))
+              ;; A again: its run's report opens, nothing new starts.
+              (funcall run-job worker)
+              (should (equal pichat-jobs--detail (cons 'runs a1)))
+              (should (= 3 (length (pichat-job-records store 'runs))))
+              (execute-kbd-macro (kbd "q"))
+              ;; Stop B from its report; A and C keep running.
+              (pichat-jobs-toggle)
+              (should (eq (pichat-jobs--view) 'current))
+              (pichat-jobs--select b1)
+              (execute-kbd-macro (kbd "RET"))
+              (should (equal pichat-jobs--detail (cons 'runs b1)))
+              (minibuffer-with-setup-hook
+                  (lambda () (insert "yes") (setq unread-command-events (list ?\r)))
+                (funcall key "a k" "g a k"))
+              (execute-kbd-macro (kbd "q"))
+              (pichat-test-wait-until
+               (lambda () (member (plist-get (funcall record b1) :state) '("uncertain" "finished")))
+               15 "B to stop")
+              (dolist (id (list a1 c1))
+                (should (member (plist-get (funcall record id) :state) '("running" "settling" "finished"))))
+              ;; A's review starts; a formatter queued on A now waits for it.
+              (pichat-test-job-wait store a1 "finished")
+              (let ((review (plist-get (plist-get (funcall record a1) :dispatch) :run-id)))
+                (pichat-test-wait-until
+                 (lambda () (equal "running" (plist-get (funcall record review) :state)))
+                 30 "A's review to run")
+                (pichat-jobs-toggle-back)
+                (should (eq (pichat-jobs--view) 'jobs))
+                (funcall run-job formatter)
+                (let ((waiting (plist-get (seq-find (lambda (run) (equal formatter (plist-get run :job-id)))
+                                                    (pichat-job-records store 'runs))
+                                          :id)))
+                  (pichat-jobs-toggle)
+                  (should (equal (funcall status waiting) "Waiting: workspace busy"))
+                  (pichat-jobs--select waiting)
+                  (funcall key "b" "g b")
+                  (should (equal (tabulated-list-get-id) review))
+                  ;; The review asks for corrections from its own runtime.
+                  (let* ((session (pichat-job-execution-session
+                                   (gethash review (pichat-job-executor-contexts executor))))
+                         (pichat-tools-calling-session session)
+                         (result (json-parse-string
+                                  (pichat-job-tools-run-now
+                                   (list :job_id worker
+                                         :input "A t1\nfindings (round 1):\n1. Fix it"))
+                                  :object-type 'plist))
+                         (a2 (plist-get result :run_id)))
+                    (should-not (plist-get result :duplicate))
+                    (should (equal "Workspace busy" (plist-get result :waiting_for)))
+                    (pichat-test-job-wait store review "finished")
+                    ;; The correction goes first; the formatter waits for it.
+                    (pichat-test-wait-until
+                     (lambda () (equal "running" (plist-get (funcall record a2) :state)))
+                     30 "A's correction to run")
+                    (should (equal "queued" (plist-get (funcall record waiting) :state)))
+                    (pichat-jobs--select waiting)
+                    (execute-kbd-macro (kbd "RET"))
+                    (should (string-match-p "^Waiting for: A · t1 · Running$" (buffer-string)))
+                    (execute-kbd-macro (kbd "q"))
+                    (pichat-test-job-wait store a2 "finished")
+                    (let ((review-2 (plist-get (plist-get (funcall record a2) :dispatch) :run-id)))
+                      (pichat-test-wait-until
+                       (lambda () (equal "finished" (plist-get (funcall record review-2) :state)))
+                       30 "A's second review")
+                      (pichat-test-wait-until
+                       (lambda () (equal "finished" (plist-get (funcall record waiting) :state)))
+                       30 "the formatter")
+                      ;; No two steps on A overlapped, and the formatter came last.
+                      (let ((start (lambda (id) (plist-get (funcall record id) :started-at)))
+                            (end (lambda (id) (plist-get (funcall record id) :finished-at))))
+                        (should (string< (funcall end a1) (funcall start review)))
+                        (should (string< (funcall end review) (funcall start a2)))
+                        (should (string< (funcall end a2) (funcall start review-2)))
+                        (should (string< (funcall end review-2) (funcall start waiting))))
+                      ;; The correction's report names its task and workspace.
+                      (pichat-test-job-report executor 'runs a2)
+                      (pichat-test-job-press "Details")
+                      (should (string-match-p "^Task: A · t1 · changes its workspace (plans)$"
+                                              (buffer-string)))
+                      (should (string-match-p (regexp-quote (car spaces)) (buffer-string)))
+                      (should (= 2 (plist-get (pichat-job-chain store a2) :round))))))
+                ;; C finished with its review; B stays uncertain, holding only B.
+                (pichat-test-wait-until
+                 (lambda () (seq-every-p (lambda (run)
+                                           (or (equal "finished" (plist-get run :state))
+                                               (equal b1 (plist-get run :id))))
+                                         (pichat-job-records store 'runs)))
+                 30 "every other run to finish")
+                (should (member (plist-get (funcall record b1) :state) '("uncertain" "finished")))
+                (should (equal "finished" (plist-get (funcall record (plist-get (plist-get (funcall record b1)
+                                                                                         :dispatch)
+                                                                               :run-id))
+                                                     :state)))
+                ;; Nothing changed any checkout: the fake runs write no files
+                ;; (the fixture's own jj configuration aside).
+                (dolist (directory (cons repo spaces))
+                  (should-not (seq-remove (lambda (line) (string-suffix-p " jj-config.toml" line))
+                                          (seq-filter (lambda (line) (string-match-p "^[AMDR] " line))
+                                                      (split-string (pichat-test-jobs-live-ui--jj-status
+                                                                     directory)
+                                                                    "\n"))))))))
+        (when transient--prefix (transient-quit-all))))))
+
+(ert-deftest pichat-integration-jobs-live-ui-plans ()
+  (pichat-test-jobs-live-ui--plans nil))
+
+(ert-deftest pichat-integration-jobs-live-ui-plans-narrow ()
+  (pichat-test-jobs-live-ui--plans t))
+
 (ert-deftest pichat-integration-jobs-live-ui-independent-failure-narrow ()
   (pichat-test-jobs-live-ui--independent-failure t))
 

@@ -20,7 +20,7 @@
           "pichat-job-followup" "pichat-job-schedule" "pichat-job-conversation"
           "pichat-jobs" "pichat-job-schedule-ui" "pichat-job-tools"
           "pichat-job-definition" "pichat-job-import" "pichat-job-definition-ui"
-          "pichat-job-workspace")
+          "pichat-job-workspace" "pichat-job-task")
     (launch "pichat" "pichat-presets" "pichat-reconfigure")
     (code-runs "pichat-artifacts" "pichat-artifact-runner"
                "pichat-artifact-mermaid" "pichat-artifact-result"

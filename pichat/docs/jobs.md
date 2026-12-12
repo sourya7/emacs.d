@@ -126,13 +126,34 @@ browsing.
 
 ## Reports
 
-A run report shows the outcome and the rendered answer first. **Details**
+A run report starts with a short summary, then the **Answer**. **Details**
 expands the instructions, settings, timeline and related runs. A job report
 shows the instructions, the latest run, the schedule and the workspace.
 
-Reports have no buttons besides folds and links. Open **Actions** with `a`,
-or `g a` in Evil Normal state. Press `C-g` to leave the menu without closing
-the report.
+The summary of a run report:
+
+- **Execution:** whether the run completed, failed, was cancelled or needs
+  inspection. **Completed** means the run ended normally, not that its work
+  was accepted.
+- **Outcome:** in a run chain, a finished run says that it reported no
+  outcome and links to its answer. Jobs records no verdict of its own;
+  read the answer.
+- **After:** the run this after-run job followed (also for a Repeat or
+  Continue work of it, which keeps the same stop event), and **Started:** each run
+  this run started with `pichat_job_run_now`, with its round. **Run input it
+  gave** unfolds the input it passed, such as a reviewer's findings.
+- An after-run job that did not start, and for an uncertain run what holds
+  its slot and what to check (see [Uncertain runs](#uncertain-runs)).
+
+`TAB` and `S-TAB` move between links and buttons; `RET` follows one. A few
+buttons offer the next step and do exactly what the Actions entry of the
+same name does, with the same questions: **View chat** for a run waiting
+for input, **Continue work…** for a failed, cancelled or released run, and
+the inspection steps of an uncertain run. A button the run no longer
+supports redraws the report instead. Showing a result never starts work.
+
+Every command is in **Actions**: `a`, or `g a` in Evil Normal state. Press
+`C-g` to leave the menu without closing the report.
 
 | Action                    | Does                                 |
 |---------------------------|--------------------------------------|
@@ -230,9 +251,12 @@ tool output and is sent to the chosen model.
 When PiChat cannot tell whether a run's work has stopped, for example after
 cancelling a running turn, losing the process or failing to save the answer,
 the run shows **Needs inspection**. It keeps its slot and blocks its job.
-Check what it did, then use **Release reservation…** with a note. Releasing
-records your acknowledgement; it does not stop tools or retry. For SSH runs,
-**Recheck remote Pi exit** checks whether Pi has exited.
+Its report shows how many slots are in use, which waiting runs it blocks,
+and what to check: its conversation (**View chat** or **Preview
+conversation**), what PiChat recorded (**Diagnostics**) and its workspace.
+For SSH runs, **Recheck remote Pi exit** checks whether Pi has exited.
+Then use **Actions → Release reservation…** with a note. Releasing records
+your acknowledgement; it does not stop tools or retry.
 
 ## Authored job files
 

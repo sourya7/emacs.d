@@ -54,6 +54,9 @@ resumed by starting a new one with the same input.
 Runs linked this way, and by Repeat and Continue work, form a **run chain**.
 A run's report links to its run chain, which lists the runs in order with
 their rounds; see [Following a run chain](./jobs.md#following-a-run-chain).
+A reviewer's report also links to the worker run it followed and to the
+worker run it started, whose run input holds the findings (see
+[Reports](./jobs.md#reports)). Jobs does not read a verdict from the answer.
 
 - The round starts at 1 and rises when a run in the chain uses a job tool
   to start the same saved job that began the chain. The envelope and

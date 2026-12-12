@@ -1620,8 +1620,9 @@ narrowest displaying window."
 
 (defun pichat-jobs--disclosure (key label &optional refresh)
   "Insert a disclosure for KEY with LABEL, redrawing with REFRESH or Jobs.
-Jobs reports insert only fold toggles and links to other views; commands
-live in Actions."
+Jobs reports insert fold toggles, links to other views and a few buttons
+for a run's next step (`pichat-jobs--insert-command'); every command
+lives in Actions."
   (insert-text-button
    (concat (if (member key pichat-jobs--expanded) "▾ " "▸ ") label)
    'follow-link t 'pichat-job-disclosure t 'keymap pichat-jobs--disclosure-map
@@ -2229,14 +2230,22 @@ When a row includes COMMAND after ACTION, use that command instead."
     (unless (or record (and list (null (cdr detail))))
       (user-error (if list "%s deleted; refresh the list" "Job deleted; reopen Jobs")
                   (if (eq (car detail) 'jobs) "Job" "Run")))
-    (setq pichat-jobs--actions
-          (list :origin (current-buffer) :origin-kind (if list 'list 'report)
-                :owner pichat-jobs--owner :detail detail :original record :closed nil
-                :items nil))
-    (setf (plist-get pichat-jobs--actions :items)
-          (pichat-jobs--menu-items pichat-jobs--actions record))
+    (pichat-jobs--actions-scope detail record)
     (pichat-job--watch-quit)
     pichat-jobs--actions))
+
+(defun pichat-jobs--actions-scope (detail record)
+  "Return a new Actions target for DETAIL and its RECORD in this buffer.
+DETAIL is (KIND . ID) of the list row or report.  The target becomes
+this buffer's current one, so `pichat-jobs--action' accepts it."
+  (setq pichat-jobs--actions
+        (list :origin (current-buffer)
+              :origin-kind (if (derived-mode-p 'pichat-jobs-mode) 'list 'report)
+              :owner pichat-jobs--owner :detail detail :original record :closed nil
+              :items nil))
+  (setf (plist-get pichat-jobs--actions :items)
+        (pichat-jobs--menu-items pichat-jobs--actions record))
+  pichat-jobs--actions)
 
 (defun pichat-jobs-actions ()
   "Open Actions for the current Jobs or Runs row or report."
@@ -2257,20 +2266,169 @@ When a row includes COMMAND after ACTION, use that command instead."
         (or (plist-get record :started-at) (plist-get record :created-at)))
       "%b %-d, %H:%M %Z"))))
 
+(defun pichat-jobs--evidence (owner record)
+  "Return job run RECORD's captured evidence in OWNER, or nil if it has none.
+The value is (ok . EVIDENCE), or (error . TEXT) when it cannot be read."
+  (when-let* ((digest (plist-get record :evidence)))
+    (condition-case err
+        (cons 'ok (pichat-job-evidence-read (pichat-job-executor-store owner) digest))
+      (error (cons 'error (error-message-string err))))))
+
+(defun pichat-jobs--insert-command (record action label)
+  "Insert a button LABEL that runs Actions' ACTION on job run RECORD.
+The button checks, when pressed, that the run did not change since this
+report was drawn and that Actions still offers ACTION; otherwise it
+redraws the report.  ACTION keeps the confirmations it has in Actions."
+  (let ((id (plist-get record :id)) (seen (plist-get record :updated-at)))
+    (insert-text-button label 'follow-link t 'pichat-job-command action
+                        'help-echo (format "RET or click: %s, as in Actions" label)
+                        'action (lambda (_button) (pichat-jobs--run-command id seen action)))))
+
+(defun pichat-jobs--run-command (id seen action)
+  "Run Actions' ACTION on job run ID from its report.
+SEEN is the run's :updated-at when the report showed the button.  A run
+that is gone or changed since, or an ACTION Actions no longer offers,
+redraws the report and does nothing."
+  (let ((record (condition-case nil (pichat-job-record (pichat-jobs--store) 'runs id)
+                  (pichat-job-error nil))))
+    (unless (and record (equal pichat-jobs--detail (cons 'runs id)) (null pichat-jobs--section)
+                 (equal (plist-get record :updated-at) seen)
+                 (seq-some (lambda (item) (eq (nth 3 item) action))
+                           (pichat-jobs--action-items pichat-jobs--owner 'runs record)))
+      (pichat-jobs--render-detail)
+      (user-error "The run changed; check the updated report"))
+    (pichat-jobs--action (pichat-jobs--actions-scope (cons 'runs id) record) action)))
+
+(defun pichat-jobs--insert-run-link (owner run number)
+  "Insert a link to RUN's report in OWNER, as \"NUMBER. LABEL\", and its status."
+  (let ((id (plist-get run :id)))
+    (pichat-jobs--insert-link (format "%d. %s" number (pichat-jobs--label run))
+                              (lambda () (pichat-jobs--show-detail owner 'runs id)))
+    (insert " · " (pichat-jobs--status owner run))))
+
+(defun pichat-jobs--insert-related (owner record chain answer)
+  "Insert what RECORD in OWNER reported and the runs it follows or started.
+CHAIN is RECORD's run chain.  ANSWER is non-nil when the report shows an
+answer.  Jobs records no outcome besides the execution result, so a run
+in a chain says that none was reported and points to its answer.  After
+names the run whose stop event RECORD received, also when RECORD repeats
+or continues an after-run run, and only when that run is in CHAIN.  A run
+started with a job tool by RECORD is listed with its round, and its run
+input is folded below it."
+  (let* ((id (plist-get record :id))
+         (members (append (plist-get chain :members) nil))
+         (numbers (cl-loop for run in members for number from 1
+                           collect (cons (plist-get run :id) number)))
+         (rounds (and (pichat-jobs--chain-rounds-p chain) (plist-get chain :rounds)))
+         (round-of (lambda (run)
+                     (and rounds
+                          (aref rounds (1- (cdr (assoc (plist-get run :id) numbers)))))))
+         ;; A Repeat or Continue work of an after-run run has a manual
+         ;; trigger but keeps the stop event, which names the run it follows.
+         (origin (or (plist-get (plist-get record :trigger) :origin-run)
+                     (plist-get (plist-get record :event) :run-id)))
+         (origin-run (seq-find (lambda (run) (equal origin (plist-get run :id))) members))
+         (started (seq-filter (lambda (run)
+                                (equal id (plist-get (plist-get run :trigger) :requested-by)))
+                              members)))
+    (when (and (> (length members) 1) (member (plist-get record :state) '("finished" "uncertain")))
+      (insert "Outcome: not reported; ")
+      (if answer
+          (progn (insert "read the ")
+                 (pichat-jobs--insert-link
+                  "Answer" (lambda () (goto-char (text-property-any (point-min) (point-max)
+                                                                    'pichat-job-answer t)))))
+        (insert "no answer captured"))
+      (insert "\n"))
+    (when origin-run
+      (insert "After: ")
+      (pichat-jobs--insert-run-link owner origin-run (cdr (assoc origin numbers)))
+      (insert "\n"))
+    (dolist (run started)
+      (insert "Started: ")
+      (pichat-jobs--insert-run-link owner run (cdr (assoc (plist-get run :id) numbers)))
+      (when-let* ((round (funcall round-of run))) (insert (format " · round %d" round)))
+      (insert "\n")
+      (when-let* ((input (plist-get run :input)))
+        (let ((key (cons 'started (plist-get run :id))))
+          (insert "  ")
+          (pichat-jobs--disclosure key "Run input it gave")
+          (insert "\n")
+          (when (member key pichat-jobs--expanded)
+            (pichat-jobs--insert-instructions input (cons 'started-input (plist-get run :id)))))))))
+
+(defun pichat-jobs--insert-inspection (owner record evidence)
+  "Insert why uncertain RECORD in OWNER holds a slot and what to check first.
+EVIDENCE is RECORD's captured evidence from `pichat-jobs--evidence'.
+Buttons run the Actions entries of the same name; releasing stays in
+Actions.  PiChat's own note stays in Diagnostics."
+  (let* ((store (pichat-job-executor-store owner))
+         (id (plist-get record :id))
+         (runs (append (pichat-job-records store 'runs) nil))
+         (active (seq-count (lambda (run) (member (plist-get run :state) pichat-job--active-states))
+                            runs))
+         (blocked (seq-filter (lambda (run)
+                                (equal id (cdr (pichat-jobs--blocking owner run))))
+                              runs))
+         (waiting (seq-count (lambda (run) (eq (car (pichat-jobs--blocking owner run)) 'limit))
+                             runs))
+         (spec (plist-get record :spec)))
+    (insert "PiChat cannot confirm that this run's work stopped.\n"
+            (format "Holds a run slot: %d of %d in use" active pichat-jobs-max-concurrency))
+    (when (> waiting 0)
+      (insert (format " · %d waiting for a slot" waiting)))
+    (insert "\n")
+    (dolist (run blocked)
+      (insert "Blocks: ")
+      (pichat-jobs--insert-link (pichat-jobs--label run)
+                                (let ((other (plist-get run :id)))
+                                  (lambda () (pichat-jobs--show-detail owner 'runs other))))
+      (insert " · " (pichat-jobs--status owner run) "\n"))
+    (insert "Before releasing, check:\n- what it did: ")
+    (cond ((pichat-jobs--chat-p owner record)
+           (pichat-jobs--insert-command record 'chat "View chat"))
+          ((eq (car evidence) 'ok)
+           (pichat-jobs--insert-command record 'preview "Preview conversation"))
+          (t (insert (if evidence "captured conversation unreadable"
+                       "no conversation captured"))))
+    (insert "\n- what PiChat recorded: ")
+    (pichat-jobs--insert-command record 'diagnostics "Diagnostics")
+    (insert "\n- changes in " (abbreviate-file-name (plist-get spec :directory))
+            " · " (or (plist-get (plist-get (plist-get spec :configuration) :transport) :label)
+                      "local")
+            "\n")
+    (when (pichat-jobs--recheck-p owner record)
+      (insert "- whether Pi still runs: ")
+      (pichat-jobs--insert-command record 'recheck "Recheck remote Pi exit")
+      (insert "\n"))
+    (insert "Then release its reservation in Actions; that does not stop tools.\n")))
+
 (defun pichat-jobs--render-run (owner record)
-  "Insert cached run RECORD's state and applicable actions for OWNER."
+  "Insert cached run RECORD's state, answer and relations for OWNER.
+The execution state comes first, then any reported outcome, related runs
+and a few buttons for the next step, then the answer.  Details are folded."
   (let* ((id (plist-get record :id)) (spec (plist-get record :spec))
+         (store (pichat-job-executor-store owner))
          (execution (gethash id (pichat-job-executor-contexts owner)))
          (session (and execution (pichat-job-execution-session execution)))
-         (state (plist-get record :state)))
-    (insert (format "%s · %s\n"
+         (state (plist-get record :state))
+         (conversation (pichat-job-conversation-p record))
+         (chain (pichat-job-chain store id))
+         (evidence (pichat-jobs--evidence owner record))
+         (markdown (and (eq (car evidence) 'ok) (plist-get (cdr evidence) :response)))
+         (captured-error (and (eq (car evidence) 'ok) (pichat-jobs--captured-error (cdr evidence))))
+         (summary (and (null evidence) (plist-get record :summary)))
+         (answer (or (not (string-blank-p (or markdown "")))
+                     captured-error
+                     (not (string-blank-p (or summary ""))))))
+    (insert (format "Execution: %s · %s\n"
                     (cond ((equal state "finished") (pichat-jobs--result record))
                           ((and (equal state "settling") execution
                                 (pichat-job-execution-cleanup execution))
                            "Answer captured · Stopping runtime")
                           (t (pichat-jobs--state owner record)))
                     (pichat-jobs--summary-time record)))
-    (when (pichat-job-conversation-p record)
+    (when conversation
       (let ((destination (plist-get record :destination)))
         (insert "This conversation · Pi session: " (plist-get destination :session-id)
                 " · Runtime: " (plist-get destination :runtime-id) "\n"
@@ -2284,42 +2442,48 @@ When a row includes COMMAND after ACTION, use that command instead."
         (when-let* ((model (plist-get record :execution-model)))
           (insert "Verified dispatch model: " model "\n"))
         (insert "\n")))
-    (when (and (not (pichat-job-conversation-p record))
+    (when (and (not conversation)
                (plist-get (plist-get record :trigger) :dispatched-at))
       (let ((trigger (plist-get record :trigger)))
         (insert "Scheduled for: " (pichat-job-schedule-ui-time (plist-get trigger :due)) "\n"
                 "Run now requested: " (pichat-job-schedule-ui-time (plist-get trigger :dispatched-at)) "\n\n")))
     (when (equal state "queued")
-      (let ((decision (pichat-job-admission (pichat-job-executor-store owner) id pichat-jobs-max-concurrency)))
+      (let ((decision (pichat-job-admission store id pichat-jobs-max-concurrency)))
         (insert (format "Waiting reason: %s\n" (or (plist-get decision :reason) "Ready for dispatch")))))
     (when session
       (when-let* ((attention (pichat-chat-pending-user-input-summary session)))
-        (insert (format "Needs input: %s\n" attention))))
-    (let ((start (point)))
-      (setq pichat-jobs--response-source nil)
-      (if (plist-get record :evidence)
-          (condition-case err
-              (let* ((evidence (pichat-job-evidence-read (pichat-job-executor-store owner)
-                                                       (plist-get record :evidence)))
-                     (markdown (plist-get evidence :response))
-                     (error (pichat-jobs--captured-error evidence)))
-                (unless (string-blank-p (or markdown ""))
-                  (setq pichat-jobs--response-source markdown)
-                  (insert "\n" (pichat-response-view-render-markdown markdown (pichat-jobs--width))))
-                (when error (insert "\n" error "\n"))
-                (when (and (string-blank-p (or markdown "")) (not error))
-                  (insert "\nNo response captured.\n")))
-            (error (insert (format "\nResponse unavailable: %s\n" (error-message-string err)))))
-        (when-let* ((summary (plist-get record :summary))
-                    ((not (string-blank-p summary))))
-          (insert "\nResponse preview (complete response not captured)\n\n" summary "\n")))
-      (when (and (= start (point)) (member state '("finished" "uncertain")))
-        (insert "\nNo response captured.\n"))
-      (put-text-property start (point) 'pichat-job-section 'response))
-    (insert "\n")
+        (insert (format "Needs input: %s" attention))
+        (when (pichat-jobs--chat-p owner record)
+          (insert " · ")
+          (pichat-jobs--insert-command record 'chat "View chat"))
+        (insert "\n")))
+    (pichat-jobs--insert-related owner record chain answer)
     (when (member (plist-get (plist-get record :dispatch) :state) '("not-dispatched" "interrupted"))
       (pichat-jobs--insert-followup owner record))
-    (when (equal state "uncertain") (insert "Reservation held · Inspect before releasing\n"))
+    (when (equal state "uncertain")
+      (pichat-jobs--insert-inspection owner record evidence))
+    (when (pichat-job-continuable-p record)
+      (insert "Next: ")
+      (pichat-jobs--insert-command record 'continue "Continue work…")
+      (insert "\n"))
+    (let ((start (point)))
+      (setq pichat-jobs--response-source nil)
+      (when answer
+        (insert "\n" (propertize "Answer" 'face 'bold 'pichat-job-answer t) "\n"))
+      (pcase (car evidence)
+        ('ok
+         (unless (string-blank-p (or markdown ""))
+           (setq pichat-jobs--response-source markdown)
+           (insert "\n" (pichat-response-view-render-markdown markdown (pichat-jobs--width))))
+         (when captured-error (insert "\n" captured-error "\n"))
+         (unless answer (insert "\nNo response captured.\n")))
+        ('error (insert (format "\nResponse unavailable: %s\n" (cdr evidence))))
+        (_ (if answer
+               (insert "\nResponse preview (complete response not captured)\n\n" summary "\n")
+             (when (member state '("finished" "uncertain"))
+               (insert "\nNo response captured.\n")))))
+      (put-text-property start (point) 'pichat-job-section 'response))
+    (insert "\n")
     (pichat-jobs--insert-chain-line owner record)
     (pichat-jobs--disclosure 'execution "Details")
     (when (member 'execution pichat-jobs--expanded)
@@ -2491,7 +2655,11 @@ When a row includes COMMAND after ACTION, use that command instead."
     map))
 (define-derived-mode pichat-jobs-detail-mode pichat-view-mode "PiChat Job Details"
   "Read-only cached job/run details with contextual commands.
-\\<pichat-jobs-detail-mode-map>\\[pichat-jobs-actions] opens Actions.
+\\<pichat-jobs-detail-mode-map>A run report starts with its execution state, any reported outcome and
+related runs, then the answer; Details are folded.  A few buttons offer
+the next step, such as View chat for a question, and run the Actions
+entry of the same name.  \\[pichat-jobs-detail-tab] moves between buttons.
+\\[pichat-jobs-actions] opens Actions.
 \\[pichat-jobs-chain] opens the run chain the run belongs to.
 With Evil Normal state, use g a and g l."
   (setq-local revert-buffer-function

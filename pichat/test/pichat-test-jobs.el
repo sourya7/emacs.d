@@ -787,10 +787,15 @@
       (should (equal (pichat-jobs--state executor (pichat-job-record store 'runs id))
                      "Needs input"))
       (pichat-test-job-report executor 'runs id)
-      (should (string-match-p "Answer needed" (buffer-string)))
-      (should-not (string-match-p "View chat" (buffer-string)))
+      (should (string-match-p "Needs input: .*Answer needed.* · View chat" (buffer-string)))
       (should (member "View chat" (pichat-test-job-actions)))
       (should-not (get-buffer-window buffer t))
+      (should (= (pichat-chat-pending-user-input-count session) 1))
+      ;; The button runs Actions' View chat; the question stays pending.
+      (let (opened)
+        (cl-letf (((symbol-function 'pichat-chat-open) (lambda (chat) (push chat opened))))
+          (button-activate (pichat-test-job-goto-button "View chat")))
+        (should (equal opened (list session))))
       (should (= (pichat-chat-pending-user-input-count session) 1)))))
 
 (ert-deftest pichat-job-pump-revisits-waits-after-suppressed-nested-completion ()
@@ -987,6 +992,9 @@
         (goto-char (point-min))
         (should (search-forward "Not dispatched — Job queue is full" nil t))
         (should-not (button-at (1- (point))))
+        ;; It is part of the summary, above the answer and Details.
+        (should (< (point) (save-excursion (search-forward "▸ Details"))))
+        (should (string-match-p "\\`Execution: Cancelled · [^\n]*\nAfter this run: " (buffer-string)))
         (should-not (string-match-p "View follow-up run" (buffer-string)))
         (should (equal (plist-get origin :result) "cancelled"))))))
 
@@ -1387,7 +1395,7 @@
         (should (equal kill-ring (list file "Untouched")))
         (should-not (pichat-session-list))))))
 
-(ert-deftest pichat-jobs-remote-exit-recheck-is-menu-only-and-revalidates-capability ()
+(ert-deftest pichat-jobs-remote-exit-recheck-button-revalidates-capability ()
   (pichat-test-with-owned-job
     (setf (pichat-session-transport session)
           (pichat-transport--create :id "test" :kind 'ssh :label "test"
@@ -1403,15 +1411,19 @@
         (pichat-test-job-report executor 'runs id)
         (pichat-test-job-press "Details")
         (should (string-match-p "Reservation: Held" (buffer-string)))
-        (should-not (string-match-p "Recheck remote Pi exit" (buffer-string)))
+        (should (string-match-p "^- whether Pi still runs: Recheck remote Pi exit$" (buffer-string)))
         (should (member "Recheck remote Pi exit" (pichat-test-job-actions)))
-        (pichat-test-job-press "Recheck remote Pi exit")
+        (button-activate (pichat-test-job-goto-button "Recheck remote Pi exit"))
         (should (equal calls (list (list executor id))))
         (should (equal (plist-get (pichat-job-record store 'runs id) :state) "uncertain"))
         (pichat-test-job-actions)
-        (let ((scope pichat-jobs--actions))
+        (let ((scope pichat-jobs--actions)
+              (button (pichat-test-job-goto-button "Recheck remote Pi exit")))
           (setq supported nil)
-          (should-error (pichat-jobs--action scope 'recheck) :type 'user-error))
+          (should-error (pichat-jobs--action scope 'recheck) :type 'user-error)
+          ;; A button drawn before the capability went away redraws instead.
+          (should-error (button-activate button) :type 'user-error)
+          (should-not (string-match-p "Recheck remote Pi exit" (buffer-string))))
         (should-not (member "Recheck remote Pi exit" (pichat-test-job-actions)))
         (should (= (length calls) 1))))))
 
@@ -2829,14 +2841,14 @@
     (pichat-job-executor--advance execution "settling")
     (setf (pichat-job-execution-cleanup execution) t)
     (pichat-test-job-report executor 'runs id)
-    (should (string-prefix-p "Answer captured · Stopping runtime" (buffer-string)))
+    (should (string-prefix-p "Execution: Answer captured · Stopping runtime" (buffer-string)))
     (should-not (string-match-p "Finishing runtime cleanup\\|Cancel run" (buffer-string)))
     (delete-process process)
     (pichat-job-executor--advance execution "finished"
                                   '(:result "completed" :synchronized t :safe-to-release t))
     (revert-buffer nil t)
     (should (pichat-job-execution-cleanup execution))
-    (should (string-prefix-p "Completed · " (buffer-string)))
+    (should (string-prefix-p "Execution: Completed · " (buffer-string)))
     (should-not (string-match-p "Stopping runtime\\|Finishing runtime cleanup\\|Cancel run" (buffer-string)))))
 
 (ert-deftest pichat-jobs-legacy-preview-and-render-failure-remain-inspectable ()
@@ -3684,14 +3696,20 @@
       (pichat-job-advance store id token "finished"
                           '(:result "failed" :safe-to-release t :synchronized t))
       (pichat-test-job-report executor 'runs id)
-      (should (string-prefix-p "Failed · " (buffer-string)))
-      (should-not (string-match-p "Continue work…\\|Continue in chat" (buffer-string)))
+      (should (string-prefix-p "Execution: Failed · " (buffer-string)))
+      (should (string-match-p "^Next: Continue work…$" (buffer-string)))
+      (should-not (string-match-p "Continue in chat\\|Repeat…" (buffer-string)))
       (let ((actions (pichat-test-job-actions)))
         (should (equal (car actions) "Continue work…"))
         (dolist (label '("Repeat…" "Continue in chat" "Save as job…" "Run history"
                          "Job definition" "Preview conversation" "Diagnostics"
                          "Copy response Markdown" "View response source"))
-          (should (member label actions)))))))
+          (should (member label actions))))
+      ;; The button only opens the composer, as Actions does; nothing runs.
+      (button-activate (pichat-test-job-goto-button "Continue work…"))
+      (should (eq settings-prefix 'pichat-job-edit-menu))
+      (should (equal (plist-get (pichat-job--composer-draft settings-scope) :continue-of) id))
+      (should (= 1 (length (pichat-job-records store 'runs)))))))
 
 (ert-deftest pichat-jobs-composer-entry-modes-share-detached-draft-and-inspection ()
   (pichat-test-with-job-views
@@ -5681,18 +5699,218 @@ FIELD is :created-at, :started-at or :finished-at."
                                   (buffer-string)))
           (should (string-match-p "^4 runs · started " (buffer-string))))))))
 
-(defun pichat-test-jobs-command-buttons ()
-  "Return the labels of this report's buttons that are neither folds nor links."
+;;; Phase 3: results and next steps in run reports
+
+(defun pichat-test-jobs-button-labels ()
+  "Return the labels of every button in this report, in TAB order from the top."
+  (goto-char (point-min))
+  (let (labels)
+    (while (let ((button (next-button (point))))
+             (when button
+               (goto-char (button-start button))
+               (push (buffer-substring-no-properties (button-start button) (button-end button))
+                     labels)
+               (goto-char (button-end button)))))
+    (nreverse labels)))
+
+(ert-deftest pichat-jobs-review-report-separates-execution-from-outcome-and-links-workers ()
+  (pichat-test-with-job-views
+    (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))
+      (let* ((reviewer (pichat-job-save store (plist-put (pichat-test-job-spec project-dir)
+                                                         :title "Reviewer")))
+             (worker (pichat-job-save
+                      store (thread-first (pichat-test-job-spec project-dir)
+                                          (plist-put :title "Worker")
+                                          (plist-put :input "Plan and scope")
+                                          (plist-put :after-job-id reviewer))))
+             (task "plan: p; scope: s")
+             (findings (concat task "\nfindings (round 1):\n1. Fix the parser"))
+             (w1 (pichat-test-jobs-finish
+                  store (pichat-job-enqueue-options store (list :job-id worker :input task
+                                                                :label task))
+                  "completed"))
+             (r1 (plist-get (plist-get (pichat-job-record store 'runs w1) :dispatch) :run-id))
+             (digest (pichat-job-evidence-save
+                      store '(:version 1 :response "Changes needed.\n\n1. Fix the parser"
+                              :transcript "T")))
+             (_ (pichat-test-jobs-finish store r1 "completed" digest))
+             (w2 (pichat-job-enqueue-options store (list :job-id worker :requested-by r1
+                                                         :input findings :label task)))
+             (alone (pichat-test-jobs-finish store (pichat-job-enqueue store nil reviewer)
+                                             "completed" digest)))
+        (pichat-test-job-report executor 'runs r1)
+        (let ((text (buffer-string)))
+          ;; Execution success is not a verdict: none was reported.
+          (should (string-match-p "\\`Execution: Completed · " text))
+          (should (string-match-p "^Outcome: not reported; read the Answer$" text))
+          (should (string-match-p (concat "^After: 1\\. " task " · Completed$") text))
+          (should (string-match-p (concat "^Started: 3\\. " task " · Waiting[^\n]* · round 2$") text))
+          (should (string-match-p "^  ▸ Run input it gave$" text))
+          (should-not (string-match-p "findings (round 1)" text))
+          (should (string-match-p "^Answer\n[^▸]*Changes needed\\." text)))
+        ;; Keyboard order: answer, related runs, folded input, chain, details.
+        (should (equal (pichat-test-jobs-button-labels)
+                       (list "Answer" (concat "1. " task) (concat "3. " task)
+                             "▸ Run input it gave" "Run chain" "▸ Details")))
+        (should-not (pichat-test-jobs-command-buttons))
+        (pichat-test-job-press "Run input it gave")
+        (should (string-match-p "findings (round 1):\n1\\. Fix the parser" (buffer-string)))
+        (goto-char (point-min))
+        (pichat-test-jobs-run-key "TAB")
+        (pichat-test-jobs-run-key "RET")
+        (should (get-text-property (point) 'pichat-job-answer))
+        ;; The worker it started, then back to the review.
+        (button-activate (pichat-test-job-goto-button (concat "3. " task)))
+        (should (equal pichat-jobs--detail (cons 'runs w2)))
+        (should-not (string-match-p "^Outcome:" (buffer-string)))
+        (pichat-test-jobs-run-key "q")
+        (should (equal pichat-jobs--detail (cons 'runs r1)))
+        (button-activate (pichat-test-job-goto-button (concat "1. " task)))
+        (should (equal pichat-jobs--detail (cons 'runs w1)))
+        ;; A chain member without an answer has nothing to point to.
+        (should (string-match-p "^Outcome: not reported; no answer captured$" (buffer-string)))
+        (should-not (string-match-p "^Started:\\|^After:\\|^Answer$" (buffer-string)))
+        ;; An ordinary run reports its answer without an outcome or buttons.
+        (pichat-test-job-report executor 'runs alone)
+        (let ((text (buffer-string)))
+          (should (string-match-p "\\`Execution: Completed · " text))
+          (should (string-match-p "^Answer\n[^▸]*Changes needed\\." text))
+          (should-not (string-match-p "^Outcome:\\|^Started:\\|^After:\\|^Next:" text)))
+        (should (equal (pichat-test-jobs-button-labels) '("▸ Details")))))))
+
+(ert-deftest pichat-jobs-repeated-and-continued-review-link-after-to-the-original-worker ()
+  (pichat-test-with-job-views
+    (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))
+      (let* ((reviewer (pichat-job-save store (plist-put (pichat-test-job-spec project-dir)
+                                                         :title "Reviewer")))
+             (worker (pichat-job-save
+                      store (thread-first (pichat-test-job-spec project-dir)
+                                          (plist-put :title "Worker")
+                                          (plist-put :input "Plan and scope")
+                                          (plist-put :after-job-id reviewer))))
+             (task "plan: p; scope: s")
+             (w1 (pichat-test-jobs-finish
+                  store (pichat-job-enqueue-options store (list :job-id worker :input task
+                                                                :label task))
+                  "completed"))
+             (r1 (plist-get (plist-get (pichat-job-record store 'runs w1) :dispatch) :run-id))
+             (_ (pichat-test-jobs-finish store r1 "failed"))
+             (r2 (pichat-test-jobs-finish
+                  store (pichat-job-enqueue-options store (list :repeat-of r1)) "failed"))
+             (r3 (pichat-test-jobs-finish
+                  store (pichat-job-enqueue-options store (list :continue-of r2 :guidance ""))
+                  "completed")))
+        ;; Manual triggers, but each keeps the worker's stop event.
+        (dolist (id (list r2 r3))
+          (should (equal "manual" (plist-get (plist-get (pichat-job-record store 'runs id)
+                                                         :trigger)
+                                             :kind)))
+          (should (equal w1 (plist-get (plist-get (pichat-job-record store 'runs id) :event)
+                                       :run-id))))
+        (dolist (id (list r2 r3))
+          (pichat-test-job-report executor 'runs id)
+          ;; After names the worker (chain position 1), never the prior reviewer.
+          (should (string-match-p (concat "^After: 1\\. " (regexp-quote task) " · Completed$")
+                                  (buffer-string)))
+          (should (= 1 (how-many "^After:" (point-min) (point-max))))
+          (button-activate (pichat-test-job-goto-button (concat "1. " task)))
+          (should (equal pichat-jobs--detail (cons 'runs w1)))
+          (pichat-test-jobs-run-key "q")
+          (should (equal pichat-jobs--detail (cons 'runs id))))
+        ;; An event whose run is not in the chain links nothing.
+        (cl-letf* ((chain (symbol-function 'pichat-job-chain))
+                   ((symbol-function 'pichat-job-chain)
+                    (lambda (store id)
+                      (let ((result (funcall chain store id)))
+                        (plist-put result :members
+                                   (vconcat (seq-remove
+                                             (lambda (run) (equal w1 (plist-get run :id)))
+                                             (plist-get result :members))))))))
+          (pichat-test-job-report executor 'runs r3)
+          (should-not (string-match-p "^After:" (buffer-string))))))))
+
+(ert-deftest pichat-jobs-uncertain-report-says-what-holds-the-slot-and-what-to-inspect ()
+  (pichat-test-with-job-views
+    (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))
+      (let* ((pichat-jobs-max-concurrency 1)
+             (job (pichat-job-save store (pichat-test-job-spec project-dir)))
+             (id (pichat-job-enqueue store nil job))
+             (token (plist-get (pichat-job-claim store id) :attempt))
+             (digest (pichat-job-evidence-save
+                      store '(:version 1 :response "Half done" :transcript "T")))
+             (other (pichat-job-enqueue store (pichat-test-job-spec project-dir)))
+             (later (pichat-job-enqueue store (pichat-test-job-spec project-dir)))
+             (admission (symbol-function 'pichat-job-admission))
+             previews)
+        (pichat-job-advance store id token "running")
+        (pichat-job-advance store id token "settling" (list :evidence digest))
+        (pichat-job-advance store id token "uncertain" '(:reason "Synthetic executor note"))
+        ;; Same-job exclusion keeps a saved job from queueing twice, so the
+        ;; same-job wait is supplied by admission for a one-off here.
+        (cl-letf (((symbol-function 'pichat-job-admission)
+                   (lambda (store run &rest args)
+                     (if (equal run later)
+                         (list :ready :false :reason "Previous run of this job" :blocking-run id)
+                       (apply admission store run args))))
+                  ((symbol-function 'pichat-jobs--preview)
+                   (lambda (_owner run) (push run previews))))
+          (pichat-test-job-report executor 'runs id)
+          (let ((text (buffer-string)))
+            (should (string-match-p "\\`Execution: Needs inspection · " text))
+            (should (string-match-p "^PiChat cannot confirm that this run's work stopped\\.$" text))
+            (should (string-match-p "^Holds a run slot: 1 of 1 in use · 1 waiting for a slot$" text))
+            (should (string-match-p "^Blocks: Review files · Waiting: same job$" text))
+            (should (string-match-p "^- what it did: Preview conversation$" text))
+            (should (string-match-p "^- what PiChat recorded: Diagnostics$" text))
+            (should (string-match-p (concat "^- changes in "
+                                            (regexp-quote (abbreviate-file-name project-dir)))
+                                    text))
+            (should (string-match-p "^Then release its reservation in Actions" text))
+            ;; Executor notes stay in Diagnostics; no remote recheck locally.
+            (should-not (string-match-p "Synthetic executor note\\|Recheck" text))
+            (should (string-match-p "^Answer\n[^▸]*Half done" text)))
+          ;; Release keeps its note prompt and stays in Actions.
+          (should (equal (pichat-test-jobs-command-buttons) '("Preview conversation" "Diagnostics")))
+          (should (member "Release reservation…" (pichat-test-job-actions)))
+          (button-activate (pichat-test-job-goto-button "Preview conversation"))
+          (should (equal previews (list id)))
+          (button-activate (pichat-test-job-goto-button "Blocks: Review files"))
+          (should (equal pichat-jobs--detail (cons 'runs later)))
+          (pichat-test-job-report executor 'runs id)
+          ;; A button drawn before the run changed redraws instead of acting.
+          (let ((button (pichat-test-job-goto-button "Preview conversation")))
+            (pichat-job-resolve-uncertain store id "Checked")
+            (should-error (button-activate button) :type 'user-error))
+          (should (equal previews (list id)))
+          (should (string-match-p "\\`Execution: Needs review · " (buffer-string)))
+          (should-not (pichat-test-jobs-command-buttons '("Continue work…"))))
+        ;; Without a conversation there is nothing to preview.
+        (pichat-job-cancel-queued store other)
+        (pichat-job-cancel-queued store later)
+        (let* ((bare (pichat-job-enqueue store (pichat-test-job-spec project-dir)))
+               (bare-token (plist-get (pichat-job-claim store bare) :attempt)))
+          (pichat-job-advance store bare bare-token "uncertain")
+          (pichat-test-job-report executor 'runs bare)
+          (should (string-match-p "^- what it did: no conversation captured$" (buffer-string)))
+          (should (string-match-p "^Holds a run slot: 1 of 1 in use$" (buffer-string)))
+          (should-not (string-match-p "^Blocks:" (buffer-string)))
+          (should (equal (pichat-test-jobs-command-buttons) '("Diagnostics"))))))))
+
+(defun pichat-test-jobs-command-buttons (&optional ignore)
+  "Return the labels of this report's buttons that are neither folds nor links.
+Labels in IGNORE are left out."
   (let (labels (button (next-button (point-min) t)))
     (while button
       (unless (or (button-get button 'pichat-job-disclosure)
-                  (button-get button 'pichat-job-link))
+                  (button-get button 'pichat-job-link)
+                  (member (buffer-substring-no-properties (button-start button) (button-end button))
+                          ignore))
         (push (buffer-substring-no-properties (button-start button) (button-end button))
               labels))
       (setq button (next-button (button-end button))))
     (nreverse labels)))
 
-(ert-deftest pichat-jobs-reports-have-only-folds-and-navigate-opens-related-runs ()
+(ert-deftest pichat-jobs-queued-and-job-reports-have-no-buttons-and-navigate-opens-related-runs ()
   (pichat-test-with-job-views
     (let* ((spec (pichat-test-job-spec project-dir))
            (job (pichat-job-save store spec))

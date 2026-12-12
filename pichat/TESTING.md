@@ -23,6 +23,9 @@ repository root.
    ```
 
    The summary includes RPC integration tests and no unexpected results.
+   It also needs `jj` on `PATH`: one test checks Jobs workspaces against
+   metadata the real jj writes, in a temporary repository with an empty
+   jj configuration.
 
 3. To also run the optional Consult, Embark, Evil and Orderless tests, add
    `--with-optional`. It uses this configuration's Elpaca builds and fails if
@@ -102,6 +105,8 @@ exit "$status"
   display.
 - The plan-phase Jobs scenario runs only with
   `PICHAT_TEST_PLANS_SKILL=/PATH/TO/plans`; it uses a temporary plan.
+- The Jobs workspace scenarios need `jj` on `PATH` and Linux `/proc`; they
+  create temporary jj repositories with a private jj configuration.
 - For an Evil run, add the Evil and goto-chg build directories to the load
   path and, before `-l SUITE`, add
   this argument:

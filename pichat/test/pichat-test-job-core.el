@@ -2193,5 +2193,503 @@
       (should (file-exists-p (pichat-job--evidence-file store shared)))
       (should (file-exists-p other)))))
 
+;;; Which runs may overlap: one per job, one per workspace, independent
+
+(defun pichat-test-job--workspace-spec (directory &optional concurrency title)
+  "Make a local captured spec in DIRECTORY with CONCURRENCY and TITLE.
+CONCURRENCY defaults to \"workspace\"; the symbol `default' omits it."
+  (append (list :title (or title "Worker") :instructions "Work here."
+                :directory directory
+                :configuration (list :model "test/model" :runtime-directory directory
+                                     :mappings [] :strict :false
+                                     :transport '(:kind "local" :label "local")
+                                     :preset '(:name "review" :tools ["read"])))
+          (unless (eq concurrency 'default)
+            (list :concurrency (or concurrency "workspace")))))
+
+(defmacro pichat-test-job--with-workspaces (&rest body)
+  "Run BODY with a store and jj workspaces from metadata fixtures.
+REPO is a repository's default workspace, W1 and W2 are two more of it,
+and OTHER is a workspace named like W1 of another repository."
+  (declare (indent 0) (debug t))
+  `(pichat-test-job--with-store
+     (let* ((repo (pichat-test-jj-repository (expand-file-name "repo" directory)))
+            (w1 (pichat-test-jj-workspace repo (expand-file-name "ws/one" directory)))
+            (w2 (pichat-test-jj-workspace repo (expand-file-name "ws/two" directory)))
+            (other (pichat-test-jj-workspace
+                    (pichat-test-jj-repository (expand-file-name "other" directory))
+                    (expand-file-name "elsewhere/one" directory))))
+       ,@body)))
+
+(defun pichat-test-job--stop (store id &optional result)
+  "Finish claimed run ID in STORE with RESULT, by default failed."
+  (pichat-job-advance store id (plist-get (pichat-job-record store 'runs id) :attempt)
+                      "finished" (list :result (or result "failed") :safe-to-release t)))
+
+(ert-deftest pichat-job-workspace-identity-comes-from-jj-metadata-not-path-spelling ()
+  (pichat-test-job--with-workspaces
+    (let ((alias (expand-file-name "alias/" directory))
+          (sub (expand-file-name "src/lib/" w1))
+          (one (pichat-job-workspace-identity w1)))
+      (make-symbolic-link (directory-file-name w1) (directory-file-name alias))
+      (make-directory sub t)
+      (should (equal (plist-get one :root) w1))
+      (should (equal (plist-get one :name) "one"))
+      (should (equal (plist-get one :repository)
+                     (file-name-as-directory (file-truename (expand-file-name ".jj/repo" repo)))))
+      ;; Symlink spelling and subdirectory name the same workspace.
+      (should (pichat-job-workspace-same-p one (pichat-job-workspace-identity alias)))
+      (should (equal (plist-get (pichat-job-workspace-identity alias) :directory) w1))
+      (should (pichat-job-workspace-same-p one (pichat-job-workspace-identity sub)))
+      ;; Another workspace of the repository is another workspace; a run there
+      ;; keeps the subdirectory.
+      (let ((two (pichat-job-workspace-identity w2)))
+        (should-not (pichat-job-workspace-same-p one two))
+        (should (equal (plist-get one :repository) (plist-get two :repository)))
+        (should (equal (pichat-job-workspace-in (pichat-job-workspace-identity sub) two)
+                       (expand-file-name "src/lib/" w2))))
+      ;; The same workspace name in another repository is not the same.
+      (should (equal (file-name-nondirectory (directory-file-name other))
+                     (file-name-nondirectory (directory-file-name w1))))
+      (should-not (pichat-job-workspace-same-p one (pichat-job-workspace-identity other)))
+      ;; Everything else is refused with how to fix it, never a fallback.
+      (let ((plain (expand-file-name "plain/" directory))
+            (broken (expand-file-name "broken/" directory)))
+        (make-directory plain)
+        (make-directory (expand-file-name ".jj/working_copy" broken) t)
+        (with-temp-file (expand-file-name ".jj/repo" broken) (insert "../../nowhere/.jj/repo"))
+        (dolist (case `((,plain . "is not in a jj workspace; choose one")
+                        (,(expand-file-name "missing/" directory) . "does not exist")
+                        (,broken . "names a missing repository")
+                        ("/ssh:host:/srv/project/" . "is remote")))
+          (let ((err (should-error (pichat-job-workspace-identity (car case))
+                                   :type 'pichat-job-workspace-error)))
+            (should (string-prefix-p "Workspace" (cadr err)))
+            (should (string-match-p (cdr case) (cadr err)))))))))
+
+(ert-deftest pichat-job-workspace-identity-needs-a-workspace-its-repository-lists ()
+  (pichat-test-job--with-workspaces
+    (let ((store-directory (expand-file-name ".jj/repo/" repo))
+          (fresh (lambda (name)
+                   (pichat-test-jj-workspace repo (expand-file-name name directory)))))
+      (cl-flet ((refused (workspace pattern)
+                  (let ((err (should-error (pichat-job-workspace-identity workspace)
+                                           :type 'pichat-job-workspace-error)))
+                    (should (string-prefix-p "Workspace" (cadr err)))
+                    (should (string-match-p pattern (cadr err))))))
+        ;; Directories merely named like jj's are not a workspace.
+        (let ((empty (expand-file-name "empty/" directory)))
+          (make-directory (expand-file-name ".jj/repo/store" empty) t)
+          (make-directory (expand-file-name ".jj/working_copy" empty) t)
+          (refused empty "incomplete jj metadata (no repository store)"))
+        ;; A working copy that is not jj's local one, or names no workspace.
+        (let ((typeless (funcall fresh "typeless")))
+          (delete-file (expand-file-name ".jj/working_copy/type" typeless))
+          (refused typeless "incomplete jj metadata (no local working copy)"))
+        (let ((garbled (funcall fresh "garbled")))
+          (with-temp-file (expand-file-name ".jj/working_copy/checkout" garbled)
+            (set-buffer-multibyte nil)
+            (insert (unibyte-string #x1a #x7f ?x)))
+          (refused garbled "incomplete jj metadata (no workspace name in the working copy)"))
+        ;; A workspace the repository forgot keeps its `.jj', but is refused.
+        (let ((forgotten (funcall fresh "forgotten")))
+          (should (pichat-job-workspace-identity forgotten))
+          (pichat-test-jj-write-view
+           store-directory (seq-remove (lambda (workspace) (equal (car workspace) "forgotten"))
+                                       (pichat-test-jj--workspaces store-directory)))
+          (refused forgotten "(forgotten) is no longer a workspace of its repository; it was forgotten"))
+        ;; A copy of a workspace claims a name the repository keeps elsewhere.
+        (let ((copy (expand-file-name "ws/copy/" directory)))
+          (copy-directory (directory-file-name w1) (directory-file-name copy) t t)
+          (refused copy "claims to be one, which its repository keeps at"))
+        ;; A workspace created again at the same path is another workspace.
+        (let ((before (pichat-job-workspace-identity w2)))
+          (delete-directory (expand-file-name ".jj" w2) t)
+          (pichat-test-jj-workspace repo w2)
+          (set-file-times (expand-file-name ".jj/working_copy/type" w2)
+                          (time-add (current-time) 10))
+          (let ((after (pichat-job-workspace-identity w2)))
+            (should (equal (pichat-job-workspace-key before)
+                           (plist-put (pichat-job-workspace-key after) :instance
+                                      (plist-get before :instance))))
+            (should-not (pichat-job-workspace-same-p before after))))
+        ;; Unreadable operations of the repository refuse every workspace.
+        (dolist (head (directory-files (expand-file-name "op_heads/heads/" store-directory) t
+                                       "\\`[0-9a-f]+\\'"))
+          (delete-file head))
+        (refused w1 "incomplete jj metadata (unreadable repository operations)")))))
+
+(ert-deftest pichat-job-workspace-identity-refuses-a-remote-repository-without-touching-it ()
+  (pichat-test-job--with-workspaces
+    (let* ((job (pichat-job-save store (pichat-test-job--workspace-spec w2)))
+           (queued (pichat-job-enqueue-options store (list :job-id job)))
+           (operations nil)
+           (file-name-handler-alist
+            (cons (cons "\\`/pichat-remote:"
+                        (lambda (operation &rest arguments)
+                          (push operation operations)
+                          (if (eq operation 'file-remote-p)
+                              "/pichat-remote:host:"
+                            (ert-fail (format "Remote access: %S %S" operation arguments)))))
+                  file-name-handler-alist)))
+      ;; Absolute, and relative climbing exactly to the file system root.
+      (dolist (pointer (list "/pichat-remote:host:/srv/repo/.jj/repo"
+                             (concat (string-join
+                                      (make-list (length (split-string (expand-file-name ".jj/" w2)
+                                                                       "/" t))
+                                                 "..")
+                                      "/")
+                                     "/pichat-remote:host:/srv/repo")))
+        (with-temp-file (expand-file-name ".jj/repo" w2) (insert pointer))
+        (let ((err (should-error (pichat-job-workspace-identity w2)
+                                 :type 'pichat-job-workspace-error)))
+          (should (string-match-p "names a remote repository; one run per workspace works only on this machine"
+                                  (cadr err))))
+        ;; The background check before the queued run starts says the same.
+        (should (string-match-p "names a remote repository"
+                                (pichat-job-workspace-recheck store queued))))
+      ;; Recognizing the name was all the remote handler was asked.
+      (should operations)
+      (should (equal '(file-remote-p) (delete-dups operations))))))
+
+(ert-deftest pichat-job-workspace-choice-refuses-a-subdirectory-leading-out-of-the-chosen-workspace ()
+  (pichat-test-job--with-workspaces
+    (let* ((source (expand-file-name "src/" w1))
+           (link (expand-file-name "src" w2))
+           (_ (make-directory source))
+           (job (pichat-job-save store (pichat-test-job--workspace-spec source))))
+      ;; W2/src is a symlink into W1: the run would work in W1 while holding
+      ;; W2, so no run is queued at all.
+      (make-symbolic-link (directory-file-name source) link)
+      (let ((err (should-error (pichat-job-enqueue-options store (list :job-id job :directory w2))
+                               :type 'pichat-job-error)))
+        (should (string-match-p (concat "\\`Workspace " (regexp-quote w2)
+                                        ": the job's directory src/ leads to "
+                                        (regexp-quote source) ", outside it")
+                                (cadr err))))
+      (should (seq-empty-p (pichat-job-records store 'runs)))
+      ;; A real subdirectory of W2 is where the run works and what it holds.
+      (delete-file link)
+      (make-directory link)
+      (let* ((id (pichat-job-enqueue-options store (list :job-id job :directory w2)))
+             (run (pichat-job-record store 'runs id)))
+        (should (equal (expand-file-name "src/" w2) (plist-get (plist-get run :spec) :directory)))
+        (should (equal (plist-get run :workspace)
+                       (pichat-job-workspace-key (pichat-job-workspace-identity w2))))))))
+
+(ert-deftest pichat-job-one-run-per-workspace-takes-turns-and-admits-independent-work ()
+  (pichat-test-job--with-workspaces
+    (let* ((worker (pichat-job-save store (pichat-test-job--workspace-spec w1)))
+           (formatter (pichat-job-save store (pichat-test-job--workspace-spec w1 nil "Formatter")))
+           (research (pichat-job-save store (pichat-test-job--workspace-spec w1 "parallel" "Research")))
+           (a (pichat-job-enqueue-options store (list :job-id worker)))
+           (b (pichat-job-enqueue-options store (list :job-id worker :directory w2)))
+           (c (pichat-job-enqueue-options store (list :job-id formatter)))
+           (d (pichat-job-enqueue-options store (list :job-id research)))
+           (e (pichat-job-enqueue-options store (list :job-id research))))
+      ;; Each run records its verified workspace and runs there.
+      (should (equal (plist-get (pichat-job-record store 'runs a) :workspace)
+                     (pichat-job-workspace-key (pichat-job-workspace-identity w1))))
+      (should (equal (plist-get (pichat-job-record store 'runs b) :workspace)
+                     (pichat-job-workspace-key (pichat-job-workspace-identity w2))))
+      (let ((spec (plist-get (pichat-job-record store 'runs b) :spec)))
+        (should (equal (plist-get spec :directory) w2))
+        (should (equal (plist-get (plist-get spec :configuration) :runtime-directory) w2)))
+      (should-not (plist-get (pichat-job-record store 'runs d) :workspace))
+      ;; The same saved job runs in two workspaces at once.
+      (pichat-job-claim store a 4)
+      (pichat-job-claim store b 4)
+      ;; Another job with one run per workspace waits for W1's run.
+      (should (equal (pichat-job-admission store c 4)
+                     (list :ready :false :reason "Workspace busy" :wait "workspace"
+                           :blocking-run a)))
+      (should-error (pichat-job-claim store c 4) :type 'pichat-job-error)
+      ;; Independent requests queued later are admitted past it, without
+      ;; another saved job; the run limit is a separate wait.
+      (should (eq t (plist-get (pichat-job-admission store d 4) :ready)))
+      (pichat-job-claim store d 4)
+      (should (equal (pichat-job-admission store e 3)
+                     '(:ready :false :reason "Global concurrency limit" :wait "limit")))
+      (pichat-job-claim store e 5)
+      ;; Later requests for W1 queue behind C, first come first served.
+      (let ((f (pichat-job-enqueue-options store (list :job-id worker))))
+        ;; Cancelling the waiting C leaves its blocker alone.
+        (pichat-job-cancel-queued store c)
+        (should (equal "starting" (plist-get (pichat-job-record store 'runs a) :state)))
+        (should (equal a (plist-get (pichat-job-admission store f 9) :blocking-run)))
+        (let ((g (pichat-job-enqueue-options store (list :job-id formatter))))
+          (pichat-test-job--stop store a)
+          (should (eq t (plist-get (pichat-job-admission store f 9) :ready)))
+          (should (equal f (plist-get (pichat-job-admission store g 9) :blocking-run)))
+          (pichat-job-claim store f 9)
+          (should (equal f (plist-get (pichat-job-admission store g 9) :blocking-run))))))))
+
+(ert-deftest pichat-job-concurrency-edits-never-let-a-run-overlap-an-earlier-setting ()
+  (pichat-test-job--with-workspaces
+    (let* ((job (pichat-job-save store (pichat-test-job--workspace-spec w1 'default)))
+           (a (pichat-job-enqueue-options store (list :job-id job))))
+      ;; Records without the setting keep one run per job.
+      (should (equal "job" (pichat-job-concurrency (plist-get (pichat-job-record store 'runs a) :spec))))
+      (should (equal a (plist-get (pichat-job-conflicting-run store job) :id)))
+      (should-error (pichat-job-enqueue-options store (list :job-id job)) :type 'pichat-job-error)
+      ;; Allowing overlap does not overlap the run started before the edit.
+      (pichat-job-save store (pichat-test-job--workspace-spec w1 "parallel") job)
+      (should (equal a (plist-get (pichat-job-conflicting-run store job) :id)))
+      (let ((err (should-error (pichat-job-enqueue-options store (list :job-id job))
+                               :type 'pichat-job-error)))
+        (should (equal (cadr err) "This job already has a queued or active attempt")))
+      (pichat-job-claim store a)
+      (pichat-test-job--stop store a)
+      (let ((p1 (pichat-job-enqueue-options store (list :job-id job)))
+            (p2 (pichat-job-enqueue-options store (list :job-id job))))
+        (should-not (pichat-job-conflicting-run store job))
+        (pichat-job-claim store p1)
+        (should (eq t (plist-get (pichat-job-admission store p2) :ready)))
+        ;; Back to one per workspace: refused while independent runs remain.
+        (pichat-job-save store (pichat-test-job--workspace-spec w1) job)
+        (should (equal p1 (plist-get (pichat-job-conflicting-run store job) :id)))
+        (should-error (pichat-job-enqueue-options store (list :job-id job)) :type 'pichat-job-error)
+        (pichat-test-job--stop store p1)
+        (pichat-job-cancel-queued store p2)
+        (should (pichat-job-enqueue-options store (list :job-id job)))))
+    ;; Only a declared setting enters the digest, so older jobs keep theirs.
+    (let ((spec (pichat-test-job--workspace-spec w1 'default)))
+      (should (equal (pichat-job-spec-digest spec)
+                     (pichat-job-data-digest
+                      (list :title "Worker" :instructions "Work here." :directory w1
+                            :configuration (plist-get spec :configuration)))))
+      (should-not (equal (pichat-job-spec-digest spec)
+                         (pichat-job-spec-digest (pichat-test-job--workspace-spec w1)))))
+    ;; Validation: known values only, and per workspace only on this machine.
+    (should-error (pichat-job-save store (pichat-test-job--workspace-spec w1 "many"))
+                  :type 'pichat-job-error)
+    (let ((spec (pichat-test-job--workspace-spec w1)))
+      (setf (plist-get (plist-get spec :configuration) :transport) '(:kind "ssh" :label "host"))
+      (let ((err (should-error (pichat-job-save store spec) :type 'pichat-job-error)))
+        (should (string-match-p "needs a local target" (cadr err)))))
+    ;; A run limited per workspace never loads without its verified workspace.
+    (let* ((job (pichat-job-save store (pichat-test-job--workspace-spec w2)))
+           (id (pichat-job-enqueue-options store (list :job-id job)))
+           (data (copy-tree (pichat-job-store-data store) t)))
+      (seq-doseq (run (plist-get data :runs))
+        (when (equal id (plist-get run :id)) (plist-put run :workspace nil)))
+      (with-temp-file file
+        (insert (decode-coding-string (json-serialize data :null-object nil :false-object :false)
+                                      'utf-8)))
+      (should-error (pichat-job-store-open file) :type 'pichat-job-error))))
+
+(ert-deftest pichat-job-workspace-choice-is-verified-and-only-for-runs-you-start ()
+  (pichat-test-job--with-workspaces
+    (let* ((job (pichat-job-save store (pichat-test-job--workspace-spec w1)))
+           (plain (pichat-job-save store (pichat-test-job--workspace-spec w1 'default "Plain")))
+           (b (pichat-job-enqueue-options store (list :job-id job :directory w2))))
+      (pichat-job-cancel-queued store b)
+      (dolist (case `(((:job-id ,job :directory ,other) . "belongs to another repository")
+                      ((:job-id ,plain :directory ,w2) . "Only a job with one run per workspace")
+                      ((:job-id ,job :directory ,w2 :requested-by ,b) . "Only a run you start")
+                      ((:repeat-of ,b :directory ,w1) . "Only a run you start")
+                      ((:job-id ,job :directory ,(expand-file-name "nope/" directory))
+                       . "does not exist")))
+        (let ((err (should-error (pichat-job-enqueue-options store (car case))
+                                 :type 'pichat-job-error)))
+          (should (string-match-p (cdr case) (cadr err)))))
+      ;; Repeat stays in the earlier run's workspace while it is unchanged.
+      (let ((repeat (pichat-job-enqueue-options store (list :repeat-of b))))
+        (should (equal (plist-get (pichat-job-record store 'runs repeat) :workspace)
+                       (plist-get (pichat-job-record store 'runs b) :workspace)))
+        (pichat-job-cancel-queued store repeat))
+      ;; W2's directory now belongs to another repository: no Repeat there.
+      (delete-directory (expand-file-name ".jj" w2) t)
+      (pichat-test-jj-workspace (expand-file-name "other" directory) w2)
+      (let ((err (should-error (pichat-job-enqueue-options store (list :repeat-of b))
+                               :type 'pichat-job-error)))
+        (should (string-match-p "Workspace of the earlier run changed" (cadr err)))))))
+
+(ert-deftest pichat-job-workspace-recheck-refuses-changed-work-and-restart-keeps-exclusion ()
+  (pichat-test-job--with-workspaces
+    (let* ((job (pichat-job-save store (pichat-test-job--workspace-spec w1)))
+           (a (pichat-job-enqueue-options store (list :job-id job)))
+           (q (pichat-job-enqueue-options store (list :job-id job)))
+           (r (pichat-job-enqueue-options store (list :job-id job :directory w2))))
+      (pichat-job-claim store a)
+      (should-not (pichat-job-workspace-recheck store q))
+      ;; W2 stops being a jj workspace while R waits: it never starts there.
+      (delete-directory (expand-file-name ".jj" w2) t)
+      (let ((reason (pichat-job-workspace-recheck store r)))
+        (should (string-match-p "\\`Workspace .* is not in a jj workspace" reason))
+        (should-error (pichat-job-claim store r) :type 'pichat-job-error)
+        (should (equal "queued" (plist-get (pichat-job-record store 'runs r) :state)))
+        (pichat-job-refuse-queued store r reason)
+        (let ((run (pichat-job-record store 'runs r)))
+          (should (equal (list "finished" "failed" reason)
+                         (list (plist-get run :state) (plist-get run :result)
+                               (plist-get run :reason))))))
+      ;; After a restart the interrupted run keeps W1 until it is released.
+      (let ((reopened (pichat-job-store-open file)))
+        (pichat-job-reconcile reopened)
+        (should (equal "uncertain" (plist-get (pichat-job-record reopened 'runs a) :state)))
+        (should (equal "cancelled" (plist-get (pichat-job-record reopened 'runs q) :result)))
+        (let ((n (pichat-job-enqueue-options reopened (list :job-id job))))
+          (should (equal a (plist-get (pichat-job-admission reopened n) :blocking-run)))
+          (pichat-job-resolve-uncertain reopened a "Checked the workspace")
+          (should (eq t (plist-get (pichat-job-admission reopened n) :ready))))))))
+
+(ert-deftest pichat-job-workspace-held-by-a-run-stays-held-when-its-metadata-changes ()
+  (pichat-test-job--with-workspaces
+    (let* ((store-directory (expand-file-name ".jj/repo/" repo))
+           (worker (pichat-job-save store (pichat-test-job--workspace-spec w1)))
+           (formatter (pichat-job-save store (pichat-test-job--workspace-spec w1 nil "Formatter")))
+           (a (pichat-job-enqueue-options store (list :job-id worker)))
+           (q (pichat-job-enqueue-options store (list :job-id worker))))
+      (cl-flet ((touch ()
+                  (set-file-times (expand-file-name ".jj/working_copy/type" w1)
+                                  (time-add (current-time) (random 1000))))
+                (waits-for (id blocker)
+                  (should (equal (pichat-job-admission store id 9)
+                                 (list :ready :false :reason "Workspace busy" :wait "workspace"
+                                       :blocking-run blocker)))
+                  (should-error (pichat-job-claim store id 9) :type 'pichat-job-error)))
+        (pichat-job-claim store a 9)
+        ;; Rename W1 in place while A runs: its name and stamp change.
+        (pichat-test-jj--working-copy w1 "renamed")
+        (pichat-test-jj-write-view
+         store-directory
+         (mapcar (lambda (workspace)
+                   (if (equal (car workspace) "one") (cons "renamed" (cdr workspace)) workspace))
+                 (pichat-test-jj--workspaces store-directory)))
+        (should (equal "renamed" (plist-get (pichat-job-workspace-identity w1) :name)))
+        ;; The run queued before the rename never starts there (strict).
+        (should (string-match-p "was replaced after the run was queued"
+                                (pichat-job-workspace-recheck store q)))
+        (pichat-job-refuse-queued store q (pichat-job-workspace-recheck store q))
+        ;; A new request for the renamed workspace waits for A, with free slots.
+        (let ((b (pichat-job-enqueue-options store (list :job-id formatter))))
+          (should-not (pichat-job-workspace-same-p
+                       (plist-get (pichat-job-record store 'runs a) :workspace)
+                       (plist-get (pichat-job-record store 'runs b) :workspace)))
+          (should-not (pichat-job-workspace-recheck store b))
+          (waits-for b a)
+          ;; Once A finishes, B runs there.
+          (pichat-test-job--stop store a)
+          (should (eq t (plist-get (pichat-job-admission store b 9) :ready)))
+          (pichat-job-claim store b 9)
+          ;; Touching the stamp alone does not free it either.
+          (touch)
+          (let ((c (pichat-job-enqueue-options store (list :job-id worker))))
+            (waits-for c b)
+            (pichat-job-cancel-queued store c)
+            ;; An uncertain run keeps holding it across a restart and a
+            ;; metadata change, until it is released.
+            (let ((reopened (pichat-job-store-open file)))
+              (pichat-job-reconcile reopened)
+              (should (equal "uncertain" (plist-get (pichat-job-record reopened 'runs b) :state)))
+              (touch)
+              (let ((d (pichat-job-enqueue-options reopened (list :job-id worker))))
+                (should (equal b (plist-get (pichat-job-admission reopened d 9) :blocking-run)))
+                (pichat-job-resolve-uncertain reopened b "Checked the workspace")
+                (should (eq t (plist-get (pichat-job-admission reopened d 9) :ready)))
+                (pichat-job-claim reopened d 9)))))))
+    ;; Different workspaces of one repository still run at once.
+    (should-not (pichat-job-workspace-overlap-p
+                 (pichat-job-workspace-identity w1) (pichat-job-workspace-identity w2)))
+    (should-not (pichat-job-workspace-overlap-p
+                 (pichat-job-workspace-identity w2) (pichat-job-workspace-identity other)))))
+
+(ert-deftest pichat-job-scheduled-and-after-run-dispatch-report-an-unusable-workspace ()
+  (pichat-test-job--with-workspaces
+    (let* ((plain (file-name-as-directory (expand-file-name "plain" directory)))
+           (handler (pichat-job-save store (pichat-test-job--workspace-spec w1 nil "Reviewer")))
+           (worker (pichat-job-save store (plist-put (pichat-test-job--workspace-spec w2 "parallel")
+                                                     :after-job-id handler)))
+           (holder (pichat-job-enqueue-options store (list :job-id handler)))
+           (first (pichat-job-enqueue-options store (list :job-id worker))))
+      (make-directory plain)
+      ;; The follow-up waits for its workspace like any other run.
+      (pichat-job-claim store holder)
+      (pichat-job-cancel-queued store first)
+      (let ((child (plist-get (plist-get (pichat-job-record store 'runs first) :dispatch) :run-id)))
+        (should (equal (plist-get (pichat-job-admission store child) :reason) "Workspace busy")))
+      ;; A follow-up whose workspace is gone is reported, not retried.
+      (delete-directory (expand-file-name ".jj" w1) t)
+      (let ((second (pichat-job-enqueue-options store (list :job-id worker))))
+        (pichat-job-cancel-queued store second)
+        (let ((dispatch (plist-get (pichat-job-record store 'runs second) :dispatch)))
+          (should (equal "not-dispatched" (plist-get dispatch :state)))
+          (should (string-match-p "\\`Workspace .* is not in a jj workspace"
+                                  (plist-get dispatch :reason)))))
+      ;; A scheduled occurrence is skipped with the reason.
+      (let ((scheduled (pichat-job-save store (pichat-test-job--workspace-spec plain nil "Nightly"))))
+        (pichat-job-schedule-set store scheduled '(:kind "once" :start 100))
+        (pichat-job-schedule-enable store scheduled t 99)
+        (let ((schedule (plist-get (pichat-job-record store 'jobs scheduled) :schedule)))
+          (should-not (pichat-job-schedule-dispatch store scheduled schedule 100))
+          (let ((last (plist-get (plist-get (pichat-job-record store 'jobs scheduled) :schedule)
+                                 :last)))
+            (should (equal "skipped" (plist-get last :state)))
+            (should (string-match-p "\\`Workspace .* is not in a jj workspace"
+                                    (plist-get last :reason)))))))))
+
+(when pichat-test-include-integration
+  (ert-deftest pichat-integration-job-workspace-real-jj-forgotten-or-replaced-workspace-never-starts ()
+    "Identity from metadata the real jj writes, and queued runs it invalidates."
+    (should (executable-find "jj"))
+    (pichat-test-job--with-store
+      (pichat-test-jj directory "git" "init" "repo")
+      (let* ((repo (file-name-as-directory (file-truename (expand-file-name "repo" directory))))
+             (_ (pichat-test-jj repo "workspace" "add" "../one"))
+             (_ (pichat-test-jj repo "workspace" "add" "../two"))
+             (one (file-name-as-directory (file-truename (expand-file-name "one" directory))))
+             (two (file-name-as-directory (file-truename (expand-file-name "two" directory))))
+             (job (pichat-job-save store (pichat-test-job--workspace-spec one)))
+             (before (pichat-job-workspace-identity one)))
+        (should (equal "default" (plist-get (pichat-job-workspace-identity repo) :name)))
+        (should (equal "one" (plist-get before :name)))
+        (should (equal (plist-get before :repository)
+                       (plist-get (pichat-job-workspace-identity two) :repository)))
+        ;; Working in the workspace keeps its identity.
+        (with-temp-file (expand-file-name "file.txt" one) (insert "changed\n"))
+        (pichat-test-jj one "status")
+        (pichat-test-jj one "new")
+        (should (pichat-job-workspace-same-p before (pichat-job-workspace-identity one)))
+        ;; Invalid metadata in a real workspace is refused, not guessed.
+        (let* ((checkout (expand-file-name ".jj/working_copy/checkout" two))
+               (saved (with-temp-buffer (set-buffer-multibyte nil)
+                                        (insert-file-contents-literally checkout)
+                                        (buffer-string))))
+          (with-temp-file checkout (insert "not a checkout"))
+          (let ((err (should-error (pichat-job-workspace-identity two)
+                                   :type 'pichat-job-workspace-error)))
+            (should (string-match-p "incomplete jj metadata" (cadr err))))
+          (let ((coding-system-for-write 'no-conversion))
+            (write-region saved nil checkout nil 'silent))
+          (should (pichat-job-workspace-identity two)))
+        ;; Forgotten while queued: the workspace keeps its files, the run
+        ;; never starts.
+        (let ((queued (pichat-job-enqueue-options store (list :job-id job :directory two))))
+          (pichat-test-jj repo "workspace" "forget" "two")
+          (should (file-directory-p (expand-file-name ".jj" two)))
+          (let ((reason (pichat-job-workspace-recheck store queued)))
+            (should (string-match-p (concat "\\`Workspace " (regexp-quote two)
+                                            " (two) is no longer a workspace of its repository")
+                                    reason))
+            (should-error (pichat-job-claim store queued) :type 'pichat-job-error)
+            (should (equal "queued" (plist-get (pichat-job-record store 'runs queued) :state)))
+            (pichat-job-refuse-queued store queued reason)))
+        ;; Replaced while queued: a new workspace with the same name, path and
+        ;; repository is still not the one the run was queued for.
+        (let ((queued (pichat-job-enqueue-options store (list :job-id job))))
+          (pichat-test-jj repo "workspace" "forget" "one")
+          (delete-directory one t)
+          (pichat-test-jj repo "workspace" "add" "--name" "one" "../one")
+          (let ((now (pichat-job-workspace-identity one)))
+            (should (equal (list one (plist-get before :repository) "one")
+                           (list (plist-get now :root) (plist-get now :repository)
+                                 (plist-get now :name)))))
+          (let ((reason (pichat-job-workspace-recheck store queued)))
+            (should (equal reason (format "Workspace %s was replaced after the run was queued; check it and start the job again"
+                                          one)))
+            (should-error (pichat-job-claim store queued) :type 'pichat-job-error)
+            (should (equal "queued" (plist-get (pichat-job-record store 'runs queued) :state)))))))))
+
 (provide 'pichat-test-job-core)
 ;;; pichat-test-job-core.el ends here

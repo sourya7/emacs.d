@@ -1212,11 +1212,19 @@ error only reaches FAILURE as a report; a quit propagates."
                   (when (and (eq (plist-get admission :ready) t)
                              (not (pichat-job-executor--launch-wait-p executor run)))
                     (setq progress t)
-                    (if (pichat-job-conversation-p run)
-                        (pichat-job-executor--conversation-start
-                         executor (pichat-job-claim store id pichat-jobs-max-concurrency))
-                      (pichat-job-executor--start
-                       executor (pichat-job-claim store id pichat-jobs-max-concurrency)))))))))
+                    (cond
+                     ((pichat-job-conversation-p run)
+                      (pichat-job-executor--conversation-start
+                       executor (pichat-job-claim store id pichat-jobs-max-concurrency)))
+                     ;; Recheck and claim with nothing in between: a run never
+                     ;; starts in another workspace than the one it waited for.
+                     ((when-let* ((reason (and (plist-get run :workspace)
+                                               (pichat-job-workspace-recheck store id))))
+                        (pichat-job-refuse-queued store id reason pichat-jobs-queue-limit)
+                        (pichat-job-executor-notify-changed executor)
+                        t))
+                     (t (pichat-job-executor--start
+                         executor (pichat-job-claim store id pichat-jobs-max-concurrency))))))))))
       (setf (pichat-job-executor-pumping executor) nil))))
 
 (defun pichat-job-executor-submit (executor spec &optional job-id repeat-of continue-of guidance capture accepted)

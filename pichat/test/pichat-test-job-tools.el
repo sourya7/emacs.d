@@ -386,6 +386,48 @@ The execution is registered with EXECUTOR but has no process."
         (pichat-test-job-tool-error "pichat_job_run_now" '(:job_id "job-unknown") "Unknown saved job")
         (pichat-test-job-tool-error "pichat_job_run_now" (list :job_id job :now t) "Unknown argument")))))
 
+(ert-deftest pichat-job-tools-run-now-follows-the-job-concurrency-without-choosing-it ()
+  (pichat-test-with-job-tools
+    (let* ((repo (pichat-test-jj-repository (expand-file-name "repo" project-dir)))
+           (w1 (pichat-test-jj-workspace repo (expand-file-name "ws1" project-dir)))
+           (w2 (pichat-test-jj-workspace repo (expand-file-name "ws2" project-dir)))
+           (workspace (pichat-job-save store (plist-put (pichat-test-job-spec w1)
+                                                        :concurrency "workspace")))
+           (parallel (pichat-job-save store (plist-put (pichat-test-job-spec w1)
+                                                       :concurrency "parallel")))
+           (plain (pichat-job-save store (pichat-test-job-spec w1))))
+      (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))
+        (should (equal "workspace"
+                       (plist-get (plist-get (pichat-test-job-tool-ok "pichat_job_inspect"
+                                                                     (list :job_id workspace))
+                                             :job)
+                                  :concurrency)))
+        (should (equal "job"
+                       (plist-get (plist-get (pichat-test-job-tool-ok "pichat_job_inspect"
+                                                                     (list :job_id plain))
+                                             :job)
+                                  :concurrency)))
+        ;; One per workspace: the second call queues behind the first, in the
+        ;; job's own workspace, and says why it waits.
+        (let* ((first (pichat-test-job-tool-ok "pichat_job_run_now" (list :job_id workspace)))
+               (id (plist-get first :run_id)))
+          (should (equal w1 (plist-get (plist-get first :run) :workspace)))
+          (pichat-job-claim store id)
+          (let ((second (pichat-test-job-tool-ok "pichat_job_run_now" (list :job_id workspace))))
+            (should (equal "Workspace busy" (plist-get second :waiting_for)))
+            (should (equal w1 (plist-get (plist-get second :run) :workspace)))))
+        ;; A tool can neither choose another workspace nor change the setting.
+        (pichat-test-job-tool-error "pichat_job_run_now" (list :job_id workspace :directory w2)
+                                    "Unknown argument")
+        (pichat-test-job-tool-error "pichat_job_run_now" (list :job_id plain :concurrency "parallel")
+                                    "Unknown argument")
+        ;; Independent runs overlap; one per job still refuses.
+        (pichat-test-job-tool-ok "pichat_job_run_now" (list :job_id parallel))
+        (pichat-test-job-tool-ok "pichat_job_run_now" (list :job_id parallel))
+        (pichat-test-job-tool-ok "pichat_job_run_now" (list :job_id plain))
+        (pichat-test-job-tool-error "pichat_job_run_now" (list :job_id plain) "unfinished run")
+        (should (= 5 (length (pichat-job-records store 'runs))))))))
+
 (ert-deftest pichat-job-tools-run-now-passes-declared-input ()
   (pichat-test-with-job-tools
     (let* ((job (pichat-job-save store (plist-put (pichat-test-job-spec project-dir)

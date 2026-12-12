@@ -47,6 +47,9 @@
 (defvar pichat-job-input-prompt-history nil
   "Minibuffer history of run input prompts declared by jobs.")
 
+(defvar pichat-job-workspace-history nil
+  "Minibuffer history of workspaces chosen for one job run.")
+
 (defvar pichat-job-note-history nil
   "Minibuffer history of inspection notes that release a job run.")
 

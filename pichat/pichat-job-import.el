@@ -55,7 +55,7 @@ Optional fields enter only when declared, so older imports keep their digest."
                       append (list key (plist-get data key)))
              (list :directory (plist-get record :directory)
                    :target (or (plist-get (plist-get data :target) :name) "local"))
-             (cl-loop for key in '(:input :after-job)
+             (cl-loop for key in '(:input :after-job :concurrency)
                       when (plist-get data key) append (list key (plist-get data key)))))))
 
 (defun pichat-job-import--after-job (store record self)
@@ -111,12 +111,23 @@ default is kept only while no import has set it."
                                    (plist-get (plist-get previous :spec) :after-job-id)))))
       (when-let* ((prompt (plist-get data :input)))
         (setq spec (plist-put spec :input prompt)))
+      (when-let* ((concurrency (plist-get data :concurrency)))
+        (setq spec (pichat-job--validate-spec (plist-put spec :concurrency concurrency))))
       spec)))
 
-(defun pichat-job-import--warnings (after-job)
-  "Return review warnings about resolved AFTER-JOB."
-  (when (plist-get (plist-get after-job :spec) :after-job-id)
-    (list "The after-run job has its own after-run job; it is ignored when that job runs as a follow-up")))
+(defun pichat-job-import--warnings (after-job &optional spec)
+  "Return review warnings about resolved AFTER-JOB and captured SPEC.
+A job with one run per workspace whose directory is not a verified jj
+workspace yet is saved, but cannot run until it is."
+  (append
+   (when (plist-get (plist-get after-job :spec) :after-job-id)
+     (list "The after-run job has its own after-run job; it is ignored when that job runs as a follow-up"))
+   (when (equal (pichat-job-concurrency spec) "workspace")
+     (condition-case err
+         (progn (pichat-job-workspace-identity (plist-get spec :directory)) nil)
+       (pichat-job-workspace-error
+        (list (concat (cadr err) "; the job cannot run until it is fixed")))
+       (file-error (list (error-message-string err)))))))
 
 (defun pichat-job-import-prepare (store record &optional refresh)
   "Prepare importing discovered RECORD into its owning STORE, without saving.
@@ -154,7 +165,7 @@ work."
            :action (cond (unchanged "unchanged") ((not previous) "create")
                          (refresh "refresh") (t "update"))
            :diverged diverged :after-job (pichat-job--copy after-job)
-           :warnings (pichat-job-import--warnings after-job))))
+           :warnings (pichat-job-import--warnings after-job spec))))
     (error (pichat-job-definition--fail "%s: %.500s" (plist-get record :file)
                                           (error-message-string err)))))
 

@@ -50,6 +50,12 @@ Optional `"input": "Plan and scope"` declares a nonblank, single-line run
 input prompt. The user supplies the input when running the job. Such a job
 cannot be scheduled.
 
+Optional `"concurrency"` says which runs may overlap: `"job"` (the
+default) runs one at a time per job, `"workspace"` one at a time per local
+jj workspace, shared with other jobs that use it, and `"parallel"` lets runs
+overlap, for example for read-only research. `"workspace"` needs a local
+target and a `directory` in a jj workspace. None of them is a sandbox.
+
 Optional `"after_job": {"scope": "project", "id": "plan-reviewer"}` sets a
 saved after-run default. `project` means the same repository's `.pi/jobs/`;
 `global` means the global jobs folder. Review resolves only that scope;
@@ -74,6 +80,7 @@ from that preset; execution settings/environment are not a sandbox.
 - Model <=1024; preset/target names <=200, without whitespace.
 - `input`: at most 200 characters on one line.
 - `after_job`: exactly `scope` and `id`.
+- `concurrency`: `job`, `workspace` or `parallel`.
 - No recursion, dotfiles or symlink source files/resource directories.
 - Identity is scope kind + canonical scope root + ID, NOT the filename.
   Same-scope duplicate IDs are errors; project/global and separate projects do

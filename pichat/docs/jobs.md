@@ -39,6 +39,7 @@ The options menu edits the same draft. Its keys:
 | `d` | Workspace        | `x` | Tools             |
 | `a` | After this run   | `t` | Target            |
 | `u` | Run input prompt | `v` | View all settings |
+| `c` | Runs at once     |     |                   |
 
 It also has `r` **Run once** and `s` **Save job**. `i` and `C-g` return to
 the text with the draft kept. Changing the preset asks before resetting the
@@ -55,6 +56,41 @@ Starting a job from a chat does not use that chat's runtime, draft or images.
 
 To keep a run that you started once, use **Save as job…** in its report.
 Give the job a run input prompt (`u`) if each run should ask for new input.
+
+### Runs at once
+
+**Runs at once** (`c`) says which runs of a saved job may overlap:
+
+- **One per job** (the default): one unfinished run of the job at a time.
+  **Run job** is refused while one exists.
+- **One per workspace**: one run at a time in each jj workspace, shared by
+  every job with this setting. **Run job** asks which jj workspace of the
+  job's repository to use, offering the job's own first and naming the run
+  that holds each busy one. The run works in the same subdirectory there.
+  The job's workspace must be a local jj workspace.
+- **Independent**: runs overlap, for example read-only research. This is
+  not a sandbox: runs that change files can still conflict.
+
+Every run still counts against the run limit and the queue. A run that
+waits for its workspace shows **Waiting: workspace busy**; work queued later
+for other workspaces starts past it, and requests for one workspace start in
+the order they were made. Jobs knows the workspace from jj's own files, so a
+symlink or a subdirectory names the same workspace, and the same workspace
+name in another repository does not. A workspace the repository no longer
+lists (after `jj workspace forget`), a copy, or one whose repository is on
+another machine is refused. If the job's subdirectory in the workspace you
+chose leads out of it, for example through a symlink, nothing is queued.
+Before a run starts, Jobs checks its workspace again; if it changed, was
+forgotten or was created again at the same path, the run fails with the
+reason instead of starting elsewhere.
+
+Jobs coordinates only runs in its own store: other processes, chats and
+other Emacs sessions can still use the workspace. Changing the setting
+never lets a new run overlap one started under the old setting. Repeat and
+Continue work keep the run's setting and workspace. A run that is running
+or uncertain keeps its workspace directory, even if the workspace is renamed
+or created again there meanwhile; an uncertain run keeps it until you
+release it.
 
 ### Run input
 
@@ -123,9 +159,12 @@ you, for example once you answer its question, until you change the view
 or filter. It loses its `!` and leaves the count.
 
 A waiting run says why: **Waiting: run limit** when every slot is taken,
-**Waiting: same job** when an earlier run of its job goes first. `b` moves to
-that run, or to the first active run for the run limit, and says what it
-waits for. When the list does not show that run, `b` opens its report.
+**Waiting: same job** when an earlier run of its job goes first, **Waiting:
+workspace busy** when another run holds or waits earlier for its workspace
+(see [Runs at once](#runs-at-once)). `b` moves to that run, or to the first
+active run for the run limit, and says what it waits for. When the list does
+not show that run, `b` opens its report. Its report names the workspace and
+links to the run it waits for; **Cancel run…** cancels only the waiting run.
 
 ### Deleting
 
@@ -264,9 +303,9 @@ tool output and is sent to the chosen model.
 
 - `pichat-jobs-max-concurrency` limits how many runs execute at once;
   `pichat-jobs-queue-limit` limits how many wait.
-- A saved job has at most one unfinished run.
-- Workspaces are not locked: two jobs in one directory can conflict. Use
-  separate checkouts when that matters.
+- **Runs at once** decides how runs of one job, and runs in one jj
+  workspace, take turns; see [Runs at once](#runs-at-once). Otherwise
+  directories are not locked: two jobs in one directory can conflict.
 - Jobs are not available with complete command wrappers or ephemeral
   sessions, and an explicit target never falls back to local.
 

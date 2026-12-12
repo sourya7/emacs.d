@@ -101,6 +101,9 @@ approval; their prompts name the job, target and directory.
   prompt (`input_prompt` in `pichat_job_inspect`), and an optional `label`,
   one line of up to 60 characters that Jobs lists instead of the job name.
   The label is not sent to the model; Repeat and Continue work keep it.
+  The run uses the job's own workspace and its **Runs at once** setting
+  (`concurrency` in `pichat_job_inspect`, see
+  [Runs at once](./jobs.md#runs-at-once)); a tool can change neither.
 - Times are Unix seconds, with UTC and local forms.
 - A request that fails changes nothing. Removing or disabling timing does
   not cancel runs.

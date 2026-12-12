@@ -98,7 +98,7 @@ such names:
   `pichat-job-schedule.el`, `pichat-job-conversation.el`, `pichat-jobs.el`,
   `pichat-job-schedule-ui.el`, `pichat-job-tools.el`,
   `pichat-job-definition.el`, `pichat-job-import.el`,
-  `pichat-job-definition-ui.el`.
+  `pichat-job-definition-ui.el`, `pichat-job-workspace.el`.
 - Launch: `pichat.el`, `pichat-presets.el`, `pichat-reconfigure.el`.
 - Code runs: `pichat-artifacts.el`, `pichat-artifact-runner.el`,
   `pichat-artifact-mermaid.el`, `pichat-artifact-result.el`,
@@ -189,7 +189,16 @@ only; the ones meant for other packages are listed in
   Release-specific behavior is in [PI_COMPATIBILITY.md](./PI_COMPATIBILITY.md).
 - **Jobs**:
   - `pichat-job-core.el`: storage and admission; manual, scheduled and
-    follow-up submissions share one run constructor and queue.
+    follow-up submissions share one run constructor and queue. Which runs
+    may overlap (one per job, one per workspace, or independent) is
+    decided there, from records only. Turn-taking compares workspaces
+    loosely (same root, or same repository and name); the recheck before
+    a run starts compares them strictly.
+  - `pichat-job-workspace.el`: verified local jj workspace identity from
+    jj's metadata files (workspace name, membership in the repository's
+    current operation, registered path and a per-creation stamp); reads
+    local files only, with file name handlers disabled, runs no process
+    and owns no store.
   - `pichat-job-executor.el`: runtime orchestration and timer wakeups.
   - `pichat-job-launch.el`: launch settings capture.
   - `pichat-job-followup.el`: pure follow-up policy; requires no store,

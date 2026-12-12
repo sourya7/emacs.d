@@ -67,8 +67,9 @@ worker run it started, whose run input holds the findings (see
   configured reviewer. A failed reviewer is not retried and cannot dispatch
   its own after-run job. **Repeat** and **Continue work** stay in the chain
   and keep the round; a repeated reviewer uses its original envelope.
-- Two loops cannot share a worker job at the same time: a saved job has at
-  most one unfinished run.
+- Two loops cannot share a worker job at the same time while its **Runs
+  at once** is **One per job**, the default (see
+  [Runs at once](./jobs.md#runs-at-once)).
 
 ### Letting a reviewer restart the worker
 
@@ -113,8 +114,9 @@ it off again.
 - Each occurrence runs the job's current saved instructions and settings.
 - Intervals count elapsed time from the first start, so local times shift
   across daylight-saving changes.
-- An occurrence is skipped, with the reason recorded, when the job still has
-  an unfinished run or the queue is full. Nothing runs later in secret.
+- An occurrence is skipped, with the reason recorded, when the job cannot
+  start another run yet (see [Runs at once](./jobs.md#runs-at-once)), its
+  workspace is unusable or the queue is full. Nothing runs later in secret.
 - **Run now** runs a pending one-time occurrence early. **Run job** adds an
   extra run and leaves the schedule alone.
 - **Disable** stops future occurrences but not queued or running ones.
@@ -171,6 +173,7 @@ phases, infer approval, commit or push. Update the plan and report checks and
 blockers. If the plan, phase or skill is missing or ambiguous, stop.
 ```
 
-Choose a preset with the tools the work needs. PiChat does not parse plans,
-prove approval or lock workspaces; avoid changing one plan from two checkouts
-at once.
+Choose a preset with the tools the work needs. PiChat does not parse plans
+or prove approval. **One per workspace** makes jobs take turns in a jj
+workspace, but nothing stops other processes there; avoid changing one plan
+from two checkouts at once.

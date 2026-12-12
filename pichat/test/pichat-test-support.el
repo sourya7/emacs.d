@@ -221,6 +221,132 @@ or user configuration are inherited."
        (unless pichat-test-keep-temp-dirs
          (ignore-errors (delete-directory ,var t))))))
 
+(defun pichat-test-jj--bytes (file bytes)
+  "Write unibyte BYTES to FILE, creating its directory."
+  (make-directory (file-name-directory file) t)
+  (let ((coding-system-for-write 'no-conversion))
+    (write-region bytes nil file nil 'silent)))
+
+(defun pichat-test-jj--field (number value)
+  "Return protocol buffer field NUMBER holding string or bytes VALUE."
+  (let* ((bytes (if (multibyte-string-p value) (encode-coding-string value 'utf-8) value))
+         (length (length bytes))
+         (varint nil))
+    (while (progn (push (logior (logand length #x7f) (if (> length #x7f) #x80 0)) varint)
+                  (setq length (ash length -7))
+                  (> length 0)))
+    (concat (unibyte-string (logior (ash number 3) 2))
+            (apply #'unibyte-string (nreverse varint))
+            bytes)))
+
+(defun pichat-test-jj--random-bytes (count)
+  "Return COUNT random bytes."
+  (apply #'unibyte-string (cl-loop repeat count collect (random 256))))
+
+(defun pichat-test-jj--hex (bytes)
+  "Return BYTES as lowercase hexadecimal."
+  (mapconcat (lambda (byte) (format "%02x" byte)) bytes ""))
+
+(defun pichat-test-jj-write-view (repository workspaces)
+  "Make WORKSPACES the workspaces of jj REPOSITORY's single current operation.
+REPOSITORY is a repository directory (`.jj/repo' of the default
+workspace); WORKSPACES a list of (NAME . ROOT).  Write a new operation
+and view and the workspace store as jj does, and remember WORKSPACES for
+later fixtures."
+  (let* ((view-id (pichat-test-jj--random-bytes 64))
+         (operation-id (pichat-test-jj--random-bytes 64))
+         (heads (expand-file-name "op_heads/heads/" repository)))
+    (when (file-directory-p heads)
+      (dolist (head (directory-files heads t "\\`[0-9a-f]+\\'"))
+        (delete-file head)))
+    (pichat-test-jj--bytes (expand-file-name (pichat-test-jj--hex operation-id) heads) "")
+    (pichat-test-jj--bytes
+     (expand-file-name (pichat-test-jj--hex operation-id)
+                       (expand-file-name "op_store/operations/" repository))
+     (pichat-test-jj--field 1 view-id))
+    (pichat-test-jj--bytes
+     (expand-file-name (pichat-test-jj--hex view-id)
+                       (expand-file-name "op_store/views/" repository))
+     (apply #'concat
+            (pichat-test-jj--field 1 (pichat-test-jj--random-bytes 20))
+            (mapcar (lambda (workspace)
+                      (pichat-test-jj--field
+                       8 (concat (pichat-test-jj--field 1 (car workspace))
+                                 (pichat-test-jj--field 2 (pichat-test-jj--random-bytes 20)))))
+                    workspaces)))
+    (pichat-test-jj--bytes
+     (expand-file-name "workspace_store/index" repository)
+     (apply #'concat
+            (mapcar (lambda (workspace)
+                      (pichat-test-jj--field
+                       1 (concat (pichat-test-jj--field 1 (car workspace))
+                                 (pichat-test-jj--field
+                                  2 (file-relative-name (cdr workspace) repository)))))
+                    workspaces)))
+    (with-temp-file (expand-file-name "pichat-test-workspaces" repository)
+      (prin1 workspaces (current-buffer)))))
+
+(defun pichat-test-jj--workspaces (repository)
+  "Return the (NAME . ROOT) workspaces fixtures recorded for REPOSITORY."
+  (with-temp-buffer
+    (insert-file-contents (expand-file-name "pichat-test-workspaces" repository))
+    (read (current-buffer))))
+
+(defun pichat-test-jj--working-copy (directory name)
+  "Write the local working copy of jj workspace NAME in DIRECTORY's `.jj'."
+  (let ((dot (expand-file-name ".jj/working_copy/" directory)))
+    (pichat-test-jj--bytes (expand-file-name "type" dot) "local")
+    (pichat-test-jj--bytes (expand-file-name "tree_state" dot) "")
+    (pichat-test-jj--bytes (expand-file-name "checkout" dot)
+                           (concat (pichat-test-jj--field 2 (pichat-test-jj--random-bytes 64))
+                                   (pichat-test-jj--field 3 name)))))
+
+(defun pichat-test-jj-repository (directory)
+  "Make DIRECTORY the default workspace of a jj repository; return its true name.
+Write the metadata jj keeps there, without running jj: a `.jj' directory
+holding the repository (store, operation store and workspace store) and
+the working copy of workspace \"default\"."
+  (let ((repository (expand-file-name ".jj/repo/" directory)))
+    (pichat-test-jj--bytes (expand-file-name "store/type" repository) "git")
+    (pichat-test-jj--bytes (expand-file-name "op_store/type" repository) "simple_op_store")
+    (pichat-test-jj--bytes (expand-file-name "op_heads/type" repository)
+                           "simple_op_heads_store")
+    (pichat-test-jj--bytes (expand-file-name "workspace_store/type" repository)
+                           "simple_workspace_store")
+    (pichat-test-jj--working-copy directory "default")
+    (let ((root (file-name-as-directory (file-truename directory))))
+      (pichat-test-jj-write-view repository (list (cons "default" root)))
+      root)))
+
+(defun pichat-test-jj-workspace (repository directory &optional name)
+  "Make DIRECTORY another jj workspace of REPOSITORY; return its true name.
+REPOSITORY is a directory from `pichat-test-jj-repository'.  NAME is the
+workspace name, by default DIRECTORY's own.  As jj does, DIRECTORY's
+`.jj/repo' file names the repository relative to its `.jj', and the
+repository's current view and workspace store list the workspace."
+  (let ((store (expand-file-name ".jj/repo/" repository))
+        (name (or name (file-name-nondirectory (directory-file-name directory)))))
+    (pichat-test-jj--working-copy directory name)
+    (with-temp-file (expand-file-name ".jj/repo" directory)
+      (insert (file-relative-name store (expand-file-name ".jj/" directory))))
+    (let ((root (file-name-as-directory (file-truename directory))))
+      (pichat-test-jj-write-view
+       store (append (pichat-test-jj--workspaces store) (list (cons name root))))
+      root)))
+
+(defun pichat-test-jj (directory &rest arguments)
+  "Run the real jj with ARGUMENTS in DIRECTORY; return its output.
+Use an empty configuration, never the user's.  Signal an error when jj
+fails."
+  (let* ((process-environment (append (list "JJ_CONFIG=/dev/null" "JJ_USER=Test"
+                                            "JJ_EMAIL=test@example.invalid")
+                                      process-environment))
+         (default-directory (file-name-as-directory directory)))
+    (with-temp-buffer
+      (unless (eql 0 (apply #'call-process "jj" nil t nil arguments))
+        (error "jj %S failed: %s" arguments (buffer-string)))
+      (buffer-string))))
+
 (defun pichat-test--make-unit-process (session)
   "Return a live inert process associated with SESSION."
   (let ((proc (make-process :name "pichat-test-unit-rpc"

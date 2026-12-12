@@ -70,7 +70,7 @@ import."
              (data (json-read-from-string text)))
         (pichat-job-definition--object
          data '("version" "id" "title" "instructions" "directory" "model" "preset" "target"
-                "input" "after_job"))
+                "input" "after_job" "concurrency"))
         (unless (eql (cdr (assoc "version" data)) 1)
           (pichat-job-definition--fail "Field version must be integer 1"))
         (let* ((id (pichat-job-definition--text data "id" 64))
@@ -107,6 +107,13 @@ import."
               (when (string-match-p "[\n\r]" prompt)
                 (pichat-job-definition--fail "Field input must be a single-line prompt"))
               (setq result (append result (list :input prompt)))))
+          (when (assoc "concurrency" data)
+            (let ((value (pichat-job-definition--text data "concurrency" 16)))
+              (unless (member value '("job" "workspace" "parallel"))
+                (pichat-job-definition--fail "Field concurrency must be job, workspace or parallel"))
+              ;; "job" is the default; omitting it keeps older digests.
+              (unless (equal value "job")
+                (setq result (append result (list :concurrency value))))))
           (when (assoc "after_job" data)
             (let ((link (cdr (assoc "after_job" data))))
               (pichat-job-definition--object link '("scope" "id"))

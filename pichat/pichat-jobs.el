@@ -244,15 +244,37 @@ old failure.  Later runs of the same job do not change this."
 (defun pichat-jobs--blocking (owner run)
   "Return (REASON . BLOCKING-RUN-ID) for queued RUN in OWNER, else nil.
 REASON is `same-job' when an earlier run of the same saved job goes first,
+`workspace' when another run holds or waits earlier for its workspace,
 `limit' when every run slot is taken and `ready' otherwise."
   (when (equal (plist-get run :state) "queued")
     (let ((admission (pichat-job-admission (pichat-job-executor-store owner)
                                            (plist-get run :id)
                                            pichat-jobs-max-concurrency)))
       (cond ((plist-get admission :blocking-run)
-             (cons 'same-job (plist-get admission :blocking-run)))
+             (cons (if (equal (plist-get admission :wait) "workspace") 'workspace 'same-job)
+                   (plist-get admission :blocking-run)))
             ((eq (plist-get admission :ready) t) (list 'ready))
             (t (list 'limit))))))
+
+(defun pichat-jobs--waiting-text (owner run)
+  "Return what queued RUN in OWNER waits for, as a status."
+  (pcase (car (pichat-jobs--blocking owner run))
+    ('same-job "Waiting: same job")
+    ('workspace "Waiting: workspace busy")
+    ('limit "Waiting: run limit")
+    (_ "Waiting")))
+
+(defconst pichat-jobs--concurrency-choices
+  '(("job" "One per job" "one run of this job at a time (default)")
+    ("workspace" "One per workspace"
+     "one run at a time in each jj workspace, shared by jobs with this setting")
+    ("parallel" "Independent" "runs overlap, for example read-only research; not a sandbox"))
+  "Concurrency settings as (VALUE NAME DESCRIPTION).")
+
+(defun pichat-jobs-concurrency-text (value)
+  "Return the short name of concurrency VALUE.
+See `pichat-job-concurrency' for the values."
+  (or (nth 1 (assoc value pichat-jobs--concurrency-choices)) value))
 
 (defun pichat-jobs--label (run)
   "Return RUN's task label, or its job name when it has none, for one line."
@@ -515,11 +537,7 @@ what it waits for."
      (concat
       (when attention "! ")
       (cond ((equal (plist-get run :state) "finished") (pichat-jobs--result run))
-            ((equal (plist-get run :state) "queued")
-             (pcase (car (pichat-jobs--blocking owner run))
-               ('same-job "Waiting: same job")
-               ('limit "Waiting: run limit")
-               (_ "Waiting")))
+            ((equal (plist-get run :state) "queued") (pichat-jobs--waiting-text owner run))
             (t (pichat-jobs--state owner run))))
      'face (cond ((equal (plist-get run :result) "failed") 'error)
                  ((or attention (pichat-jobs--problem-p run)) 'warning)
@@ -570,9 +588,10 @@ no longer need attention."
   "Go to what the run at point waits for, or to where it needs you.
 On a saved job, use its unfinished run, else its latest run.  A run waiting
 for input opens its chat, where the question is.  A run waiting for an
-earlier run of its job selects that run's row, or opens its report.  A run
-waiting for a free slot selects the first active run, or opens the report
-of the longest-running one when the list does not show it.  An uncertain
+earlier run of its job, or for the run that holds its workspace, selects
+that run's row, or opens its report.  A run waiting for a free slot
+selects the first active run, or opens the report of the longest-running
+one when the list does not show it.  An uncertain
 or failed run, or one whose follow-up did not start, opens its report.  The
 echo area says why."
   (interactive nil pichat-jobs-mode)
@@ -587,14 +606,19 @@ echo area says why."
      ((equal (pichat-jobs--state owner run) "Needs input")
       (pichat-jobs--open-chat owner (plist-get run :id))
       (message "Answer in this chat; Jobs keeps its row"))
-     ((eq (car blocking) 'same-job)
+     ((memq (car blocking) '(same-job workspace))
       (let ((other (pichat-job-record store 'runs (cdr blocking))))
         (if (and (eq pichat-jobs--kind 'runs)
                  (assoc (cdr blocking) tabulated-list-entries))
             (pichat-jobs--select (cdr blocking))
           (pichat-jobs--show-detail owner 'runs (cdr blocking)))
-        (message "Waiting for an earlier run of this job: %s"
-                 (pichat-jobs--status owner other))))
+        (if (eq (car blocking) 'workspace)
+            (message "Waiting for %s in workspace %s: %s"
+                     (pichat-jobs--label other)
+                     (abbreviate-file-name (plist-get (plist-get run :workspace) :root))
+                     (pichat-jobs--status owner other))
+          (message "Waiting for an earlier run of this job: %s"
+                   (pichat-jobs--status owner other)))))
      ((eq (car blocking) 'limit)
       (let* ((active-p (lambda (other) (member (plist-get other :state)
                                                pichat-job--active-states)))
@@ -972,13 +996,19 @@ Preserve the caller's directory for project-aware commands in the view."
     (pichat-jobs-refresh)))
 
 (defun pichat-jobs-run (&optional target)
-  "Run TARGET or the selected saved job without changing its schedule."
+  "Run TARGET or the selected saved job without changing its schedule.
+Ask for run input when the job declares a prompt.  A job with one run
+per workspace asks which jj workspace of its repository to use."
   (interactive (list (pichat-jobs--menu-target)))
   (if target (pichat-jobs--action target 'run)
     (unless (eq pichat-jobs--kind 'jobs) (user-error "Use Repeat this run from run details"))
-    (let ((id (pichat-jobs-id-at-point)))
-      (pichat-jobs--run-saved pichat-jobs--owner id)
-      (message "PiChat job queued; your current chat is unchanged"))))
+    (let* ((id (pichat-jobs-id-at-point))
+           (run (pichat-job-record (pichat-jobs--store) 'runs
+                                   (pichat-jobs--run-saved pichat-jobs--owner id))))
+      (message "PiChat job queued%s; your current chat is unchanged"
+               (if-let* ((workspace (plist-get run :workspace)))
+                   (concat " in " (abbreviate-file-name (plist-get workspace :root)))
+                 "")))))
 
 (defun pichat-jobs--read-input (spec &optional initial)
   "Read run input for SPEC when it declares a prompt, else return nil.
@@ -995,10 +1025,77 @@ before anything is queued; the store checks it again."
       input)))
 
 (defun pichat-jobs--run-saved (owner id)
-  "Queue saved job ID in OWNER, asking for run input only when it declares one."
-  (let* ((job (pichat-job-record (pichat-job-executor-store owner) 'jobs id))
-         (input (pichat-jobs--read-input (plist-get job :spec))))
-    (pichat-job-executor-submit-options owner (list :job-id id :input input))))
+  "Queue saved job ID in OWNER and return the run ID.
+Ask for run input only when the job declares a prompt, and for the
+workspace when it allows one run per workspace."
+  (let* ((store (pichat-job-executor-store owner))
+         (job (pichat-job-record store 'jobs id))
+         (spec (plist-get job :spec))
+         ;; Refuse before asking anything when the job cannot run now.
+         (_ (when-let* ((pending (pichat-job-conflicting-run store id)))
+              (user-error "This job already has an unfinished run (%s); wait for it or cancel it"
+                          (pichat-jobs--status owner pending))))
+         (directory (when (equal (pichat-job-concurrency spec) "workspace")
+                      (pichat-jobs--read-workspace owner spec)))
+         (input (pichat-jobs--read-input spec)))
+    (pichat-job-executor-submit-options
+     owner (append (list :job-id id :input input)
+                   (when directory (list :directory directory))))))
+
+(defun pichat-jobs--workspace-roots (identity)
+  "Return the roots of the jj workspaces of IDENTITY's repository.
+Ask jj without snapshotting any working copy, and keep only directories
+whose own jj metadata names the same repository.  IDENTITY's root comes
+first.  Without jj, return only that root."
+  (let ((own (plist-get identity :root)) others)
+    (when-let* ((jj (executable-find "jj")))
+      (with-temp-buffer
+        (let ((default-directory (plist-get identity :root)))
+          (when (eql 0 (ignore-errors
+                         (call-process jj nil '(t nil) nil "workspace" "list"
+                                       "--ignore-working-copy" "--color=never"
+                                       "-T" "self.root() ++ \"\\n\"")))
+            (dolist (line (split-string (buffer-string) "\n" t))
+              (when-let* ((other (ignore-errors (pichat-job-workspace-identity line))))
+                (when (and (equal (plist-get other :repository) (plist-get identity :repository))
+                           (not (equal (plist-get other :root) own)))
+                  (cl-pushnew (plist-get other :root) others :test #'equal))))))))
+    (cons own (nreverse others))))
+
+(defun pichat-jobs--workspace-holder (owner root)
+  "Return the unfinished run in OWNER that holds or waits for workspace ROOT.
+Only runs with one run per workspace hold it."
+  (seq-find (lambda (run)
+              (and (not (equal (plist-get run :state) "finished"))
+                   (equal root (plist-get (plist-get run :workspace) :root))))
+            (pichat-job-records (pichat-job-executor-store owner) 'runs)))
+
+(defun pichat-jobs--read-workspace (owner spec)
+  "Read the workspace for one run of saved SPEC in OWNER; return its root.
+Offer the jj workspaces of SPEC's repository, its own first and as the
+default, annotated with the run that holds each.  The store runs it in
+SPEC's subdirectory of the chosen workspace, verifies the choice again
+when queuing and before the run starts, and refuses a subdirectory that
+leads out of the chosen workspace."
+  (let* ((own (condition-case err (pichat-job-workspace-identity (plist-get spec :directory))
+                (pichat-job-workspace-error (user-error "%s" (cadr err)))))
+         (roots (mapcar #'abbreviate-file-name (pichat-jobs--workspace-roots own)))
+         (choice (pichat-completing-read
+                  "Workspace for this run: " roots 'file
+                  :annotation
+                  (lambda (candidate)
+                    (pichat-completion-annotation
+                     (when (equal candidate (car roots)) "the job's workspace")
+                     (when-let* ((run (pichat-jobs--workspace-holder
+                                       owner (file-name-as-directory
+                                              (expand-file-name candidate)))))
+                       (concat "busy: " (pichat-jobs--label run)))))
+                  :history 'pichat-job-workspace-history :default (car roots)))
+         (chosen (condition-case err
+                     (pichat-job-workspace-identity
+                      (expand-file-name (if (string-blank-p choice) (car roots) choice)))
+                   (pichat-job-workspace-error (user-error "%s" (cadr err))))))
+    (plist-get chosen :root)))
 
 (defun pichat-jobs-edit (&optional target)
   "Edit TARGET or the selected saved job without changing its history."
@@ -1882,7 +1979,7 @@ Each entry is (GROUP KEY LABEL ACTION).  This is presentation, not admission."
         (append
          (when (and (< (seq-count (lambda (run) (equal (plist-get run :state) "queued")) runs)
                        pichat-jobs-queue-limit)
-                    (not unfinished))
+                    (not (pichat-job-conflicting-run store (plist-get record :id))))
            '((work "r" "Run job" run)))
          '((work "e" "Edit…" edit))
          (mapcar (lambda (target) (cons 'navigate (seq-take target 3)))
@@ -2421,6 +2518,7 @@ and a few buttons for the next step, then the answer.  Details are folded."
                      (not (string-blank-p (or summary ""))))))
     (insert (format "Execution: %s · %s\n"
                     (cond ((equal state "finished") (pichat-jobs--result record))
+                          ((equal state "queued") (pichat-jobs--waiting-text owner record))
                           ((and (equal state "settling") execution
                                 (pichat-job-execution-cleanup execution))
                            "Answer captured · Stopping runtime")
@@ -2446,8 +2544,17 @@ and a few buttons for the next step, then the answer.  Details are folded."
         (insert "Scheduled for: " (pichat-job-schedule-ui-time (plist-get trigger :due)) "\n"
                 "Run now requested: " (pichat-job-schedule-ui-time (plist-get trigger :dispatched-at)) "\n\n")))
     (when (equal state "queued")
-      (let ((decision (pichat-job-admission store id pichat-jobs-max-concurrency)))
-        (insert (format "Waiting reason: %s\n" (or (plist-get decision :reason) "Ready for dispatch")))))
+      (let* ((decision (pichat-job-admission store id pichat-jobs-max-concurrency))
+             (blocker (plist-get decision :blocking-run))
+             (other (and blocker (pichat-job-record store 'runs blocker))))
+        (insert (format "Waiting reason: %s\n" (or (plist-get decision :reason) "Ready for dispatch")))
+        (when-let* ((workspace (plist-get record :workspace)))
+          (insert "In workspace: " (abbreviate-file-name (plist-get workspace :root)) "\n"))
+        (when other
+          (insert "Waiting for: ")
+          (pichat-jobs--insert-link (pichat-jobs--label other)
+                                    (lambda () (pichat-jobs--show-detail owner 'runs blocker)))
+          (insert " · " (pichat-jobs--status owner other) "\n"))))
     (when session
       (when-let* ((attention (pichat-chat-pending-user-input-summary session)))
         (insert (format "Needs input: %s" attention))
@@ -2518,6 +2625,13 @@ and a few buttons for the next step, then the answer.  Details are folded."
       (insert (format "Workspace: %s · Target: %s\n"
                       (plist-get spec :directory)
                       (plist-get (plist-get (plist-get spec :configuration) :transport) :label)))
+      (unless (equal (pichat-job-concurrency spec) "job")
+        (insert "Runs at once: " (pichat-jobs-concurrency-text (pichat-job-concurrency spec))
+                (if-let* ((workspace (plist-get record :workspace)))
+                    (format " · verified jj workspace %s of %s"
+                            (plist-get workspace :root) (plist-get workspace :repository))
+                  "")
+                "\n"))
       (when (pichat-job-conversation-p record)
         (insert "Scheduling-time settings (historical):\n")
         (unless (plist-get record :execution-model)
@@ -2558,10 +2672,13 @@ and a few buttons for the next step, then the answer.  Details are folded."
     (when (pichat-job-source-diverged-p record)
       (insert (propertize "Saved edits differ from last import; reimport requires replacement confirmation.\n"
                           'face 'warning)))
-    (insert (format "Workspace: %s · %s\n\n"
+    (insert (format "Workspace: %s · %s%s\n\n"
                     (propertize (abbreviate-file-name (plist-get spec :directory))
                                 'help-echo (plist-get spec :directory))
-                    (plist-get (plist-get (plist-get spec :configuration) :transport) :label)))
+                    (plist-get (plist-get (plist-get spec :configuration) :transport) :label)
+                    (if (equal (pichat-job-concurrency spec) "job") ""
+                      (concat " · Runs at once: "
+                              (pichat-jobs-concurrency-text (pichat-job-concurrency spec))))))
     (pichat-jobs--disclosure 'definition "Details")
     (when (member 'definition pichat-jobs--expanded)
       (insert "\n")
@@ -2937,11 +3054,13 @@ Ask for a name, and a model when none is chosen."
       (pichat-job-composer-review-mode)
       (setq pichat-job--inspection-scope scope)
       (let ((inhibit-read-only t))
-        (insert (format "Name: %s\nWorkspace: %s\nAfter this run: %s\nRun input prompt: %s\n\nInstructions:\n"
+        (insert (format "Name: %s\nWorkspace: %s\nAfter this run: %s\nRun input prompt: %s\nRuns at once: %s\n\nInstructions:\n"
                         (plist-get draft :title) (plist-get draft :directory)
                         (let ((pichat-jobs--owner (pichat-job--composer-owner scope)))
                           (pichat-job--after-job-title (plist-get draft :after-job-id)))
-                        (or (plist-get draft :input) "None"))
+                        (or (plist-get draft :input) "None")
+                        (pichat-jobs-concurrency-text
+                         (or (plist-get draft :concurrency) "job")))
                 (plist-get draft :instructions) "\n\n")
         (when-let* ((input (and (plist-get draft :input)
                                 (or (plist-get draft :repeat-of) (plist-get draft :continue-of))
@@ -3014,6 +3133,7 @@ Ask for a name, and a model when none is chosen."
         :title (or (plist-get spec :title) "")
         :after-job-id (plist-get spec :after-job-id)
         :input (plist-get spec :input)
+        :concurrency (plist-get spec :concurrency)
         :profile (list :preset pichat-default-preset :target 'inferred
                        :model (or pichat-default-model 'prompt) :tools nil)
         :dirty nil))
@@ -3042,8 +3162,8 @@ save, and each asks only for what is missing: a model when none is
 configured, and a name when saving.  Running once saves no job.
 
 \\[pichat-job-compose-options] shows the other settings: name,
-workspace, after-run job, run input prompt, preset, model, tools and
-target.  Changing them keeps the text.
+workspace, after-run job, run input prompt, runs at once, preset,
+model, tools and target.  Changing them keeps the text.
 
 \\{pichat-job-compose-mode-map}"
   (setq-local header-line-format
@@ -3095,7 +3215,10 @@ Optional settings appear only when set."
                "\n"))
      (when (plist-get draft :input)
        (concat "Run input: asked when run (" (pichat-jobs--display (plist-get draft :input))
-               ")\n")))))
+               ")\n"))
+     (when (plist-get draft :concurrency)
+       (concat "Runs at once: " (pichat-jobs-concurrency-text (plist-get draft :concurrency))
+               "\n")))))
 
 (defun pichat-job--compose-summary (scope)
   "Show the settings of SCOPE's draft above its job composer buffer's text."
@@ -3641,7 +3764,8 @@ nothing: cancel the choice and keep the draft unchanged."
       (setf (pichat-job--composer-pending scope) 'editing)
       (condition-case err
           (progn
-            (unless (member choice '("Name" "Workspace" "After this run" "Run input"))
+            (unless (member choice '("Name" "Workspace" "After this run" "Run input"
+                                     "Runs at once"))
               (let ((pichat-job--draft draft))
                 (pichat-job--invalidate-capture)
                 (setq draft pichat-job--draft)))
@@ -3661,6 +3785,11 @@ nothing: cancel the choice and keep the draft unchanged."
                      (user-error "Run input prompt must be one line of at most %d characters"
                                  pichat-job-input-prompt-max-length))
                    (setf (plist-get draft :input) (unless (string-empty-p prompt) prompt)
+                         (plist-get draft :dirty) t)))
+                ("Runs at once"
+                 (let ((value (pichat-job--read-concurrency
+                               (or (plist-get draft :concurrency) "job"))))
+                   (setf (plist-get draft :concurrency) (unless (equal value "job") value)
                          (plist-get draft :dirty) t)))
                 ((or "Workspace" "After this run")
                  (let ((pichat-job--draft draft)
@@ -3795,8 +3924,11 @@ nothing: cancel the choice and keep the draft unchanged."
                   ('workspace (abbreviate-file-name (plist-get draft :directory)))
                   ('after (let ((pichat-jobs--owner (pichat-job--composer-owner scope)))
                             (pichat-job--after-job-title (plist-get draft :after-job-id))))
-                  ('input (or (plist-get draft :input) "None"))))
+                  ('input (or (plist-get draft :input) "None"))
+                  ('concurrency (pichat-jobs-concurrency-text
+                                 (or (plist-get draft :concurrency) "job")))))
          (label (pcase field ('after "After this run") ('input "Run input")
+                       ('concurrency "At once")
                        ('instructions (if (plist-get draft :continue-of) "Guidance" "Instructions"))
                        (_ (capitalize (symbol-name field))))))
     (concat label ": "
@@ -3817,6 +3949,31 @@ nothing: cancel the choice and keep the draft unchanged."
   "Stage the run input prompt asked for each time the job runs.
 Empty input removes it.  Jobs that take run input cannot be scheduled."
   (interactive) (pichat-job--settings-edit "Run input"))
+(transient-define-suffix pichat-job-edit-concurrency ()
+  "Stage which runs of the job may overlap.
+The default runs one at a time per job.  One per workspace lets runs in
+different jj workspaces overlap and makes jobs with this setting take
+turns in each workspace.  Independent runs overlap freely; that is not a
+sandbox.  Every run counts against the run limit.  Jobs coordinates only
+its own runs, not other processes or editors using the workspace."
+  (interactive) (pichat-job--settings-edit "Runs at once"))
+
+(defun pichat-job--read-concurrency (current)
+  "Read a concurrency setting, offering CURRENT first; return its value."
+  (let* ((choices (mapcar (lambda (choice) (cons (nth 1 choice) choice))
+                          pichat-jobs--concurrency-choices))
+         (completion-extra-properties
+          (list :annotation-function
+                (lambda (name) (concat "  " (nth 3 (assoc name choices))))))
+         (name (completing-read "Runs at once: " choices nil t nil nil
+                                (pichat-jobs-concurrency-text current))))
+    (nth 1 (assoc name choices))))
+
+(defun pichat-job--concurrency-fixed-p ()
+  "Return non-nil if this composer keeps the Runs at once of its earlier run."
+  (or (pichat-job--composer-fixed-source-p)
+      (plist-get (pichat-job--composer-draft (pichat-job--menu-composer)) :repeat-of)))
+
 (transient-define-suffix pichat-job-edit-text ()
   "Edit multiline instructions; Apply returns here without saving."
   (interactive)
@@ -3885,7 +4042,10 @@ See `pichat-job-schedule-continuation'."
     ("a" pichat-job-edit-after :description (lambda () (pichat-job--edit-description 'after))
      :if-not pichat-job--composer-conversation-p)
     ("u" pichat-job-edit-input :description (lambda () (pichat-job--edit-description 'input))
-     :if-not pichat-job--composer-fixed-source-p)]
+     :if-not pichat-job--composer-fixed-source-p)
+    ("c" pichat-job-edit-concurrency
+     :description (lambda () (pichat-job--edit-description 'concurrency))
+     :if-not pichat-job--concurrency-fixed-p)]
    ["Timing" :if pichat-job--composer-conversation-p
     ("w" pichat-job-composer-when
      :description (lambda () (concat "When: " (if-let* ((due (pichat-job--composer-due (pichat-job--menu-composer))))
@@ -3983,11 +4143,16 @@ Show the job's workspace and model."
       (when (or (plist-member spec :after-job-id) (plist-get draft :after-job-id))
         (setf (plist-get spec :after-job-id) (plist-get draft :after-job-id)))
       ;; Remove a cleared declaration rather than storing nil.
-      (setq spec (if (plist-get draft :input)
-                     (plist-put spec :input (plist-get draft :input))
-                   (cl-loop for (key value) on spec by #'cddr
-                            unless (eq key :input) append (list key value))))
-      spec)))
+      (dolist (key '(:input :concurrency))
+        (setq spec (if (plist-get draft key)
+                       (plist-put spec key (plist-get draft key))
+                     (cl-loop for (name value) on spec by #'cddr
+                              unless (eq name key) append (list name value)))))
+      ;; Never save or run a job that cannot find its workspace.
+      (when (equal (pichat-job-concurrency spec) "workspace")
+        (condition-case err (pichat-job-workspace-identity (plist-get spec :directory))
+          (pichat-job-workspace-error (user-error "%s" (cadr err)))))
+      (pichat-job--validate-spec spec))))
 
 (defun pichat-job-run-once ()
   "Submit this origin's composer draft once, without saving a definition."

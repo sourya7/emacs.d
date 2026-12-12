@@ -885,6 +885,136 @@ terminal or half of it when NARROW."
 (ert-deftest pichat-integration-jobs-live-ui-independent-failure ()
   (pichat-test-jobs-live-ui--independent-failure nil))
 
+(defun pichat-test-jobs-live-ui--jj (directory &rest args)
+  "Run jj with ARGS in DIRECTORY, isolated from the user's jj configuration."
+  (let* ((config (expand-file-name "jj-config.toml" directory))
+         (process-environment (cons (concat "JJ_CONFIG=" config) process-environment))
+         (default-directory directory))
+    (unless (file-exists-p config)
+      (with-temp-file config
+        (insert "[user]\nname = \"Test\"\nemail = \"test@example.invalid\"\n")))
+    (with-temp-buffer
+      (unless (eql 0 (apply #'call-process "jj" nil t nil args))
+        (error "jj %S failed: %s" args (buffer-string))))))
+
+(defun pichat-test-jobs-live-ui--process-cwd (store id)
+  "Return the working directory of the Pi process running job run ID in STORE."
+  (let* ((execution (gethash id (pichat-job-executor-contexts pichat-jobs--executor)))
+         (process (pichat-session-process (pichat-job-execution-session execution))))
+    (should (equal "running" (plist-get (pichat-job-record store 'runs id) :state)))
+    (file-name-as-directory (file-truename (format "/proc/%d/cwd" (process-id process))))))
+
+(defun pichat-test-jobs-live-ui--workspaces (narrow)
+  "Run one saved job in two jj workspaces at once, by keys.
+A second job limited per workspace waits for the first workspace; `b'
+reaches the run it waits for and its report cancels only the waiting run.
+A job with independent runs then runs twice at once.  Use the whole
+80-column terminal, or half of it when NARROW."
+  (should-not noninteractive)
+  (should (executable-find "jj"))
+  (should (file-directory-p "/proc/self/"))
+  (pichat-test-with-job-executor
+      (:script '(:turns [(:text "WORKSPACE_RESULT" :delayMs 4000)]))
+    (let* ((pichat-jobs--executor executor)
+           (pichat-jobs-file (pichat-job-store-file store))
+           (pichat-jobs-max-concurrency 4)
+           (pichat-jobs-initial-view 'jobs)
+           (pichat-jobs--last-view nil)
+           (root (file-name-as-directory (expand-file-name "jj" project-dir)))
+           (_ (make-directory root))
+           (_ (pichat-test-jobs-live-ui--jj root "git" "init" "repo"))
+           (repo (file-name-as-directory (file-truename (expand-file-name "repo" root))))
+           (_ (pichat-test-jobs-live-ui--jj repo "workspace" "add" "../one"))
+           (_ (pichat-test-jobs-live-ui--jj repo "workspace" "add" "../two"))
+           (one (file-name-as-directory (file-truename (expand-file-name "one" root))))
+           (two (file-name-as-directory (file-truename (expand-file-name "two" root))))
+           (job (lambda (title directory concurrency)
+                  (pichat-job-save store (plist-put (plist-put (pichat-test-job-spec directory)
+                                                               :title title)
+                                                    :concurrency concurrency))))
+           (worker (funcall job "Worker" one "workspace"))
+           (formatter (funcall job "Formatter" one "workspace"))
+           (research (funcall job "Research" one "parallel"))
+           (runs-of (lambda (job)
+                      (seq-filter (lambda (run) (equal job (plist-get run :job-id)))
+                                  (append (pichat-job-records store 'runs) nil))))
+           (status (lambda (id)
+                     (substring-no-properties (aref (cadr (assoc id tabulated-list-entries)) 2))))
+           (run-in (lambda (job &optional directory)
+                     (pichat-jobs--select job)
+                     (minibuffer-with-setup-hook
+                         (lambda ()
+                           (when directory (insert (abbreviate-file-name directory)))
+                           (setq unread-command-events (list ?\r)))
+                       (execute-kbd-macro
+                        (kbd (if (pichat-view-evil-normal-p) "g x" "r")))))))
+      (unwind-protect
+          (save-window-excursion
+            (delete-other-windows)
+            (should (= 80 (frame-width)))
+            (when narrow (split-window-right))
+            (execute-kbd-macro (kbd "M-x pichat-jobs RET"))
+            (if narrow (should (< (window-body-width) 45))
+              (should (>= (window-body-width) 78)))
+            (should (eq (pichat-jobs--view) 'jobs))
+            ;; The job's own workspace is the default; the other is typed.
+            (funcall run-in worker)
+            (funcall run-in worker two)
+            (let* ((runs (funcall runs-of worker))
+                   (first (plist-get (car runs) :id))
+                   (second (plist-get (cadr runs) :id)))
+              (should (= 2 (length runs)))
+              (pichat-test-job-wait store first "running")
+              (pichat-test-job-wait store second "running")
+              ;; Both run at once, each Pi in its own workspace.
+              (should (equal one (pichat-test-jobs-live-ui--process-cwd store first)))
+              (should (equal two (pichat-test-jobs-live-ui--process-cwd store second)))
+              ;; Another job limited per workspace waits for the first one.
+              (funcall run-in formatter)
+              (let ((waiting (plist-get (car (funcall runs-of formatter)) :id)))
+                (should (equal "queued" (plist-get (pichat-job-record store 'runs waiting) :state)))
+                (execute-kbd-macro (kbd "TAB"))
+                (should (eq (pichat-jobs--view) 'current))
+                (should (equal (funcall status waiting) "Waiting: workspace busy"))
+                (pichat-jobs--select waiting)
+                (execute-kbd-macro (kbd (if (pichat-view-evil-normal-p) "g b" "b")))
+                (should (equal (tabulated-list-get-id) first))
+                ;; Its report says why and cancels only the waiting run.
+                (pichat-jobs--select waiting)
+                (execute-kbd-macro (kbd "RET"))
+                (should (equal pichat-jobs--detail (cons 'runs waiting)))
+                (should (string-match-p "^Waiting reason: Workspace busy$" (buffer-string)))
+                (should (string-match-p (concat "^In workspace: " (regexp-quote (abbreviate-file-name one)))
+                                        (buffer-string)))
+                (should (string-match-p "^Waiting for: Worker · Running$" (buffer-string)))
+                (minibuffer-with-setup-hook
+                    (lambda () (insert "yes") (setq unread-command-events (list ?\r)))
+                  (execute-kbd-macro (kbd (if (pichat-view-evil-normal-p) "g a k" "a k"))))
+                (should (equal "cancelled" (plist-get (pichat-job-record store 'runs waiting) :result)))
+                (should (equal "running" (plist-get (pichat-job-record store 'runs first) :state)))
+                (execute-kbd-macro (kbd "q"))
+                (should (derived-mode-p 'pichat-jobs-mode)))
+              ;; Two independent requests, without another saved job.
+              (execute-kbd-macro (kbd "S-TAB"))
+              (should (eq (pichat-jobs--view) 'jobs))
+              (funcall run-in research)
+              (funcall run-in research)
+              (let ((independent (mapcar (lambda (run) (plist-get run :id)) (funcall runs-of research))))
+                (should (= 2 (length independent)))
+                (dolist (id independent) (pichat-test-job-wait store id "running"))
+                (should (= 3 (length (pichat-job-records store 'jobs))))
+                (dolist (id (append (list first second) independent))
+                  (pichat-test-job-wait store id "finished")
+                  (should (equal "completed" (plist-get (pichat-job-record store 'runs id) :result)))))
+              (pichat-test-assert-provider-script-consumed status-file)))
+        (when transient--prefix (transient-quit-all))))))
+
+(ert-deftest pichat-integration-jobs-live-ui-workspaces ()
+  (pichat-test-jobs-live-ui--workspaces nil))
+
+(ert-deftest pichat-integration-jobs-live-ui-workspaces-narrow ()
+  (pichat-test-jobs-live-ui--workspaces t))
+
 (ert-deftest pichat-integration-jobs-live-ui-independent-failure-narrow ()
   (pichat-test-jobs-live-ui--independent-failure t))
 

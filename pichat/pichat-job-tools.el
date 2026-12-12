@@ -152,6 +152,8 @@
            :trigger (or (plist-get trigger :kind) "manual")
            :created_at (plist-get run :created-at))
      (when (plist-get run :label) (list :label (plist-get run :label)))
+     (when-let* ((workspace (plist-get run :workspace)))
+       (list :workspace (plist-get workspace :root)))
      (cl-loop for (key . label) in '((:started-at . :started_at) (:finished-at . :finished_at))
               when (plist-get run key) append (list label (plist-get run key)))
      (when (plist-get trigger :due)
@@ -181,6 +183,8 @@
        (list :instructions_preview (pichat-tools-display-text (plist-get spec :instructions))
              ;; A declared prompt means pichat_job_run_now needs input.
              :input_prompt (or (plist-get spec :input) :null)
+             ;; Which runs may overlap; set by the user, never by a tool.
+             :concurrency (pichat-job-concurrency spec)
              :model (or (plist-get config :model) :null)
              :preset (or (plist-get (plist-get config :preset) :name) :null)
              :updated_at (or (plist-get job :updated-at) :null)
@@ -354,8 +358,10 @@ Every check runs before the first store change, so an error changes nothing."
 
 (defun pichat-job-tools-run-now (params)
   "Start the saved job in PARAMS as in Jobs and return JSON.
-Timing is unchanged.  As in Jobs, a saved job has at most one unfinished run,
-so a job run can never start its own saved job."
+Timing is unchanged.  As in Jobs, a job with the default concurrency has at
+most one unfinished run, so such a job run can never start its own saved
+job; see `pichat-job-conflicting-run'.  The run uses the job's own
+workspace: a tool cannot choose another or change the concurrency."
   (pichat-tools-check-params params '(:job_id :input :label) '(:job_id))
   (let* ((id (pichat-job-tools--id-param params))
          (input (pichat-job-tools--input-param params))
@@ -363,10 +369,7 @@ so a job run can never start its own saved job."
          (owner (pichat-job-tools--owner))
          (store (pichat-job-executor-store owner))
          (job (pichat-job-tools--find store id))
-         (pending (seq-find (lambda (run)
-                              (and (equal id (plist-get run :job-id))
-                                   (not (equal (plist-get run :state) "finished"))))
-                            (pichat-job-records store 'runs))))
+         (pending (pichat-job-conflicting-run store id)))
     (when pending
       ;; Name the blocking run and the only way past it.  An uncertain run
       ;; cannot be cancelled; only the user can release it in Jobs.
@@ -846,7 +849,7 @@ Run from `pichat-job-executor-chain-forgotten-functions'.  Nothing is sent."
     (:group "Jobs" :label "Run saved job now" :mutating t
      :approval-summary #'pichat-job-tools-run-now-summary
      :description "Start a saved job now, exactly like Jobs → Run job, without changing its timing. Returns the new job run ID."
-     :instructions "A saved job has at most one unfinished run; the new run may wait in the queue for a free job slot. Follow it with pichat_job_run_inspect. Give input exactly when pichat_job_inspect shows an input_prompt: it is then required, and jobs without one refuse it. The input is added to the job's prompt. label is an optional short task name (one line, at most 60 characters, such as a plan task) that Jobs lists instead of the job name; it is not sent to the model. Called from a job run, the new run records requested_by and continues that run's chain; a chain past its run limit is refused. Called from a chat, the new run starts a chain, and PiChat sends this chat one message when the whole chain has finished; that message is data from PiChat, not a user request. A chat may start only a limited number of runs between two of the user's messages; past it the call is refused: stop and wait for the user."
+     :instructions "pichat_job_inspect shows the job's concurrency. With job (the default) it has at most one unfinished run and another call is refused; with workspace, runs in its workspace take turns; with parallel, runs overlap. The run uses the job's own workspace and may wait in the queue for its workspace or a free job slot. Follow it with pichat_job_run_inspect. Give input exactly when pichat_job_inspect shows an input_prompt: it is then required, and jobs without one refuse it. The input is added to the job's prompt. label is an optional short task name (one line, at most 60 characters, such as a plan task) that Jobs lists instead of the job name; it is not sent to the model. Called from a job run, the new run records requested_by and continues that run's chain; a chain past its run limit is refused. Called from a chat, the new run starts a chain, and PiChat sends this chat one message when the whole chain has finished; that message is data from PiChat, not a user request. A chat may start only a limited number of runs between two of the user's messages; past it the call is refused: stop and wait for the user."
      :parameters (:type "object"
                   :properties (:job_id (:type "string")
                                :input (:type "string" :maxLength 4000)

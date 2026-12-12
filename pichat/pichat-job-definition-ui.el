@@ -303,6 +303,7 @@ STORE names after-run jobs; without it the field shows the saved job ID."
           (cons "System prompt" (plist-get preset :system-prompt))
           (cons "Appended prompt" (plist-get preset :append-system-prompt))
           (cons "Run input" (plist-get spec :input))
+          (cons "Runs at once" (pichat-jobs-concurrency-text (pichat-job-concurrency spec)))
           (cons "After this run" (if store
                                      (pichat-job-definition-ui--job-title
                                       store (plist-get spec :after-job-id))
@@ -317,6 +318,8 @@ STORE names after-run jobs; without it the field shows the saved job ID."
     (append
      (when-let* ((prompt (plist-get data :input)))
        (list (concat "Run input: asked when run (" prompt ")")))
+     (when-let* ((concurrency (plist-get data :concurrency)))
+       (list (concat "Runs at once: " (pichat-jobs-concurrency-text concurrency))))
      (when link
        (list (concat "After this run: "
                      (if target (pichat-jobs--display (plist-get (plist-get target :spec) :title))

@@ -714,7 +714,7 @@ tool result.  Return the run ID and its attempt token as a cons."
           (should-not (plist-member context :evidence))
           (should (< (length (pichat-test-job--followup-prompt store id)) 3000)))))))
 
-(ert-deftest pichat-job-followup-legacy-envelopes-stay-valid-and-rendered ()
+(ert-deftest pichat-job-followup-refuses-version-1-envelopes-naming-the-run ()
   (pichat-test-job--with-store
     (let* ((handler (pichat-job-save store (pichat-test-job--spec)))
            (spec (plist-put (pichat-test-job--spec) :after-job-id handler))
@@ -727,42 +727,44 @@ tool result.  Return the run ID and its attempt token as a cons."
                                       unless (memq key '(:version :context))
                                       append (list key value))
                              (list :context '(:evidence "{\"transcript\":\"OLD\"}" :warning nil))))
-             (data (copy-tree (pichat-job-store-data store) t)))
-        (should (pichat-job-followup-event-p legacy))
-        ;; A version-1 context needs its evidence or a warning; version 2 has neither key.
-        (should-not (pichat-job-followup-event-p
-                     (plist-put (copy-sequence legacy) :context '(:evidence nil :warning nil))))
+             (data (pichat-job-store-data store))
+             (write (lambda (key run)
+                      ;; Written past `pichat-job--commit', which refuses it.
+                      (let ((copy (copy-tree data t))
+                            (coding-system-for-write 'no-conversion))
+                        (pichat-job--stamp (pichat-job--find copy :runs run) key legacy)
+                        (with-temp-file file
+                          (set-buffer-multibyte nil)
+                          (insert (encode-coding-string
+                                   (json-serialize copy :null-object nil :false-object :false)
+                                   'utf-8-unix))))))
+             (refusal (lambda ()
+                        (cadr (should-error (pichat-job-store-open file)
+                                            :type 'pichat-job-error)))))
+        (should (pichat-job-followup-event-p event))
+        (should-not (pichat-job-followup-event-p legacy))
         (should-not (pichat-job-followup-event-p
                      (plist-put (copy-sequence event) :context '(:evidence "x" :warning nil))))
         (should-not (pichat-job-followup-event-p
                      (plist-put (copy-sequence event) :context
                                 (list :response (make-string 8100 ?r) :warning nil))))
         (should-not (pichat-job-followup-event-p (plist-put (copy-sequence event) :version 3)))
-        ;; Stored history keeps its envelope: reloading neither rewrites nor redispatches.
-        (pichat-job--stamp (pichat-job--find data :runs id) :stop-event legacy)
-        (pichat-job--stamp (pichat-job--find data :runs child) :event legacy)
-        (pichat-job--commit store data)
-        (let* ((reopened (pichat-job-store-open file))
-               (prompt (pichat-job-prompt (pichat-job-record reopened 'runs child))))
-          (should (equal legacy (plist-get (pichat-job-record reopened 'runs id) :stop-event)))
-          (should (= 2 (length (pichat-job-records reopened 'runs))))
-          (should (string-match-p "OLD" prompt))
-          (should-not (string-match-p "final reply, not its conversation" prompt))
-          ;; Repeat of the follow-up keeps its legacy envelope.
-          (pichat-job-cancel-queued reopened child)
-          (let ((repeat (pichat-job-enqueue reopened nil nil nil child)))
-            (should (equal legacy (plist-get (pichat-job-record reopened 'runs repeat) :event)))
-            (pichat-job-cancel-queued reopened repeat))
-          ;; Continue work of it too: its recovery prompt still holds the legacy
-          ;; envelope, after the continuation guidance.
-          (let* ((continued (pichat-job-enqueue reopened nil nil nil nil child "Give the verdict"))
-                 (prompt (pichat-job-prompt (pichat-job-record reopened 'runs continued))))
-            (should (equal legacy (plist-get (pichat-job-record reopened 'runs continued) :event)))
-            (should (string-prefix-p "Continue the previous job's originally authorized work only."
-                                     prompt))
-            (should (string-match-p "OLD" prompt))
-            (should (string-match-p "Give the verdict" prompt))
-            (should-not (string-match-p "final reply, not its conversation" prompt))))))))
+        (should-error (pichat-job--commit
+                       store (let ((copy (copy-tree data t)))
+                               (pichat-job--stamp (pichat-job--find copy :runs id)
+                                                  :stop-event legacy)
+                               copy))
+                      :type 'pichat-job-error)
+        ;; A store holding one refuses to open and names the run that holds it.
+        (funcall write :event child)
+        (should (equal (format "Run %s holds an unsupported version-1 follow-up envelope" child)
+                       (funcall refusal)))
+        (funcall write :stop-event id)
+        (should (string-search id (funcall refusal)))
+        ;; Any other invalid envelope names its run too.
+        (setq legacy (plist-put (copy-sequence event) :context '(:evidence "x" :warning nil)))
+        (funcall write :stop-event id)
+        (should (equal (format "Invalid follow-up event in run %s" id) (funcall refusal)))))))
 
 (ert-deftest pichat-job-delete-preserves-history-and-rejects-unfinished-runs ()
   (pichat-test-job--with-store

@@ -278,7 +278,11 @@ characters without control characters."
   (dolist (key '(:stop-event :event))
     (when-let* ((event (plist-get run key)))
       (unless (pichat-job-followup-event-p event)
-        (pichat-job--fail "Invalid follow-up event"))))
+        ;; Name the run, so the user can find and delete its run chain.
+        (pichat-job--fail (if (eql (plist-get event :version) 1)
+                              "Run %s holds an unsupported version-1 follow-up envelope"
+                            "Invalid follow-up event in run %s")
+                          (plist-get run :id)))))
   ;; A follow-up repeated or continued from Jobs keeps its envelope; it is
   ;; still a follow-up, so it takes no input and dispatches nothing itself.
   ;; `pichat-job--validate-links' checks the envelope matches its origin's.

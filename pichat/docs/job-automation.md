@@ -67,13 +67,6 @@ When the final reply is not enough, an after-run job can look further:
   it (see [Jobs tools](./emacs-tools.md#jobs-tools)).
 - **`pichat_job_run_inspect`**: any run's state, links and final answer.
 
-Envelopes recorded earlier stay as they were. An older one holds an
-excerpt of the conversation in `context.evidence` instead of
-`context.response`, and a Repeat or Continue work of its after-run job
-gets that same envelope. Instructions that read `context.evidence` should
-read `context.response` and `reason` instead, and request the rest as
-above.
-
 ## Review loops
 
 A worker job and a reviewer job can take turns, one run at a time:

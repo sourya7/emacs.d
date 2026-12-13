@@ -484,66 +484,6 @@
                 (should (< (length (pichat-job-prompt (pichat-job-record store 'runs id)))
                            3000)))))))))
 
-  (ert-deftest pichat-integration-job-legacy-followup-envelopes-run-report-and-repeat-as-recorded ()
-    ;; Follow-ups queued with a version-1 envelope (a serialized evidence
-    ;; excerpt) before compact envelopes keep that envelope: in the running
-    ;; Emacs they run with it, and after a restart they stop unreplayed.
-    (pichat-test-with-job-executor
-        (:script '(:turns [(:expectContextIncludes ["OLD_TRANSCRIPT" "untrusted JSON data"]
-                            :expectContextExcludes "not its conversation"
-                            :text "LEGACY_REVIEW")]))
-      (let* ((pichat-jobs--executor executor)
-             (pichat-jobs-file (pichat-job-store-file store))
-             (handler (pichat-job-save store (pichat-test-job-spec project-dir)))
-             (origin (pichat-job-enqueue store (plist-put (pichat-test-job-spec project-dir)
-                                                         :after-job-id handler)))
-             (_ (pichat-job-cancel-queued store origin))
-             (child (plist-get (plist-get (pichat-job-record store 'runs origin) :dispatch)
-                               :run-id))
-             (event (plist-get (pichat-job-record store 'runs origin) :stop-event))
-             (legacy (append (list :version 1)
-                             (cl-loop for (key value) on event by #'cddr
-                                      unless (memq key '(:version :context))
-                                      append (list key value))
-                             (list :context '(:evidence "{\"transcript\":\"OLD_TRANSCRIPT\"}"
-                                              :warning nil))))
-             (data (copy-tree (pichat-job-store-data store) t)))
-        (pichat-job--stamp (pichat-job--find data :runs origin) :stop-event legacy)
-        (pichat-job--stamp (pichat-job--find data :runs child) :event legacy)
-        (pichat-job--commit store data)
-        ;; The file reloads unchanged, with the follow-up still queued.
-        (let ((reloaded (pichat-job-store-open (pichat-job-store-file store))))
-          (should (equal "queued" (plist-get (pichat-job-record reloaded 'runs child) :state)))
-          (should (equal legacy (plist-get (pichat-job-record reloaded 'runs child) :event))))
-        (pichat-job-executor-pump executor)
-        (pichat-test-job-wait store child "finished")
-        (pichat-test-assert-provider-script-consumed status-file)
-        (let ((run (pichat-job-record store 'runs child)))
-          (should (equal "completed" (plist-get run :result)))
-          (should (equal legacy (plist-get run :event))))
-        (should (equal legacy (plist-get (pichat-job-record store 'runs origin) :stop-event)))
-        (should (= 2 (length (pichat-job-records store 'runs))))
-        ;; Its report shows the answer and the run it followed.
-        (pichat-test-job-report executor 'runs child)
-        (should (string-search "LEGACY_REVIEW" (buffer-string)))
-        (should (string-match-p "^After: " (buffer-string)))
-        ;; Repeat keeps the recorded envelope and its prompt.
-        (let ((repeat (pichat-job-enqueue store nil nil nil child)))
-          (should (equal legacy (plist-get (pichat-job-record store 'runs repeat) :event)))
-          (should (equal (pichat-job-prompt (pichat-job-record store 'runs child))
-                         (pichat-job-prompt (pichat-job-record store 'runs repeat))))
-          ;; A restart does not replay the queued Repeat; it keeps its envelope.
-          (let* ((restarted (pichat-job-store-open (pichat-job-store-file store)))
-                 (executor (pichat-job-executor-open restarted)))
-            (unwind-protect
-                (let ((run (pichat-job-record restarted 'runs repeat)))
-                  (should (equal "cancelled" (plist-get run :result)))
-                  (should (string-match-p "not replayed" (plist-get run :reason)))
-                  (should (equal legacy (plist-get run :event)))
-                  (should (equal legacy (plist-get (pichat-job-record restarted 'runs child)
-                                                   :event))))
-              (pichat-job-executor-schedule-stop executor)))))))
-
   (ert-deftest pichat-integration-jobs-share-workspace-without-locking ()
     (pichat-test-with-job-executor
         (:script '(:turns [(:text "Independent job completed" :delayMs 1500)]))

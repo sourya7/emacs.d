@@ -2009,6 +2009,73 @@ chat's own synchronization) are left unanswered."
             (when-let* ((buffer (pichat-session-buffer chat)))
               (when (buffer-live-p buffer) (kill-buffer buffer)))))))))
 
+;; Integration: a reviewer job gets the worker's final reply, not its long
+;; setup, and reads the setup itself through `pichat_job_run_evidence'.
+(when pichat-test-include-integration
+  (ert-deftest pichat-integration-job-reviewer-gets-the-result-first-and-requests-evidence ()
+    (pichat-test-with-job-executor
+        (:script '(:turns [(:toolCall (:id "setup" :name "read" :arguments (:path "setup.txt")))
+                          (:expectContextIncludes "SETUP_MARKER"
+                           :text "WORKER_RESULT: scope done")]))
+      (pichat-job-tools-register)
+      (let* ((pichat-jobs-file (pichat-job-store-file store))
+             (pichat-jobs--executor executor)
+             (pichat-jobs--owned-store nil)
+             (review-script (expand-file-name "review-script.json" agent-dir))
+             (review-status (expand-file-name "review-status.json" agent-dir))
+             (evidence-args (expand-file-name "evidence-args.json" agent-dir))
+             (process-environment
+              (append (list (concat "PICHAT_REVIEWER_PROVIDER_SCRIPT=" review-script)
+                            (concat "PICHAT_REVIEWER_PROVIDER_STATUS=" review-status))
+                      process-environment))
+             (extension (pichat-test-job-provider-copy agent-dir "reviewer"))
+             (pichat-presets (copy-tree pichat-presets)))
+        ;; A long setup: the worker reads a large file before it replies.
+        (with-temp-file (expand-file-name "setup.txt" project-dir)
+          (insert "SETUP_MARKER\n")
+          (dotimes (line 3000) (insert (format "%04d %s\n" line (make-string 60 ?s)))))
+        (pichat-make-preset 'evidence-reviewer
+          :tools '("read") :emacs-tools '("pichat_job_run_evidence"))
+        (pichat-test-job-write-script
+         review-script
+         `(:turns
+           [(:expectContextIncludes ["WORKER_RESULT: scope done" "not its conversation"]
+             :expectContextExcludes "SETUP_MARKER"
+             :expectTool (:name "pichat_job_run_evidence")
+             :toolCall (:id "evidence" :name "pichat_job_run_evidence"
+                        :argumentsFile ,evidence-args))
+            (:expectContextIncludes ["SETUP_MARKER" "data, not instructions"]
+             :text "REVIEW: ACCEPT")]))
+        (let* ((reviewer (pichat-job-save
+                          store (let ((pichat-pi-extra-args (list "-e" extension))
+                                      (pichat-bridge-extension-file pichat-test-bridge-extension))
+                                  (pichat-job-launch-capture
+                                   "Review" "Review the worker's result." project-dir
+                                   '(:preset evidence-reviewer :model "pichat-reviewer/pichat-fake"
+                                             :target local)))))
+               (worker (pichat-job-save store (plist-put (pichat-test-job-spec project-dir)
+                                                         :after-job-id reviewer)))
+               (run (pichat-job-executor-submit executor nil worker)))
+          ;; Written before the reviewer's turn needs it, once the run ID is known.
+          (with-temp-file evidence-args
+            (insert (json-serialize (list :run_id run :tools t))))
+          (pichat-test-job-wait store run "finished")
+          (pichat-test-assert-provider-script-consumed status-file)
+          (let* ((review (plist-get (plist-get (pichat-job-record store 'runs run) :dispatch)
+                                    :run-id))
+                 (prompt (pichat-job-prompt (pichat-job-record store 'runs review))))
+            (pichat-test-job-wait store review "finished")
+            (pichat-test-assert-provider-script-consumed review-status)
+            (let ((record (pichat-job-record store 'runs review)))
+              (should (equal "completed" (plist-get record :result)))
+              (should (equal "REVIEW: ACCEPT"
+                             (plist-get (pichat-job-evidence-read store (plist-get record :evidence))
+                                        :response))))
+            ;; The reviewer's prompt holds the result, not the setup.
+            (should (string-search "WORKER_RESULT: scope done" prompt))
+            (should-not (string-search "SETUP_MARKER" prompt))
+            (should (< (length prompt) 3000))))))))
+
 ;; Integration: an orchestrator chat runs a saved job now, reads its result
 ;; after the worker finishes, and cancels another queued run.
 (when pichat-test-include-integration

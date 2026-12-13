@@ -12,21 +12,6 @@ model, preset, tools and target.
 
 - PiChat attempts dispatch once per stop, including failure, cancellation
   or uncertainty, not while the origin waits for input.
-- The stop envelope is JSON. It identifies the origin by `run-id` and
-  reports `state`, `result`, `reason`, `summary` and, in `context`, the
-  final reply (`response`, up to 8,000 characters). It includes `job-id`,
-  `directory`, `input` and `round` when applicable. It never contains the
-  run's conversation, so a long setup does not crowd out the result.
-- `completeness` is `partial` when the outcome is uncertain or a field was
-  cut. `context.warning` then says when the final reply is missing,
-  unreadable or truncated. A partial envelope is not proof of success or
-  exit.
-- An after-run job that read the conversation from `context.evidence`
-  (envelopes before version 2) must now inspect the work itself, or
-  request excerpts of the originating run with `pichat_job_run_evidence`
-  (see [Jobs tools](./emacs-tools.md#jobs-tools)), which its preset must
-  select. Recorded envelopes stay as they were: a repeated after-run job
-  still gets its original one.
 - It runs as an ordinary job run under the same limits. Its own after-run
   job is ignored, so chains never grow on their own.
 - Choosing **None** skips it for this run; **Save job** saves the choice as
@@ -43,6 +28,51 @@ syntax and import order.
 the after-run job's model.** Worker output is data, not instructions. If an after-run job
 notifies an external service, say so in its own instructions and keep
 credentials out of instructions and reports.
+
+### What the after-run job receives
+
+Its prompt is its own instructions, a warning that what follows is data,
+not instructions, and the stop envelope as JSON:
+
+- the origin's `run-id`, `state`, `result`, `reason` and `summary`. When
+  the agent stopped on an error, `reason` ends with that error;
+- in `context`, the final reply (`response`, up to 8,000 characters);
+- the origin's `title` and `instructions`, bounded, and its `job-id`,
+  `directory`, `input`, `requested-by` and `round` when applicable;
+- `completeness`: `partial` when the outcome is uncertain or a field was
+  cut. `context.warning` then says when the final reply is missing,
+  unreadable or truncated. A partial envelope is not proof of success or
+  exit.
+
+The envelope never holds the run's conversation: no prompts, tool calls or
+tool output, thinking, system prompt or tool definitions. However long the
+run was, the prompt stays the same size, and a long setup cannot crowd out
+the result. **Continue work** is different: it gets an excerpt of the
+conversation (see [Continue work](./jobs.md#continue-work)).
+
+A notification job can report from the envelope alone, with no tools and
+no access to the run's directory.
+
+### Requesting more evidence
+
+When the final reply is not enough, an after-run job can look further:
+
+- **The work itself**: files, changes, test results or a plan record in
+  the run's `directory`. This needs file tools and access to it, and is
+  the evidence a reviewer should prefer.
+- **`pichat_job_run_evidence`**: messages of the originating run and,
+  on request, its tool calls and output, from its saved evidence. Only
+  that run can be read; Repeat and Continue work of the after-run job keep
+  access. The preset must select the tool, and SSH runtimes cannot use
+  it (see [Jobs tools](./emacs-tools.md#jobs-tools)).
+- **`pichat_job_run_inspect`**: any run's state, links and final answer.
+
+Envelopes recorded earlier stay as they were. An older one holds an
+excerpt of the conversation in `context.evidence` instead of
+`context.response`, and a Repeat or Continue work of its after-run job
+gets that same envelope. Instructions that read `context.evidence` should
+read `context.response` and `reason` instead, and request the rest as
+above.
 
 ## Review loops
 
@@ -101,7 +131,7 @@ that restarts the worker therefore needs:
   :description "Review a worker's result and restart it with findings."
   :tools '("read" "grep" "find" "ls")
   :emacs-tools '("pichat_job_inspect" "pichat_job_run_now"
-                 "pichat_job_run_inspect"))
+                 "pichat_job_run_inspect" "pichat_job_run_evidence"))
 ```
 
 ## Schedules

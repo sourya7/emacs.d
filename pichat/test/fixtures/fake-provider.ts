@@ -26,6 +26,7 @@ type FakeTurn = {
     cacheWrite?: number;
   };
   expectContextIncludes?: string | string[];
+  expectContextExcludes?: string | string[];
   expectTool?: { name: string; parameters?: Record<string, unknown> };
   expectToolAbsent?: string;
   expectDeclaredTools?: string[];
@@ -139,6 +140,14 @@ function requireExpectedContext(turn: FakeTurn, context: Context) {
     for (const needle of needles) {
       if (!haystack.includes(needle)) {
         throw new Error(`fake provider expected context to include ${JSON.stringify(needle)}`);
+      }
+    }
+  }
+  const excluded = turn.expectContextExcludes;
+  if (excluded) {
+    for (const needle of Array.isArray(excluded) ? excluded : [excluded]) {
+      if (haystack.includes(needle)) {
+        throw new Error(`fake provider expected context to exclude ${JSON.stringify(needle)}`);
       }
     }
   }

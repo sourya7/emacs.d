@@ -297,14 +297,16 @@
   (ert-deftest pichat-integration-job-followup-independent-provider-and-fake-notification ()
     (pichat-test-with-job-executor
         (:script '(:turns [(:text "WORKER_RESULT café ✓")]))
-      (let* ((extension (expand-file-name "review-provider.ts" agent-dir))
-             (review-script (expand-file-name "review-script.json" agent-dir))
+      (let* ((review-script (expand-file-name "review-script.json" agent-dir))
              (review-status (expand-file-name "review-status.json" agent-dir))
              (review-directory (expand-file-name "review/" project-dir))
              (process-environment
-              (append (list (concat "PICHAT_REVIEW_PROVIDER_SCRIPT=" review-script)
-                            (concat "PICHAT_REVIEW_PROVIDER_STATUS=" review-status))
+              (append (list (concat "PICHAT_REVIEWER_PROVIDER_SCRIPT=" review-script)
+                            (concat "PICHAT_REVIEWER_PROVIDER_STATUS=" review-status))
                       process-environment))
+             ;; A second isolated provider uses the same tested fake-provider
+             ;; mechanics, its own script/status and no real model endpoint.
+             (extension (pichat-test-job-provider-copy agent-dir "reviewer"))
              (original-buffer (current-buffer)) (original-window (selected-window))
              (current (pichat-session-make)) (pichat-current-session current)
              received connections
@@ -324,16 +326,6 @@
                              (delete-process connection)))))))
         (unwind-protect
             (progn
-              ;; A second isolated provider uses the same tested fake-provider
-              ;; mechanics, its own script/status and no real model endpoint.
-              (with-temp-file extension
-                (insert-file-contents pichat-test-fake-provider-extension)
-                (goto-char (point-min))
-                (while (search-forward "PICHAT_FAKE_PROVIDER" nil t)
-                  (replace-match "PICHAT_REVIEW_PROVIDER" t t))
-                (goto-char (point-min))
-                (search-forward "const provider = \"pichat-fake\";")
-                (replace-match "const provider = \"pichat-reviewer\";" t t))
               (make-directory review-directory)
               (let* ((url (format "http://127.0.0.1:%d/notify" (process-contact server :service)))
                      (command
@@ -346,9 +338,7 @@
                                                  :expectTool '(:name "bash")
                                                  :toolCall (list :name "bash" :arguments (list :command command)))
                                            '(:text "Notification delivered")))))
-                (with-temp-file review-script
-                  (insert (decode-coding-string
-                           (json-serialize script :null-object nil :false-object :false) 'utf-8)))
+                (pichat-test-job-write-script review-script script)
                 (let* ((handler-spec
                         (let ((pichat-pi-extra-args (list "-e" extension)))
                           (pichat-job-launch-capture
@@ -411,6 +401,148 @@
             (should (equal origin (pichat-job-record store 'runs id)))
             (should (= (length (pichat-job-records store 'runs)) 2))
             (pichat-test-assert-provider-script-consumed status-file))))))
+
+  (ert-deftest pichat-integration-job-notification-without-tools-reports-a-failure-and-its-recovery ()
+    ;; A notification job with no tools in an empty directory reports from
+    ;; the stop envelope alone: first the worker's failure, then the result
+    ;; of the worker's Continue work, which keeps its after-run job.
+    (pichat-test-with-job-executor
+        (:script '(:turns [(:error "Fixture quota exhausted")]))
+      (pichat-test-with-temp-dir notify-directory
+        (let* ((notify-script (expand-file-name "notify-script.json" agent-dir))
+               (notify-status (expand-file-name "notify-status.json" agent-dir))
+               (process-environment
+                (append (list (concat "PICHAT_NOTIFIER_PROVIDER_SCRIPT=" notify-script)
+                              (concat "PICHAT_NOTIFIER_PROVIDER_STATUS=" notify-status))
+                        process-environment))
+               (extension (pichat-test-job-provider-copy agent-dir "notifier"))
+               (pichat-presets (copy-tree pichat-presets))
+               (followup (lambda (id) (plist-get (plist-get (pichat-job-record store 'runs id)
+                                                            :dispatch)
+                                                 :run-id)))
+               (notify (lambda (expected reply)
+                         (pichat-test-job-write-script
+                          notify-script
+                          (list :turns (vector (list :expectContextIncludes expected
+                                                     :expectDeclaredTools []
+                                                     :text reply)))))))
+          (pichat-make-preset 'notifier :tools nil)
+          (let* ((notifier (pichat-job-save
+                            store (let ((pichat-pi-extra-args (list "-e" extension)))
+                                    (pichat-job-launch-capture
+                                     "Notify" "Report the worker's outcome in one line."
+                                     notify-directory
+                                     '(:preset notifier :model "pichat-notifier/pichat-fake"
+                                               :target local)))))
+                 (worker (pichat-job-save store (plist-put (pichat-test-job-spec project-dir "read")
+                                                           :after-job-id notifier)))
+                 (_ (funcall notify ["Agent stopped abnormally" "Fixture quota exhausted"
+                                     "not its conversation"]
+                             "NOTIFY: worker stopped: Fixture quota exhausted"))
+                 (failed (pichat-job-executor-submit executor nil worker))
+                 (runtime (pichat-job-execution-session
+                           (gethash failed (pichat-job-executor-contexts executor))))
+                 (first-notice (progn (pichat-test-job-wait store failed "uncertain")
+                                      (funcall followup failed))))
+            (pichat-test-job-wait store first-notice "finished")
+            (pichat-test-assert-provider-script-consumed notify-status)
+            (let ((run (pichat-job-record store 'runs first-notice)))
+              (should (equal "completed" (plist-get run :result)))
+              (should (equal "NOTIFY: worker stopped: Fixture quota exhausted"
+                             (plist-get (pichat-job-evidence-read store (plist-get run :evidence))
+                                        :response)))
+              (should (equal "uncertain" (plist-get (plist-get run :event) :state)))
+              (should (equal "partial" (plist-get (plist-get run :event) :completeness))))
+            ;; Continue work after inspection: the recovery prompt keeps the
+            ;; conversation excerpt, and the continued run notifies again.
+            (pichat-rpc-stop runtime)
+            (pichat-job-executor-resolve executor failed "Fixture inspected: no tool calls")
+            (pichat-test-job-write-script
+             script-file '(:turns [(:expectContextIncludes ["Fixture quota exhausted" "untrusted JSON"]
+                                    :text "WORKER_RESULT: recovered")]))
+            (funcall notify ["WORKER_RESULT: recovered"]
+                     "NOTIFY: worker completed")
+            (let* ((continued (pichat-job-executor-submit executor nil nil nil failed))
+                   (second-notice (progn (pichat-test-job-wait store continued "finished")
+                                         (funcall followup continued)))
+                   (event (plist-get (pichat-job-record store 'runs second-notice) :event)))
+              (should (equal "completed" (plist-get (pichat-job-record store 'runs continued) :result)))
+              (pichat-test-assert-provider-script-consumed status-file)
+              (pichat-test-job-wait store second-notice "finished")
+              (pichat-test-assert-provider-script-consumed notify-status)
+              (should (equal "completed" (plist-get (pichat-job-record store 'runs second-notice)
+                                                    :result)))
+              (should (equal continued (plist-get event :run-id)))
+              (should (equal "captured" (plist-get event :completeness)))
+              (should (= 1 (plist-get event :round)))
+              (should (equal (list failed first-notice continued second-notice)
+                             (mapcar (lambda (run) (plist-get run :id))
+                                     (plist-get (pichat-job-chain store second-notice)
+                                                :members))))
+              ;; Both notifications got the compact envelope, not the conversation.
+              (dolist (id (list first-notice second-notice))
+                (should (< (length (pichat-job-prompt (pichat-job-record store 'runs id)))
+                           3000)))))))))
+
+  (ert-deftest pichat-integration-job-legacy-followup-envelopes-run-report-and-repeat-as-recorded ()
+    ;; Follow-ups queued with a version-1 envelope (a serialized evidence
+    ;; excerpt) before compact envelopes keep that envelope: in the running
+    ;; Emacs they run with it, and after a restart they stop unreplayed.
+    (pichat-test-with-job-executor
+        (:script '(:turns [(:expectContextIncludes ["OLD_TRANSCRIPT" "untrusted JSON data"]
+                            :expectContextExcludes "not its conversation"
+                            :text "LEGACY_REVIEW")]))
+      (let* ((pichat-jobs--executor executor)
+             (pichat-jobs-file (pichat-job-store-file store))
+             (handler (pichat-job-save store (pichat-test-job-spec project-dir)))
+             (origin (pichat-job-enqueue store (plist-put (pichat-test-job-spec project-dir)
+                                                         :after-job-id handler)))
+             (_ (pichat-job-cancel-queued store origin))
+             (child (plist-get (plist-get (pichat-job-record store 'runs origin) :dispatch)
+                               :run-id))
+             (event (plist-get (pichat-job-record store 'runs origin) :stop-event))
+             (legacy (append (list :version 1)
+                             (cl-loop for (key value) on event by #'cddr
+                                      unless (memq key '(:version :context))
+                                      append (list key value))
+                             (list :context '(:evidence "{\"transcript\":\"OLD_TRANSCRIPT\"}"
+                                              :warning nil))))
+             (data (copy-tree (pichat-job-store-data store) t)))
+        (pichat-job--stamp (pichat-job--find data :runs origin) :stop-event legacy)
+        (pichat-job--stamp (pichat-job--find data :runs child) :event legacy)
+        (pichat-job--commit store data)
+        ;; The file reloads unchanged, with the follow-up still queued.
+        (let ((reloaded (pichat-job-store-open (pichat-job-store-file store))))
+          (should (equal "queued" (plist-get (pichat-job-record reloaded 'runs child) :state)))
+          (should (equal legacy (plist-get (pichat-job-record reloaded 'runs child) :event))))
+        (pichat-job-executor-pump executor)
+        (pichat-test-job-wait store child "finished")
+        (pichat-test-assert-provider-script-consumed status-file)
+        (let ((run (pichat-job-record store 'runs child)))
+          (should (equal "completed" (plist-get run :result)))
+          (should (equal legacy (plist-get run :event))))
+        (should (equal legacy (plist-get (pichat-job-record store 'runs origin) :stop-event)))
+        (should (= 2 (length (pichat-job-records store 'runs))))
+        ;; Its report shows the answer and the run it followed.
+        (pichat-test-job-report executor 'runs child)
+        (should (string-search "LEGACY_REVIEW" (buffer-string)))
+        (should (string-match-p "^After: " (buffer-string)))
+        ;; Repeat keeps the recorded envelope and its prompt.
+        (let ((repeat (pichat-job-enqueue store nil nil nil child)))
+          (should (equal legacy (plist-get (pichat-job-record store 'runs repeat) :event)))
+          (should (equal (pichat-job-prompt (pichat-job-record store 'runs child))
+                         (pichat-job-prompt (pichat-job-record store 'runs repeat))))
+          ;; A restart does not replay the queued Repeat; it keeps its envelope.
+          (let* ((restarted (pichat-job-store-open (pichat-job-store-file store)))
+                 (executor (pichat-job-executor-open restarted)))
+            (unwind-protect
+                (let ((run (pichat-job-record restarted 'runs repeat)))
+                  (should (equal "cancelled" (plist-get run :result)))
+                  (should (string-match-p "not replayed" (plist-get run :reason)))
+                  (should (equal legacy (plist-get run :event)))
+                  (should (equal legacy (plist-get (pichat-job-record restarted 'runs child)
+                                                   :event))))
+              (pichat-job-executor-schedule-stop executor)))))))
 
   (ert-deftest pichat-integration-jobs-share-workspace-without-locking ()
     (pichat-test-with-job-executor

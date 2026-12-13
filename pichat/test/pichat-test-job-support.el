@@ -160,6 +160,29 @@ until BODY submits work.  Fixture teardown retires handlers before stopping."
             (vector (list :key directory :access access))))
     spec))
 
+(defun pichat-test-job-provider-copy (directory key)
+  "Write a second fake provider named \"pichat-KEY\" into DIRECTORY; return its file.
+Its script and status files come from the environment variables
+PICHAT_KEY_PROVIDER_SCRIPT and PICHAT_KEY_PROVIDER_STATUS, KEY upcased, so a
+run with model \"pichat-KEY/pichat-fake\" follows its own script beside the
+fixture's provider."
+  (let ((file (expand-file-name (format "%s-provider.ts" key) directory)))
+    (with-temp-file file
+      (insert-file-contents pichat-test-fake-provider-extension)
+      (goto-char (point-min))
+      (while (search-forward "PICHAT_FAKE_PROVIDER" nil t)
+        (replace-match (format "PICHAT_%s_PROVIDER" (upcase key)) t t))
+      (goto-char (point-min))
+      (search-forward "const provider = \"pichat-fake\";")
+      (replace-match (format "const provider = \"pichat-%s\";" key) t t))
+    file))
+
+(defun pichat-test-job-write-script (file script)
+  "Write fake provider SCRIPT, a plist, to FILE as JSON."
+  (with-temp-file file
+    (insert (decode-coding-string
+             (json-serialize script :null-object nil :false-object :false) 'utf-8))))
+
 (defun pichat-test-job-composer-spec (scope)
   "Capture SCOPE's staged work through the ordinary submission boundary."
   (with-current-buffer (pichat-job--composer-origin scope)

@@ -751,7 +751,18 @@ tool result.  Return the run ID and its attempt token as a cons."
           ;; Repeat of the follow-up keeps its legacy envelope.
           (pichat-job-cancel-queued reopened child)
           (let ((repeat (pichat-job-enqueue reopened nil nil nil child)))
-            (should (equal legacy (plist-get (pichat-job-record reopened 'runs repeat) :event)))))))))
+            (should (equal legacy (plist-get (pichat-job-record reopened 'runs repeat) :event)))
+            (pichat-job-cancel-queued reopened repeat))
+          ;; Continue work of it too: its recovery prompt still holds the legacy
+          ;; envelope, after the continuation guidance.
+          (let* ((continued (pichat-job-enqueue reopened nil nil nil nil child "Give the verdict"))
+                 (prompt (pichat-job-prompt (pichat-job-record reopened 'runs continued))))
+            (should (equal legacy (plist-get (pichat-job-record reopened 'runs continued) :event)))
+            (should (string-prefix-p "Continue the previous job's originally authorized work only."
+                                     prompt))
+            (should (string-match-p "OLD" prompt))
+            (should (string-match-p "Give the verdict" prompt))
+            (should-not (string-match-p "final reply, not its conversation" prompt))))))))
 
 (ert-deftest pichat-job-delete-preserves-history-and-rejects-unfinished-runs ()
   (pichat-test-job--with-store

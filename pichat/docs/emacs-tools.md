@@ -87,14 +87,15 @@ and run, follow and cancel job runs. It cannot create or edit jobs.
 `pichat_job_schedule`, `pichat_job_run_now` and `pichat_job_run_cancel` ask
 approval; their prompts name the job, target and directory.
 
-| Tool                     | Does                                  |
-|--------------------------|---------------------------------------|
-| `pichat_jobs_list`       | list jobs with timing and recent runs |
-| `pichat_job_inspect`     | describe one job                      |
-| `pichat_job_schedule`    | set, remove or enable timing          |
-| `pichat_job_run_now`     | start a run, like **Run job**         |
-| `pichat_job_run_inspect` | a run's state, links and answer       |
-| `pichat_job_run_cancel`  | cancel a queued or running run        |
+| Tool                      | Does                                    |
+|---------------------------|-----------------------------------------|
+| `pichat_jobs_list`        | list jobs with timing and recent runs   |
+| `pichat_job_inspect`      | describe one job                        |
+| `pichat_job_schedule`     | set, remove or enable timing            |
+| `pichat_job_run_now`      | start a run, like **Run job**           |
+| `pichat_job_run_inspect`  | a run's state, links and answer         |
+| `pichat_job_run_evidence` | excerpts of the originating run's work  |
+| `pichat_job_run_cancel`   | cancel a queued or running run          |
 
 - `pichat_job_schedule` takes `kind` `once` or `interval` with `start` (and
   `interval_seconds` of at least 60), `none` to remove timing, or only
@@ -122,6 +123,18 @@ approval; their prompts name the job, target and directory.
   `runtime_id`, while retained, works with `pichat_chat_read`. `after_run`
   is the after-run job's run that this run's stop started, so a caller
   never has to guess it from that job's latest run.
+- `pichat_job_run_evidence` works only in an after-run job's run, and only
+  for the run whose stop started it (its envelope's `run-id`); Repeat and
+  Continue work keep that access. It reads that run's saved evidence:
+  `part` `messages` returns its newest user and assistant messages, which
+  `before`, `role`, `match` and `tools` (tool arguments and output) select;
+  `part` `reply` returns the whole final reply in parts. Every field is
+  bounded and cut text is flagged. A message lists at most 8 tool calls,
+  the rest counted in `tool_calls_omitted`, and a read stops at 16,000
+  characters of text and tool calls, names included
+  (`size_limit_reached`; `next_before` continues). Thinking, system messages and tool
+  definitions are never returned, and missing evidence is an error, not an
+  empty conversation.
 - Cancelling a run whose prompt was sent leaves it uncertain, holding its
   slot until you release it in Jobs. A run cannot cancel itself.
 - Using the tools starts Jobs if needed, which also activates your enabled

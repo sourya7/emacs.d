@@ -22,9 +22,11 @@ model, preset, tools and target.
   unreadable or truncated. A partial envelope is not proof of success or
   exit.
 - An after-run job that read the conversation from `context.evidence`
-  (envelopes before version 2) must now inspect the work itself, or the
-  run with `pichat_job_run_inspect`. Recorded envelopes stay as they were:
-  a repeated after-run job still gets its original one.
+  (envelopes before version 2) must now inspect the work itself, or
+  request excerpts of the originating run with `pichat_job_run_evidence`
+  (see [Jobs tools](./emacs-tools.md#jobs-tools)), which its preset must
+  select. Recorded envelopes stay as they were: a repeated after-run job
+  still gets its original one.
 - It runs as an ordinary job run under the same limits. Its own after-run
   job is ignored, so chains never grow on their own.
 - Choosing **None** skips it for this run; **Save job** saves the choice as

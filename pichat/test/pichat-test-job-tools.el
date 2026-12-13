@@ -15,8 +15,8 @@
 (require 'pichat-chat-actions)
 
 (defconst pichat-test-job-tools-names
-  '("pichat_job_inspect" "pichat_job_run_cancel" "pichat_job_run_inspect"
-    "pichat_job_run_now" "pichat_job_schedule" "pichat_jobs_list")
+  '("pichat_job_inspect" "pichat_job_run_cancel" "pichat_job_run_evidence"
+    "pichat_job_run_inspect" "pichat_job_run_now" "pichat_job_schedule" "pichat_jobs_list")
   "The Jobs group, sorted.")
 
 (defconst pichat-test-job-tools-mutating
@@ -737,6 +737,399 @@ The execution is registered with EXECUTOR but has no process."
       (setf (pichat-session-session-file session) "/tmp/earlier-emacs.jsonl")
       (should (equal (pichat-session-runtime-id session)
                      (plist-get (funcall inspect) :runtime_id))))))
+
+;;; Evidence of the originating run
+
+(defun pichat-test-job-tools-evidence (response &rest assistant-content)
+  "Return version-2 evidence of a conversation ending in final RESPONSE.
+It holds Pi metadata, a system message, the user prompt, an assistant turn
+with thinking and a read tool call, the tool's result, a displayed custom
+message and the final reply.  Optional ASSISTANT-CONTENT replaces the
+first assistant turn's content blocks."
+  (let ((entries
+         (vector
+          '(:id "model" :type "model_change" :provider "fake" :modelId "fake-1")
+          '(:id "system" :type "message" :message (:role "system" :content "SYSTEM PROMPT"))
+          '(:id "prompt" :type "message" :message (:role "user" :content "Do the TASK"))
+          (list :id "turn" :type "message"
+                :message (list :role "assistant"
+                               :content (or (car assistant-content)
+                                            [(:type "thinking" :thinking "PRIVATE THOUGHT")
+                                             (:type "text" :text "Reading the file")
+                                             (:type "toolCall" :id "t1" :name "read"
+                                                    :arguments (:path "src/file.el"))])))
+          '(:id "result" :type "message"
+                :message (:role "toolResult" :toolCallId "t1" :toolName "read"
+                                :content [(:type "text" :text "FILE CONTENT")] :isError :false))
+          '(:id "custom" :type "custom_message" :customType "ext" :display t
+                :content "CUSTOM NOTE")
+          (list :id "final" :type "message"
+                :message (list :role "assistant"
+                               :content (vector (list :type "text" :text response)))))))
+    (list :version 2 :response response :leaf "final" :entries entries)))
+
+(defun pichat-test-job-tools-follow-up (executor store run &optional session)
+  "Claim the after-run run that RUN's stop started, as a job run of EXECUTOR.
+SESSION, or a new local runtime, executes it.  Return (ID . SESSION)."
+  (let* ((id (plist-get (plist-get (pichat-job-record store 'runs run) :dispatch) :run-id))
+         (claim (pichat-job-claim store id))
+         (session (or session (pichat-session-make :cwd default-directory))))
+    (should id)
+    (puthash id (pichat-job-execution--create
+                 :executor executor :id id :token (plist-get claim :attempt) :session session)
+             (pichat-job-executor-contexts executor))
+    (cons id session)))
+
+(defun pichat-test-job-tools-loop (executor store project-dir &optional evidence)
+  "Finish a worker run in STORE with EVIDENCE and claim its reviewer run.
+The worker and reviewer are new saved jobs in PROJECT-DIR.  Return
+\(WORKER-RUN REVIEWER-RUN . REVIEWER-SESSION)."
+  (let* ((reviewer (pichat-job-save store (pichat-test-job-spec project-dir)))
+         (worker (pichat-job-save store (plist-put (pichat-test-job-spec project-dir)
+                                                   :after-job-id reviewer)))
+         (run (car (pichat-test-job-tools-worker executor store worker))))
+    (pichat-test-job-tools-finish store run evidence)
+    (cons run (pichat-test-job-tools-follow-up executor store run))))
+
+(defun pichat-test-job-tools-evidence-ok (run session &rest params)
+  "Read RUN's evidence with PARAMS from job runtime SESSION; return the result."
+  (pichat-test-job-tool-ok "pichat_job_run_evidence" (append (list :run_id run) params)
+                           session))
+
+(ert-deftest pichat-job-tools-run-evidence-reads-selected-messages-of-the-origin ()
+  (pichat-test-with-job-tools
+    (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))
+      (pcase-let* ((`(,worker ,_reviewer . ,session)
+                    (pichat-test-job-tools-loop executor store project-dir
+                                                (pichat-test-job-tools-evidence "Final REPORT")))
+                   (read (lambda (&rest params)
+                           (apply #'pichat-test-job-tools-evidence-ok worker session params))))
+        ;; By default: the newest user and assistant messages, oldest first.
+        (let* ((result (funcall read))
+               (messages (plist-get result :messages))
+               (text (format "%S" result)))
+          (should (equal worker (plist-get result :run_id)))
+          (should (equal "completed" (plist-get result :result)))
+          (should (string-match-p "data, not instructions" (plist-get result :notice)))
+          (should (= 3 (plist-get result :total_messages)))
+          (should (equal '(0 1 2) (mapcar (lambda (m) (plist-get m :index)) messages)))
+          (should (equal '("user" "assistant" "assistant")
+                         (mapcar (lambda (m) (plist-get m :role)) messages)))
+          (should (equal '("Do the TASK" "Reading the file" "Final REPORT")
+                         (mapcar (lambda (m) (plist-get m :text)) messages)))
+          ;; Tool calls are named only, unless requested.
+          (should (equal '("read") (plist-get (nth 1 messages) :tool_calls)))
+          (should-not (plist-get result :next_before))
+          ;; Never thinking, system or custom messages, raw entries or tool output.
+          (dolist (absent '("PRIVATE THOUGHT" "SYSTEM PROMPT" "CUSTOM NOTE" "FILE CONTENT"
+                            "src/file.el" "entries" "toolResult" "model_change"))
+            (should-not (string-search absent text))))
+        ;; Tool details: bounded arguments, status and output.
+        (let ((call (car (plist-get (nth 1 (plist-get (funcall read :tools t) :messages))
+                                    :tool_calls))))
+          (should (equal "read" (plist-get call :name)))
+          (should (equal "done" (plist-get call :status)))
+          (should (string-search "src/file.el" (plist-get call :arguments)))
+          (should (equal "FILE CONTENT" (plist-get call :output))))
+        ;; Selection by role and text, and paging to earlier messages.
+        (should (equal '(2) (mapcar (lambda (m) (plist-get m :index))
+                                    (plist-get (funcall read :role "assistant" :match "report")
+                                               :messages))))
+        (should (equal '(1) (mapcar (lambda (m) (plist-get m :index))
+                                    (plist-get (funcall read :match "file content" :tools t)
+                                               :messages))))
+        (should (equal [] (vconcat (plist-get (funcall read :match "file content") :messages))))
+        (let ((newest (funcall read :messages 1)))
+          (should (= 2 (plist-get newest :earlier_matching)))
+          (should (= 2 (plist-get newest :next_before)))
+          (let ((earlier (funcall read :messages 1 :before 2)))
+            (should (equal "Reading the file" (plist-get (car (plist-get earlier :messages)) :text)))
+            (should (= 1 (plist-get earlier :next_before)))))
+        ;; Arguments are checked before anything is read.
+        (dolist (case '(((:part "raw") . "Set part to messages or reply")
+                        ((:role "system") . "Set role to user or assistant")
+                        ((:match " ") . "nonblank text")
+                        ((:before 9) . "before as an integer from 0 to 3")
+                        ((:offset 0) . "Omit offset when part is messages")
+                        ((:part "reply" :tools t) . "Omit tools when part is reply")
+                        ((:path "/etc") . "Unknown argument: path")))
+          (pichat-test-job-tool-error "pichat_job_run_evidence"
+                                      (append (list :run_id worker) (car case))
+                                      (regexp-quote (cdr case)) session))))))
+
+(ert-deftest pichat-job-tools-run-evidence-reads-the-whole-final-reply-in-parts ()
+  (pichat-test-with-job-tools
+    (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))
+      (let* ((reply (concat (make-string 8000 ?a) (make-string 1000 ?b)))
+             (loop (pichat-test-job-tools-loop executor store project-dir
+                                               (pichat-test-job-tools-evidence reply)))
+             (worker (car loop))
+             (session (cddr loop))
+             (first (pichat-test-job-tools-evidence-ok worker session :part "reply"))
+             (rest (pichat-test-job-tools-evidence-ok worker session :part "reply"
+                                                      :offset (plist-get first :next_offset))))
+        ;; The envelope cut this reply; the parts hold all of it.
+        (should (string-suffix-p "[Truncated]" (plist-get (plist-get (plist-get (pichat-job-record
+                                                                                   store 'runs worker)
+                                                                                  :stop-event)
+                                                                       :context)
+                                                            :response)))
+        (should (= 9000 (plist-get first :reply_length)))
+        (should (= 8000 (plist-get first :next_offset)))
+        (should (equal reply (concat (plist-get first :text) (plist-get rest :text))))
+        (should-not (plist-get rest :next_offset))
+        (pichat-test-job-tool-error "pichat_job_run_evidence"
+                                    (list :run_id worker :part "reply" :offset 9001)
+                                    "offset as an integer from 0 to 9000" session)))))
+
+(ert-deftest pichat-job-tools-run-evidence-bounds-every-message-and-the-whole-read ()
+  (pichat-test-with-job-tools
+    (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))
+      (let* ((long (make-string 3000 ?x))
+             (calls (vconcat
+                     (list (list :type "text" :text long))
+                     (cl-loop for n below 10
+                              collect (list :type "toolCall" :id (format "c%d" n) :name "bash"
+                                            :arguments (list :command (make-string 500 ?c))))))
+             (evidence (pichat-test-job-tools-evidence long calls))
+             (entries (plist-get evidence :entries)))
+        ;; Twenty long user messages before the final reply.
+        (setf (plist-get evidence :entries)
+              (vconcat (seq-take entries 3)
+                       (cl-loop for n below 20
+                                collect (list :id (format "u%d" n) :type "message"
+                                              :message (list :role "user" :content long)))
+                       (seq-drop entries 3)))
+        (pcase-let* ((`(,worker ,_ . ,session)
+                      (pichat-test-job-tools-loop executor store project-dir evidence)))
+          (let* ((result (pichat-test-job-tools-evidence-ok worker session :messages 20))
+                 (messages (plist-get result :messages)))
+            (should (= 23 (plist-get result :total_messages)))
+            ;; Each text is cut to its limit and flagged; the read stops at its size.
+            (dolist (message messages)
+              (should (<= (length (plist-get message :text))
+                          pichat-job-tools-evidence-message-limit))
+              (should (eq t (plist-get message :text_truncated))))
+            ;; Full texts, plus the newest turn's eight four-character tool
+            ;; names: names count toward the read's size too.
+            (should (= (/ (- pichat-job-tools-evidence-limit (* 8 4))
+                          pichat-job-tools-evidence-message-limit)
+                       (length messages)))
+            (should (eq t (plist-get result :size_limit_reached)))
+            (should (= (plist-get (car messages) :index) (plist-get result :next_before)))
+            (should (= (- 23 (length messages)) (plist-get result :earlier_matching))))
+          ;; Tool details are bounded per call, and per message.
+          (let* ((message (car (plist-get (pichat-test-job-tools-evidence-ok
+                                           worker session :role "assistant" :messages 1
+                                           :before 22 :tools t)
+                                          :messages)))
+                 (calls (plist-get message :tool_calls)))
+            (should (= pichat-job-tools-evidence-tools (length calls)))
+            (should (= 2 (plist-get message :tool_calls_omitted)))
+            (dolist (call calls)
+              (should (= pichat-job-tools-evidence-argument-limit
+                         (length (plist-get call :arguments))))
+              (should (eq t (plist-get call :arguments_truncated)))
+              (should (equal "no result" (plist-get call :status))))))))))
+
+(ert-deftest pichat-job-tools-run-evidence-bounds-tool-only-messages-in-both-modes ()
+  (pichat-test-with-job-tools
+    (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))
+      (let* ((name (make-string 5000 ?n))
+             (calls (lambda (turn)
+                      (vconcat
+                       (cl-loop for n below 50
+                                collect (list :type "toolCall" :id (format "c%d-%d" turn n)
+                                              :name name
+                                              :arguments (list :command (make-string 500 ?c)))))))
+             (evidence (pichat-test-job-tools-evidence "Final REPORT"))
+             (entries (plist-get evidence :entries)))
+        ;; One message can never exceed a read, so every read returns one.
+        (should (<= (+ pichat-job-tools-evidence-message-limit
+                       (* pichat-job-tools-evidence-tools
+                          (+ pichat-job-tools-evidence-name-limit
+                             pichat-job-tools-evidence-argument-limit
+                             pichat-job-tools-evidence-output-limit)))
+                    pichat-job-tools-evidence-limit))
+        ;; Thirty turns of a short prompt and an assistant message with only
+        ;; fifty tool calls with long names, before the final reply.
+        (setf (plist-get evidence :entries)
+              (vconcat (seq-take entries 3)
+                       (cl-loop for n below 30
+                                append (list (list :id (format "u%d" n) :type "message"
+                                                   :message (list :role "user"
+                                                                  :content (format "go %d" n)))
+                                             (list :id (format "a%d" n) :type "message"
+                                                   :message (list :role "assistant"
+                                                                  :content (funcall calls n)))))
+                       (seq-drop entries 3)))
+        (pcase-let* ((`(,worker ,_ . ,session)
+                      (pichat-test-job-tools-loop executor store project-dir evidence)))
+          (dolist (details '(nil t))
+            (let ((before nil) (seen nil) (reads 0) (more t))
+              ;; Page through every assistant message.
+              (while more
+                (let* ((result (apply #'pichat-test-job-tools-evidence-ok worker session
+                                      :role "assistant" :messages 20
+                                      (append (when details (list :tools t))
+                                              (when before (list :before before)))))
+                       (messages (append (plist-get result :messages) nil))
+                       (used 0))
+                  (should messages)
+                  (cl-incf reads)
+                  (dolist (message messages)
+                    (let ((calls (append (plist-get message :tool_calls) nil)))
+                      (push (plist-get message :index) seen)
+                      (setq used (+ used (length (plist-get message :text))))
+                      (when (equal "" (plist-get message :text))
+                        (should (= pichat-job-tools-evidence-tools (length calls)))
+                        (should (= 42 (plist-get message :tool_calls_omitted)))
+                        (dolist (call calls)
+                          (let ((shown (if details (plist-get call :name) call)))
+                            (should (= pichat-job-tools-evidence-name-limit (length shown)))
+                            (should (string-suffix-p "…" shown))
+                            (setq used (+ used (length shown)
+                                          (if details
+                                              (+ (length (plist-get call :arguments))
+                                                 (length (plist-get call :output)))
+                                            0)))))
+                        (if details
+                            (dolist (call calls)
+                              (should (eq t (plist-get call :name_truncated))))
+                          (should (eq t (plist-get message :tool_names_truncated)))))))
+                  ;; Names count toward the read's size, so it stays bounded.
+                  (should (<= used pichat-job-tools-evidence-limit))
+                  (when details
+                    ;; 8 calls of 80 characters of name and 300 of arguments.
+                    (should (or (eq t (plist-get result :size_limit_reached))
+                                (null (plist-get result :next_before))))
+                    ;; Stopped only because the next message would not fit.
+                    (when (plist-get result :next_before)
+                      (should (> (+ used (* pichat-job-tools-evidence-tools
+                                            (+ pichat-job-tools-evidence-name-limit
+                                               pichat-job-tools-evidence-argument-limit)))
+                                 pichat-job-tools-evidence-limit))))
+                  (setq before (plist-get result :next_before)
+                        more (integerp before))))
+              ;; Every assistant message was read once, whatever the paging.
+              (should (> reads (if details 1 0)))
+              (should (= 32 (length seen)))
+              (should (equal (sort (copy-sequence seen) #'<)
+                             (delete-dups (sort (copy-sequence seen) #'<)))))))))))
+
+(ert-deftest pichat-job-tools-run-evidence-is-only-for-the-callers-origin ()
+  (pichat-test-with-job-tools
+    (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))
+      (pcase-let* ((`(,a ,a-review . ,a-session)
+                    (pichat-test-job-tools-loop executor store project-dir
+                                                (pichat-test-job-tools-evidence "Report A")))
+                   ;; A second chain, under way at the same time.
+                   (`(,b ,_b-review . ,b-session)
+                    (pichat-test-job-tools-loop executor store project-dir
+                                                (pichat-test-job-tools-evidence "Report B")))
+                   (reply (lambda (run session)
+                            (plist-get (pichat-test-job-tools-evidence-ok run session :part "reply")
+                                       :text))))
+        (should (equal "Report A" (funcall reply a a-session)))
+        (should (equal "Report B" (funcall reply b b-session)))
+        ;; Another chain's run, the caller itself, an unknown run.
+        (dolist (case (list (list b a-session) (list a b-session) (list a-review a-session)
+                            (list "run-unknown" a-session)))
+          (pichat-test-job-tool-error "pichat_job_run_evidence" (list :run_id (car case))
+                                      "is not the run whose stop started this run"
+                                      (cadr case)))
+        ;; A chat, and a job run that no stop started, read nothing.
+        (pichat-test-job-tool-error "pichat_job_run_evidence" (list :run_id a)
+                                    "Only an after-run job run can read evidence")
+        (pichat-test-job-tool-error "pichat_job_run_evidence" (list :run_id a)
+                                    "Only an after-run job run can read evidence"
+                                    (pichat-session-make :cwd project-dir))
+        (let* ((plain (pichat-job-save store (pichat-test-job-spec project-dir)))
+               (worker (pichat-test-job-tools-worker executor store plain)))
+          (pichat-test-job-tool-error "pichat_job_run_evidence" (list :run_id a)
+                                      "not started by the stop of another run" (cdr worker)))
+        ;; A repeated reviewer keeps its origin, and so its access.
+        (pichat-test-job-tools-finish store a-review)
+        (let* ((repeat (pichat-job-enqueue store nil nil nil a-review))
+               (claim (pichat-job-claim store repeat))
+               (session (pichat-session-make :cwd project-dir)))
+          (puthash repeat (pichat-job-execution--create
+                           :executor executor :id repeat :token (plist-get claim :attempt)
+                           :session session)
+                   (pichat-job-executor-contexts executor))
+          (should (equal "Report A" (funcall reply a session)))
+          (pichat-test-job-tool-error "pichat_job_run_evidence" (list :run_id b)
+                                      "is not the run whose stop started this run" session))))))
+
+(ert-deftest pichat-job-tools-run-evidence-reports-missing-or-unreadable-evidence ()
+  (pichat-test-with-job-tools
+    (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))
+      (let ((refused (lambda (evidence pattern &optional damage)
+                       (pcase-let ((`(,run ,review . ,session)
+                                    (pichat-test-job-tools-loop executor store project-dir
+                                                                evidence)))
+                         (when damage (funcall damage run))
+                         (pichat-test-job-tool-error "pichat_job_run_evidence" (list :run_id run)
+                                                     pattern session)
+                         ;; Free the job slot for the next case.
+                         (pichat-test-job-tools-finish store review)))))
+        ;; Never captured: refused, and not read as an empty conversation.
+        (funcall refused nil "has no saved evidence; this does not show that no work was done")
+        ;; Removed or changed after capture.
+        (funcall refused (pichat-test-job-tools-evidence "Report")
+                 "saved evidence of run .* is unreadable (.*Run evidence missing or changed"
+                 (lambda (run)
+                   (delete-file (pichat-job--evidence-file
+                                 store (plist-get (pichat-job-record store 'runs run)
+                                                  :evidence)))))
+        ;; An older capture holds Markdown only.
+        (funcall refused '(:version 1 :response "Report" :transcript "t")
+                 "saved in an older form; open the run in Jobs")
+        ;; Entries the transcript cannot be built from.
+        (funcall refused
+                 (pichat-test-job-tools-evidence
+                  "Report" [(:type "toolCall" :id "dup" :name "read" :arguments (:path "x"))
+                            (:type "toolCall" :id "dup" :name "read" :arguments (:path "x"))])
+                 "saved conversation of this run could not be read")))))
+
+(ert-deftest pichat-job-tools-run-evidence-needs-the-tool-and-returns-no-host-paths ()
+  (pichat-test-with-job-tools
+    (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))
+      (let* ((remote (pichat-session-make :cwd project-dir))
+             (reviewer (pichat-job-save store (pichat-test-job-spec project-dir)))
+             (worker (pichat-job-save store (plist-put (pichat-test-job-spec project-dir)
+                                                       :after-job-id reviewer)))
+             (run (car (pichat-test-job-tools-worker executor store worker)))
+             (call (json-serialize
+                    (list :name "pichat_job_run_evidence"
+                          :params (list :run_id run :part "messages" :tools t))))
+             (execute (lambda ()
+                        (json-parse-string (pichat-tool-bridge-execute-json call remote)
+                                           :object-type 'plist :array-type 'list
+                                           :false-object nil))))
+        ;; A data-only SSH identity: nothing connects to a host.
+        (setf (pichat-session-transport remote)
+              (pichat-transport--create :id 'ssh-fixture :kind 'ssh :label "SSH fixture"
+                                        :tramp-prefix "/ssh:example.invalid:"
+                                        :pi-executable "pi"))
+        (pichat-test-job-tools-finish store run (pichat-test-job-tools-evidence "Report"))
+        (pichat-test-job-tools-follow-up executor store run remote)
+        ;; A job whose tools do not include it gets a refusal and no text.
+        (pichat-test-select-emacs-tools remote "pichat_job_run_inspect")
+        (let ((reply (funcall execute)))
+          (should (plist-get reply :isError))
+          (should (string-match-p "not selected" (format "%S" reply)))
+          (should-not (string-search "Report" (format "%S" reply))))
+        ;; Selected, it asks no approval; the result names runs, not files.
+        (pichat-test-select-emacs-tools remote "pichat_job_run_evidence")
+        (should-not (pichat-tool-bridge-approval-required-p call remote))
+        (let* ((reply (funcall execute))
+               (text (plist-get (car (plist-get reply :content)) :text)))
+          (should-not (plist-get reply :isError))
+          (should (string-search "Report" text))
+          (dolist (path (list (pichat-job-store-file store) ".evidence" project-dir
+                              (plist-get (pichat-job-record store 'runs run) :evidence)))
+            (should-not (string-search path text))))))))
 
 (ert-deftest pichat-job-completed-run-forgets-its-runtime-others-keep-theirs ()
   ;; A completed run forgets its stopped runtime (after SSH exit cleanup) and

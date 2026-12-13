@@ -71,7 +71,10 @@ Rules the code keeps everywhere; a change that breaks one needs a decision.
 - `pichat-saved-presets` and `pichat-recent-extensions`: Custom variables,
   written only for that variable and refused when `custom-file` changed.
 - Runtime records, recoverable submissions, notices, aliases and chain
-  notifications live only in memory.
+  notifications live only in memory. So do the Jobs selection (run IDs in
+  `pichat-jobs.el`, shared by every Jobs view) and each list's deletion
+  flags; neither is a store field, and both drop runs the store no longer
+  has.
 
 ## Chat buffer regions
 

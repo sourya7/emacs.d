@@ -371,10 +371,11 @@
             (should (string-match-p "Job deleted" (buffer-string))))
         (when transient--prefix (transient-quit-all))))))
 
-(ert-deftest pichat-integration-jobs-live-ui-list-actions-and-marks ()
+(ert-deftest pichat-integration-jobs-live-ui-list-actions-and-flags ()
   (should-not noninteractive)
   (pichat-test-with-job-executor ()
     (let* ((pichat-jobs--executor executor)
+           (pichat-jobs--selected nil)
            (pichat-jobs-file (pichat-job-store-file store))
            (job (pichat-job-save store (pichat-test-job-spec project-dir)))
            (first (pichat-job-enqueue store nil job))
@@ -399,19 +400,19 @@
             (should (derived-mode-p 'pichat-jobs-mode))
             (pichat-jobs--select first)
             (execute-kbd-macro (kbd "d"))
-            (should (seq-set-equal-p (list first second) pichat-jobs--marks))
+            (should (seq-set-equal-p (list first second) pichat-jobs--flags))
             (pichat-jobs--changed executor)
-            (should (seq-set-equal-p (list first second) pichat-jobs--marks))
+            (should (seq-set-equal-p (list first second) pichat-jobs--flags))
             (cl-letf (((symbol-function 'y-or-n-p)
                        (lambda (text) (push text prompts) nil)))
               (execute-kbd-macro (kbd (if (pichat-view-evil-normal-p) "g a x" "a x"))))
             (should (equal prompts '("Delete 2 runs? ")))
             (should (= 2 (length (pichat-job-records store 'runs))))
             (execute-kbd-macro (kbd "u"))
-            (should-not pichat-jobs--marks)
+            (should-not pichat-jobs--flags)
             (pichat-jobs--select first)
             (execute-kbd-macro (kbd "d U"))
-            (should-not pichat-jobs--marks)
+            (should-not pichat-jobs--flags)
             (pichat-jobs--select first)
             (execute-kbd-macro (kbd "d"))
             (cl-letf (((symbol-function 'y-or-n-p)
@@ -421,7 +422,7 @@
               (execute-kbd-macro (kbd "x")))
             (should (equal prompts '("Delete 2 runs? " "Delete 2 runs? ")))
             (should (equal [] (pichat-job-records store 'runs)))
-            (should-not pichat-jobs--marks)
+            (should-not pichat-jobs--flags)
             (should (pichat-job-record store 'jobs job))
             (should-not (pichat-session-list)))
         (when transient--prefix (transient-quit-all))))))
@@ -884,6 +885,99 @@ terminal or half of it when NARROW."
 
 (ert-deftest pichat-integration-jobs-live-ui-independent-failure ()
   (pichat-test-jobs-live-ui--independent-failure nil))
+
+(defun pichat-test-jobs-live-ui--select-and-act (narrow)
+  "Select two answers from different run chains, copy them, open a run.
+Then flag one run chain for deletion, preview it and decline: nothing is
+deleted.  By keys, in the whole 80-column terminal or half of it when
+NARROW.  Finished fixture records only; no Pi starts."
+  (should-not noninteractive)
+  (pichat-test-with-job-executor ()
+    (let* ((pichat-jobs--executor executor)
+           (pichat-jobs-file (pichat-job-store-file store))
+           (pichat-jobs-initial-view 'current)
+           (pichat-jobs--last-view nil)
+           (pichat-jobs--selected nil)
+           evil
+           (job (pichat-job-save store (plist-put (pichat-test-job-spec project-dir) :title "Job")))
+           (finish (lambda (options &optional answer)
+                     (let* ((id (pichat-job-enqueue-options store (append (list :job-id job) options)))
+                            (token (plist-get (pichat-job-claim store id) :attempt)))
+                       (pichat-job-advance store id token "running")
+                       (pichat-job-advance store id token "settling")
+                       (pichat-job-advance
+                        store id token "finished"
+                        (list :result "completed" :safe-to-release t :synchronized t
+                              :evidence (and answer
+                                             (pichat-job-evidence-save
+                                              store (list :version 1 :response answer
+                                                          :transcript "T")))))
+                       id)))
+           (worker-a (funcall finish '(:label "Worker A")))
+           (review-a (funcall finish (list :label "Review A" :requested-by worker-a) "ANSWER_A"))
+           (worker-b (funcall finish '(:label "Worker B")))
+           (review-b (funcall finish (list :label "Review B" :requested-by worker-b) "ANSWER_B"))
+           (tagged (lambda (tag)
+                     (save-excursion
+                       (goto-char (point-min))
+                       (cl-loop until (eobp)
+                                when (and (tabulated-list-get-id) (eq (char-after) tag))
+                                collect (tabulated-list-get-id)
+                                do (forward-line 1)))))
+           prompts)
+      (unwind-protect
+          (save-window-excursion
+            (delete-other-windows)
+            (should (= 80 (frame-width)))
+            (when narrow (split-window-right))
+            (execute-kbd-macro (kbd "M-x pichat-jobs RET"))
+            (if narrow (should (< (window-body-width) 45))
+              (should (>= (window-body-width) 78)))
+            (execute-kbd-macro (kbd "TAB"))
+            (should (eq (pichat-jobs--view) 'runs))
+            (setq evil (pichat-view-evil-normal-p))
+            ;; An Evil run uses the Evil keys below.
+            (should (eq (and evil t) (bound-and-true-p evil-mode)))
+            ;; Select one review of each chain, not their chains.
+            (pichat-jobs--select review-a)
+            (execute-kbd-macro (kbd "m"))
+            (pichat-jobs--select review-b)
+            (execute-kbd-macro (kbd "m"))
+            (should (equal (list review-a review-b) (pichat-jobs-selected-runs)))
+            (should (seq-set-equal-p (list review-a review-b) (funcall tagged ?*)))
+            ;; Copy both answers.
+            (execute-kbd-macro (kbd (if evil "g y" "w")))
+            (should (string-match-p "\\`# Review A ([^)]+)\n\nANSWER_A\n\n# Review B ([^)]+)\n\nANSWER_B\\'"
+                                    (current-kill 0)))
+            ;; Open another run by completion, then come back.
+            (execute-kbd-macro (kbd (concat (if evil "g j" "j") " Worker SPC A TAB RET")))
+            (should (equal pichat-jobs--detail (cons 'runs worker-a)))
+            (execute-kbd-macro (kbd "q"))
+            (should (derived-mode-p 'pichat-jobs-mode))
+            ;; Flag chain B for deletion: D shows over B's selection tag.
+            (pichat-jobs--select worker-b)
+            (execute-kbd-macro (kbd "d"))
+            (should (seq-set-equal-p (list worker-b review-b) (funcall tagged ?D)))
+            (should (equal (list review-a) (funcall tagged ?*)))
+            ;; Preview the flagged run's report beside the list, then decline.
+            (pichat-jobs--select worker-b)
+            (execute-kbd-macro (kbd (if evil "z v" "C-o")))
+            (should (derived-mode-p 'pichat-jobs-mode))
+            (should (get-buffer-window (pichat-jobs--detail-buffer-name 'runs worker-b)))
+            (cl-letf (((symbol-function 'y-or-n-p) (lambda (text) (push text prompts) nil)))
+              (execute-kbd-macro (kbd "x")))
+            (should (equal prompts '("Delete 2 runs? ")))
+            (should (= 4 (length (pichat-job-records store 'runs))))
+            (should (equal (list review-a review-b) (pichat-jobs-selected-runs)))
+            (should (seq-set-equal-p (list worker-b review-b) pichat-jobs--flags))
+            (should-not (pichat-session-list)))
+        (when transient--prefix (transient-quit-all))))))
+
+(ert-deftest pichat-integration-jobs-live-ui-select-and-act ()
+  (pichat-test-jobs-live-ui--select-and-act nil))
+
+(ert-deftest pichat-integration-jobs-live-ui-select-and-act-narrow ()
+  (pichat-test-jobs-live-ui--select-and-act t))
 
 (defun pichat-test-jobs-live-ui--jj (directory &rest args)
   "Run jj with ARGS in DIRECTORY, isolated from the user's jj configuration."

@@ -76,6 +76,7 @@ and [TESTING.md](./TESTING.md) how to run them.
 | `pichat-session-manager`           | list and manage all runtimes         |
 | `pichat-sessions-browse-files`     | open a saved session                 |
 | `pichat-jobs`                      | list jobs and job runs               |
+| `pichat-jobs-open-run`             | open a job run's report by name      |
 | `pichat-job-new`                   | write and run or save a job          |
 | `pichat-add-reference`             | reference code at point in a draft   |
 | `pichat-show-diagnostics`          | open the troubleshooting report      |

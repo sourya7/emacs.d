@@ -142,8 +142,13 @@ than the candidate shows.
   `pichat-targets` (kind and TRAMP prefix).
 - `pichat-runtime`: chat buffers offered as a destination, such as for
   `pichat-add-reference` (Pi session name, model, project, stopped).
-- `pichat-job`: saved jobs by name, with the job ID when names repeat, in a
-  job's After this run choice; `None` clears the link (workspace and model).
+- `pichat-job`: saved jobs (workspace and model). `pichat-jobs-read-job`
+  offers the name and the job ID; a job's After this run choice adds the
+  job ID only when names repeat, and `None` clears the link.
+- `pichat-job-run`: job runs as the task label or job name and the run ID
+  (status, job and time), from `pichat-jobs-read-run`; also run chains by
+  their first run in `pichat-jobs-chat-chain`.
+  `pichat-jobs-candidate-id` returns the ID a candidate names.
 - `pichat-session`: saved Pi sessions.
 - `pichat-slash-command`: Pi commands, prompt templates and skills.
 
@@ -158,7 +163,8 @@ Prompts keep their input in history variables, so `M-p` recalls earlier
 input and `savehist-mode` saves it across sessions: `pichat-model-history`,
 `pichat-model-search-history`, `pichat-preset-history`,
 `pichat-preset-name-history`, `pichat-target-history`,
-`pichat-runtime-history`, `pichat-job-history`, `pichat-job-name-history`,
+`pichat-runtime-history`, `pichat-job-history`, `pichat-job-run-history`,
+`pichat-job-name-history`, `pichat-job-workspace-history`,
 `pichat-job-input-history`, `pichat-job-input-prompt-history`,
 `pichat-job-note-history`, `pichat-job-age-history`,
 `pichat-session-name-history`, `pichat-session-search-history`,
@@ -283,6 +289,14 @@ Jobs:
 - `pichat-job-record`, `pichat-job-executor-store`: read a job or job run.
 - `pichat-job-executor-notify-changed`: tell observers after changing the
   store yourself.
+- `pichat-jobs-selected-runs`: the job runs selected with
+  `pichat-jobs-mark`, in the order selected; `pichat-jobs-target-runs`:
+  the selection, else the run at point or in a report, else one read by
+  completion. Use them for commands that act on several runs.
+- `pichat-jobs-read-run`, `pichat-jobs-read-job`: read a job run or saved
+  job by completion and return its ID.
+- `pichat-jobs-run-answer`: a job run's captured answer, or nil;
+  `pichat-jobs-copy-answers` copies several to the kill ring.
 
 Saved sessions: `pichat-sessions-emacs-file` and
 `pichat-sessions-runtime-file` translate a saved session file's name

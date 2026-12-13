@@ -164,7 +164,7 @@ READER is `read-string' or `read-number'."
                  'read-string 'pichat-launch-extensions-add)))
     (should (eq 'pichat-job-age-history
                 (pichat-test-completion-history-of
-                 'read-number 'pichat-jobs-mark-old-runs)))
+                 'read-number 'pichat-jobs-flag-old-runs)))
     (cl-letf (((symbol-function 'pichat-session-current) (lambda (&rest _) session)))
       (should (eq 'pichat-session-name-history
                   (pichat-test-completion-history-of

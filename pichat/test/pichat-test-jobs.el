@@ -858,6 +858,7 @@
            ;; Most tests start in saved Jobs; Current has its own tests.
            (pichat-jobs-initial-view 'jobs)
            (pichat-jobs--last-view nil)
+           (pichat-jobs--selected nil)
            (initial (buffer-list)))
        (unwind-protect
            (let (settings-scope settings-prefix)
@@ -1676,7 +1677,7 @@
       (should (equal tabulated-list-entries nil))
       ;; Without a row the menu still offers the list entries.
       (let ((labels (pichat-test-jobs-list-actions)))
-        (should (equal labels '("Show all runs" "Clear filters" "Mark old runs…"))))
+        (should (equal labels '("Show all runs" "Clear filters" "Flag old runs…"))))
       (pichat-jobs--action pichat-jobs--actions 'clear-filters)
       (should-not (or pichat-jobs--filter pichat-jobs--attention-only))
       (should (= (length tabulated-list-entries) 2))
@@ -6810,16 +6811,20 @@ With AGE (days), backdate the run's finish time."
       (pichat-job--commit store data)))
   id)
 
-(defun pichat-test-jobs-marked-rows ()
-  "Return the IDs of rows showing a deletion tag."
+(defun pichat-test-jobs-tagged-rows (tag)
+  "Return the IDs of rows showing TAG, a character, in the tag column."
   (save-excursion
     (goto-char (point-min))
     (cl-loop until (eobp)
-             when (and (tabulated-list-get-id) (eq (char-after) ?D))
+             when (and (tabulated-list-get-id) (eq (char-after) tag))
              collect (tabulated-list-get-id)
              do (forward-line 1))))
 
-(ert-deftest pichat-jobs-marks-expand-to-chains-and-delete-in-one-batch ()
+(defun pichat-test-jobs-marked-rows ()
+  "Return the IDs of rows showing a deletion flag."
+  (pichat-test-jobs-tagged-rows ?D))
+
+(ert-deftest pichat-jobs-flags-expand-to-chains-and-delete-in-one-batch ()
   (pichat-test-with-job-views
     (let* ((worker (pichat-job-save store (plist-put (pichat-test-job-spec project-dir) :title "Worker")))
            (old (- (float-time) 7200))
@@ -6830,22 +6835,23 @@ With AGE (days), backdate the run's finish time."
            prompts)
       (set-file-times (pichat-job--evidence-file store digest) old)
       (pichat-jobs)
-      (should-error (pichat-jobs-mark) :type 'user-error)
+      (should-error (pichat-jobs-flag) :type 'user-error)
       (pichat-jobs-toggle-back)
-      ;; m is the standard mark key; d remains Dired's deletion flag.
-      (dolist (binding '(("m" . pichat-jobs-mark) ("d" . pichat-jobs-mark)
+      ;; d flags for deletion, as in Dired; m only selects.
+      (dolist (binding '(("m" . pichat-jobs-mark) ("d" . pichat-jobs-flag)
                          ("u" . pichat-jobs-unmark)
-                         ("U" . pichat-jobs-unmark-all) ("x" . pichat-jobs-delete-marked)))
+                         ("U" . pichat-jobs-unmark-all) ("x" . pichat-jobs-delete-flagged)))
         (should (eq (key-binding (kbd (car binding))) (cdr binding))))
-      ;; The mode documentation shows keys, not unsubstituted command names.
+      ;; The mode documentation explains the keys, not unsubstituted command names.
       (let ((doc (substitute-command-keys (documentation 'pichat-jobs-mode))))
         (should-not (string-match-p (regexp-quote "[pichat-jobs-") doc))
-        (should (string-match-p "^In Runs, m marks a run" doc)))
-      (should-error (pichat-jobs-delete-marked) :type 'user-error)
-      ;; A chain with an unfinished run cannot be marked.
+        (should (string-match-p "^m selects one run (tag \\*), not its run chain" doc))
+        (should (string-match-p "d flags a run\nwith its run chain for deletion (tag D), and x deletes only" doc)))
+      (should-error (pichat-jobs-delete-flagged) :type 'user-error)
+      ;; A chain with an unfinished run cannot be flagged.
       (pichat-jobs--select w1)
       (should-error (call-interactively (key-binding (kbd "d"))) :type 'user-error)
-      (should-not pichat-jobs--marks)
+      (should-not pichat-jobs--flags)
       (pichat-job-cancel-queued store w2)
       (revert-buffer nil t)
       (pichat-jobs--select w1)
@@ -6853,18 +6859,18 @@ With AGE (days), backdate the run's finish time."
         (cl-letf (((symbol-function 'message)
                    (lambda (format &rest args) (push (apply #'format-message format args) messages))))
           (call-interactively (key-binding (kbd "d"))))
-        (should (equal messages '("Marked 2 runs (run chain)"))))
-      (should (seq-set-equal-p (list w1 w2) pichat-jobs--marks))
-      ;; Marks survive the automatic refresh.
+        (should (equal messages '("Flagged 2 runs (run chain) for deletion"))))
+      (should (seq-set-equal-p (list w1 w2) pichat-jobs--flags))
+      ;; Flags survive the automatic refresh.
       (pichat-jobs--changed executor)
       (should (seq-set-equal-p (list w1 w2) (pichat-test-jobs-marked-rows)))
       (pichat-jobs--select alone)
-      (pichat-jobs-mark)
+      (pichat-jobs-flag)
       (pichat-jobs--select alone)
-      (pichat-jobs-unmark)
+      (call-interactively #'pichat-jobs-unmark)
       (should (seq-set-equal-p (list w1 w2) (pichat-test-jobs-marked-rows)))
       (let ((labels (pichat-test-jobs-list-actions)))
-        (dolist (label '("Mark old runs…" "Unmark all" "Delete 2 runs…"))
+        (dolist (label '("Flag old runs…" "Unmark all" "Delete 2 flagged runs…"))
           (should (member label labels))))
       (pichat-test-jobs-menu-keys-unique)
       ;; Declining deletes nothing.
@@ -6872,34 +6878,35 @@ With AGE (days), backdate the run's finish time."
         (call-interactively (key-binding (kbd "x"))))
       (should (equal prompts '("Delete 2 runs? ")))
       (should (= 3 (length (pichat-job-records store 'runs))))
-      ;; A chain that grew since marking is refused before asking.
+      ;; A chain that grew since flagging is refused before asking.
       (let ((w3 (pichat-job-enqueue-options store (list :job-id worker :requested-by w2))))
         (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) (ert-fail "Asked for a changed chain"))))
-          (should-error (pichat-jobs-delete-marked) :type 'user-error))
+          (should-error (pichat-jobs-delete-flagged) :type 'user-error))
         (pichat-job-cancel-queued store w3)
+        (revert-buffer nil t)
         (pichat-jobs--select w3)
-        (pichat-jobs-mark))
+        (pichat-jobs-flag))
       (setq prompts nil)
       (cl-letf (((symbol-function 'y-or-n-p) (lambda (text) (push text prompts) t))
                 ((symbol-function 'pichat-job-executor-pump)
                  (lambda (&rest _) (ert-fail "Deletion dispatched work"))))
-        (pichat-jobs-delete-marked))
+        (pichat-jobs-delete-flagged))
       (should (equal "Delete 3 runs? " (cadr prompts)))
       (should (string-match-p "\\`Remove [0-9]+ B of evidence\\? \\'" (car prompts)))
       (should (= 2 (length prompts)))
       (should-not (file-exists-p (pichat-job--evidence-file store digest)))
       (should (equal (list alone) (mapcar (lambda (run) (plist-get run :id))
                                           (append (pichat-job-records store 'runs) nil))))
-      (should-not pichat-jobs--marks)
-      ;; Leaving Runs clears marks.
+      (should-not pichat-jobs--flags)
+      ;; Changing the view clears flags.
       (pichat-jobs--select alone)
-      (pichat-jobs-mark)
+      (pichat-jobs-flag)
       (pichat-jobs-toggle)
-      (should-not pichat-jobs--marks)
+      (should-not pichat-jobs--flags)
       (pichat-jobs-toggle)
       (should-not (pichat-test-jobs-marked-rows)))))
 
-(ert-deftest pichat-jobs-mark-old-runs-marks-only-whole-qualifying-shown-chains ()
+(ert-deftest pichat-jobs-flag-old-runs-flags-only-whole-qualifying-shown-chains ()
   (pichat-test-with-job-views
     (let* ((spec (pichat-test-job-spec project-dir))
            (job (pichat-job-save store spec))
@@ -6917,22 +6924,28 @@ With AGE (days), backdate the run's finish time."
       (pichat-jobs-toggle-back)
       (cl-letf (((symbol-function 'message)
                  (lambda (format &rest args) (push (apply #'format-message format args) messages))))
-        (pichat-jobs-mark-old-runs 30)
-        (should (equal (list done) pichat-jobs--marks))
+        (pichat-jobs-flag-old-runs 30)
+        (should (equal (list done) pichat-jobs--flags))
         (should (equal (car messages)
-                       "Marked 1 run in 1 chain; skipped 2 chains with unfinished, scheduled, newer or other runs"))
+                       "Flagged 1 run in 1 chain; skipped 2 chains with unfinished, scheduled, newer or other runs"))
         ;; A prefix argument includes every finished result.
-        (pichat-jobs-mark-old-runs 30 t)
-        (should (seq-set-equal-p (list done failed) pichat-jobs--marks))
+        (pichat-jobs-flag-old-runs 30 t)
+        (should (seq-set-equal-p (list done failed) pichat-jobs--flags))
         (should (seq-set-equal-p (list done failed) (pichat-test-jobs-marked-rows)))
-        (should-not (member recent pichat-jobs--marks))
+        (should-not (member recent pichat-jobs--flags))
+        ;; Flagging old runs selects nothing.
+        (should-not (pichat-jobs-selected-runs))
         ;; Only shown rows count: a job filter narrows it.
         (pichat-jobs-unmark-all)
         (setq pichat-jobs--filter other)
         (revert-buffer nil t)
-        (pichat-jobs-mark-old-runs 30 t)
-        (should-not pichat-jobs--marks)
-        (should (string-prefix-p "Marked 0 runs in 0 chains; skipped 2 chains" (car messages))))
+        (pichat-jobs-flag-old-runs 30 t)
+        (should-not pichat-jobs--flags)
+        (should (string-prefix-p "Flagged 0 runs in 0 chains; skipped 2 chains" (car messages))))
+      ;; The old command name still works, with an obsolescence note.
+      (should (eq (indirect-function 'pichat-jobs-mark-old-runs)
+                  (indirect-function 'pichat-jobs-flag-old-runs)))
+      (should (get 'pichat-jobs-mark-old-runs 'byte-obsolete-info))
       (should (= 7 (length (pichat-job-records store 'runs)))))))
 
 (ert-deftest pichat-jobs-collect-evidence-removes-only-old-unreferenced-files ()
@@ -6983,6 +6996,335 @@ With AGE (days), backdate the run's finish time."
              (lambda (_file) (error "Corrupt"))))
     (let ((pichat-jobs--executor nil) (pichat-jobs--owned-store nil))
       (should (= 0 (hash-table-count (pichat-jobs-session-file-names)))))))
+
+;;; Selecting runs
+
+(defmacro pichat-test-jobs-reading (answer &rest body)
+  "Run BODY answering each `completing-read' with ANSWER, a function.
+ANSWER gets the list of candidate strings and returns the choice.  Bind
+`calls' to the readers' (:prompt :choices :category :history :annotation)."
+  (declare (indent 1))
+  `(let (calls)
+     (cl-letf (((symbol-function 'completing-read)
+                (lambda (prompt choices _predicate _require-match
+                                &optional _initial history _default &rest _)
+                  (let* ((metadata (completion-metadata "" choices nil))
+                         (candidates (all-completions "" choices)))
+                    (push (list :prompt prompt :choices candidates :history history
+                                :category (completion-metadata-get metadata 'category)
+                                :annotation (completion-metadata-get
+                                             metadata 'annotation-function))
+                          calls)
+                    (funcall ,answer candidates)))))
+       ,@body)))
+
+(defun pichat-test-jobs-selected-rows ()
+  "Return the IDs of rows showing the selection tag."
+  (pichat-test-jobs-tagged-rows ?*))
+
+(ert-deftest pichat-jobs-marks-select-single-runs-and-copy-their-answers ()
+  (pichat-test-with-job-views
+    (let* ((worker (pichat-job-save store (plist-put (pichat-test-job-spec project-dir) :title "Worker")))
+           (answer (lambda (text)
+                     (pichat-job-evidence-save store (list :version 1 :response text :transcript "T"))))
+           ;; Two run chains whose runs all share the label "Worker".
+           (w1 (pichat-test-jobs-finish store (pichat-job-enqueue store nil worker) "completed"))
+           (r1 (pichat-test-jobs-finish
+                store (pichat-job-enqueue-options store (list :job-id worker :requested-by w1))
+                "completed" (funcall answer "Answer one")))
+           (w2 (pichat-test-jobs-finish store (pichat-job-enqueue store nil worker) "completed"))
+           (r2 (pichat-test-jobs-finish
+                store (pichat-job-enqueue-options store (list :job-id worker :requested-by w2))
+                "completed" (funcall answer "Answer two\n")))
+           messages prompts)
+      (pichat-jobs)
+      (pichat-jobs-toggle-back)
+      (cl-letf (((symbol-function 'message)
+                 (lambda (format &rest args)
+                   (push (and format (apply #'format-message format args)) messages))))
+        ;; m selects one run, not its chain, and moves to the next row.
+        (pichat-jobs--select r2)
+        (call-interactively (key-binding (kbd "m")))
+        (should-not (equal r2 (tabulated-list-get-id)))
+        (pichat-jobs--select r1)
+        (call-interactively (key-binding (kbd "m")))
+        (should (equal "2 runs selected" (car messages)))
+        (should (equal (list r2 r1) (pichat-jobs-selected-runs)))
+        (should (seq-set-equal-p (list r1 r2) (pichat-test-jobs-selected-rows)))
+        (should-not pichat-jobs--flags)
+        ;; w copies the selected answers in selection order, each under its run.
+        (call-interactively (key-binding (kbd "w")))
+        (should (equal (format "# Worker (%s)\n\nAnswer two\n\n# Worker (%s)\n\nAnswer one" r2 r1)
+                       (current-kill 0)))
+        (should (equal "Copied 2 answers" (car messages)))
+        ;; A run without an answer is left out and counted.
+        (pichat-jobs-copy-answers (list w1 r1))
+        (should (equal (format "# Worker (%s)\n\nAnswer one" r1) (current-kill 0)))
+        (should (equal "Copied 1 answer; 1 run without an answer left out" (car messages)))
+        (should-error (pichat-jobs-copy-answers (list w1 w2)) :type 'user-error)
+        ;; Mixed: flagging r1's chain shows D over its selection tag.
+        (pichat-jobs--select w1)
+        (call-interactively (key-binding (kbd "d")))
+        (should (seq-set-equal-p (list w1 r1) (pichat-test-jobs-marked-rows)))
+        (should (equal (list r2) (pichat-test-jobs-selected-rows)))
+        (should (equal (list r2 r1) (pichat-jobs-selected-runs)))
+        ;; Refresh keeps both kinds of tags.
+        (pichat-jobs--changed executor)
+        (should (seq-set-equal-p (list w1 r1) (pichat-test-jobs-marked-rows)))
+        (should (equal (list r2) (pichat-test-jobs-selected-rows)))
+        (let ((labels (pichat-test-jobs-list-actions)))
+          (dolist (label '("Copy 2 selected answers" "Delete 2 flagged runs…" "Unmark all"))
+            (should (member label labels))))
+        (pichat-test-jobs-menu-keys-unique)
+        ;; Flags hidden by a filter are counted before deleting.
+        (pichat-jobs-attention)
+        (should-not tabulated-list-entries)
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (text) (push text prompts) nil)))
+          (pichat-jobs-delete-flagged))
+        (should (equal prompts '("Delete 2 runs (2 not shown)? ")))
+        (pichat-jobs-attention)
+        ;; x deletes only flagged runs and keeps the other selected run.
+        (setq prompts nil)
+        (cl-letf (((symbol-function 'y-or-n-p)
+                   (lambda (text) (push text prompts) (string-prefix-p "Delete" text))))
+          (call-interactively (key-binding (kbd "x"))))
+        (should (member "Delete 2 runs? " prompts))
+        (should (equal (list w2 r2) (mapcar (lambda (run) (plist-get run :id))
+                                            (append (pichat-job-records store 'runs) nil))))
+        (should (equal (list r2) (pichat-jobs-selected-runs)))
+        (should (equal (list r2) (pichat-test-jobs-selected-rows)))
+        (should-not (pichat-test-jobs-marked-rows))
+        ;; With only a selection, x explains that marks do not delete.
+        (should (string-match-p
+                 "No runs flagged for deletion; m only selects, d flags"
+                 (cadr (should-error (pichat-jobs-delete-flagged) :type 'user-error))))
+        (should (pichat-job-record store 'runs r2))
+        ;; The selection survives changing views; Jobs rows cannot be selected.
+        (pichat-jobs-toggle-back)
+        (should (eq pichat-jobs--kind 'runs))
+        (should (equal (list r2) (pichat-test-jobs-selected-rows)))
+        (pichat-jobs-toggle-back)
+        (should (eq pichat-jobs--kind 'jobs))
+        (should-error (call-interactively (key-binding (kbd "m"))) :type 'user-error)
+        (pichat-jobs-toggle)
+        ;; u deselects; U clears the selection everywhere.
+        (pichat-jobs--select r2)
+        (call-interactively (key-binding (kbd "u")))
+        (should-not (pichat-jobs-selected-runs))
+        (pichat-jobs-mark w2)
+        (pichat-jobs-unmark-all)
+        (should-not (pichat-jobs-selected-runs))
+        (should-not (pichat-test-jobs-selected-rows))
+        ;; A selected run deleted elsewhere, without any view refreshing,
+        ;; drops out of the selection.
+        (pichat-jobs-mark r2)
+        (pichat-jobs-mark w2)
+        (pichat-job-run-delete store r2)
+        (should (equal (list w2) (pichat-jobs-selected-runs)))
+        (should-error (pichat-jobs-mark r2) :type 'user-error)
+        (should (equal (list w2) pichat-jobs--selected))
+        ;; Refreshing the list prunes it too.
+        (pichat-job-run-delete store w2)
+        (revert-buffer nil t)
+        (should-not pichat-jobs--selected)))))
+
+(ert-deftest pichat-jobs-refresh-keeps-marks-without-showing-hidden-rows ()
+  "Marks and flags on rows a view hides stay recorded but never bring them in."
+  (pichat-test-with-job-views
+    (let* ((pichat-jobs-initial-view 'current)
+           (spec (pichat-test-job-spec project-dir))
+           (done (cl-loop repeat (1+ pichat-jobs--recent-limit)
+                          collect (pichat-test-jobs-finish
+                                   store (pichat-job-enqueue store spec) "completed")))
+           (oldest (car done)) (newest (car (last done)))
+           (selected (nth 1 done))
+           (failed (pichat-test-jobs-finish store (pichat-job-enqueue store spec) "failed"))
+           prompts)
+      (pichat-jobs)
+      (should (eq (pichat-jobs--view) 'current))
+      (should-not (assoc oldest tabulated-list-entries))
+      ;; In Runs, select one completed run and flag another.
+      (pichat-jobs-toggle)
+      (should (eq (pichat-jobs--view) 'runs))
+      (pichat-jobs-mark selected)
+      (pichat-jobs--select newest)
+      (pichat-jobs-flag)
+      (pichat-jobs-mark oldest)
+      ;; The attention filter hides them, and refreshes keep them hidden.
+      (pichat-jobs-attention)
+      (should (equal (list failed) (mapcar #'car tabulated-list-entries)))
+      (revert-buffer nil t)
+      (pichat-jobs--changed executor)
+      (should (equal (list failed) (mapcar #'car tabulated-list-entries)))
+      (should (equal (list selected oldest) (pichat-jobs-selected-runs)))
+      (should (equal (list newest) pichat-jobs--flags))
+      ;; x still counts the hidden flag.
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (text) (push text prompts) nil)))
+        (pichat-jobs-delete-flagged))
+      (should (equal prompts '("Delete 1 run (1 not shown)? ")))
+      ;; Without the filter, the marked rows are shown and tagged again.
+      (pichat-jobs-attention)
+      (should (equal (list newest) (pichat-test-jobs-marked-rows)))
+      (should (seq-set-equal-p (list selected oldest) (pichat-test-jobs-selected-rows)))
+      ;; Current keeps its cap: a selection older than it stays out.
+      (pichat-jobs-toggle-back)
+      (should (eq (pichat-jobs--view) 'current))
+      (should-not (assoc oldest tabulated-list-entries))
+      (revert-buffer nil t)
+      (pichat-jobs--changed executor)
+      (should-not (assoc oldest tabulated-list-entries))
+      (should (assoc selected tabulated-list-entries))
+      (should (equal (list selected) (pichat-test-jobs-selected-rows)))
+      (should (equal (list selected oldest) (pichat-jobs-selected-runs))))))
+
+(ert-deftest pichat-jobs-run-commands-autoload-from-any-buffer ()
+  "The documented M-x run commands work before Jobs is loaded or started."
+  (pichat-test-with-temp-dir root
+    (let ((autoloads (expand-file-name "pichat-autoloads.el" root))
+          (commands '(pichat-jobs-mark pichat-jobs-unmark pichat-jobs-copy-answers
+                      pichat-jobs-cancel pichat-jobs-open-run pichat-jobs-open-job)))
+      ;; Generate beside the source, as a package build does.
+      (copy-file (expand-file-name "pichat-jobs.el" pichat-test-pichat-directory)
+                 (expand-file-name "pichat-jobs.el" root))
+      (pichat-test-eval-in-fresh-emacs
+       `(progn
+          (require 'loaddefs-gen)
+          (loaddefs-generate ,root ,autoloads)
+          (load ,autoloads nil t)
+          (dolist (command ',commands)
+            (should (autoloadp (symbol-function command)))
+            (should (commandp command)))
+          (should-not (featurep 'pichat-jobs))
+          (setq pichat-jobs-file ,(expand-file-name "jobs.json" root))
+          ;; M-x from an unrelated buffer loads the command, reads the store
+          ;; and explains that there is nothing to copy, without starting Jobs.
+          (with-temp-buffer
+            (should (string-match-p
+                     "No job runs to choose from"
+                     (cadr (should-error (call-interactively #'pichat-jobs-copy-answers)
+                                         :type 'user-error)))))
+          (should (featurep 'pichat-jobs))
+          (should-not pichat-jobs--executor))))))
+
+(ert-deftest pichat-jobs-runs-are-read-by-completion-with-stable-candidates ()
+  (pichat-test-with-job-views
+    (let* ((worker (pichat-job-save store (plist-put (pichat-test-job-spec project-dir) :title "Worker")))
+           (first (pichat-test-jobs-finish store (pichat-job-enqueue store nil worker) "failed"))
+           (second (pichat-test-jobs-finish store (pichat-job-enqueue store nil worker) "completed"))
+           (labelled (pichat-job-enqueue-options store (list :job-id worker :label "Plan A")))
+           (pick (lambda (id) (lambda (candidates)
+                                (seq-find (lambda (candidate)
+                                            (equal id (pichat-jobs-candidate-id candidate)))
+                                          candidates)))))
+      (pichat-jobs)
+      ;; Runs share a label; each candidate keeps its run ID, newest first.
+      (pichat-test-jobs-reading (funcall pick second)
+        (should (equal second (pichat-jobs-read-run "Run: ")))
+        (let ((call (car calls)))
+          (should (eq 'pichat-job-run (plist-get call :category)))
+          (should (eq 'pichat-job-run-history (plist-get call :history)))
+          (should (equal (list (format "Plan A (%s)" labelled)
+                               (format "Worker (%s)" second)
+                               (format "Worker (%s)" first))
+                         (plist-get call :choices)))
+          (should (string-match-p "\\`  ! Failed · [0-9]"
+                                  (funcall (plist-get call :annotation)
+                                           (format "Worker (%s)" first))))
+          ;; A task label names the job in the annotation.
+          (should (string-match-p "\\`  Waiting[^·]* · Worker · "
+                                  (funcall (plist-get call :annotation)
+                                           (format "Plan A (%s)" labelled))))))
+      (should (equal labelled (pichat-jobs-candidate-id (format "A (b) (%s)" labelled))))
+      (should-not (pichat-jobs-candidate-id "Worker"))
+      ;; A predicate narrows the candidates: k offers only cancellable runs.
+      (pichat-test-jobs-reading (funcall pick labelled)
+        (let (asked)
+          (cl-letf (((symbol-function 'yes-or-no-p) (lambda (text) (push text asked) t)))
+            (with-temp-buffer (call-interactively #'pichat-jobs-cancel)))
+          (should (equal (list (format "Plan A (%s)" labelled)) (plist-get (car calls) :choices)))
+          (should (equal '("Cancel ‘Worker’? ") asked))))
+      (should (equal "cancelled" (plist-get (pichat-job-record store 'runs labelled) :result)))
+      (should (pichat-job-record store 'runs first))
+      ;; Saved jobs read the same way.
+      (pichat-test-jobs-reading #'car
+        (should (equal worker (pichat-jobs-read-job "Job: ")))
+        (should (eq 'pichat-job (plist-get (car calls) :category)))
+        (should (eq 'pichat-job-history (plist-get (car calls) :history)))
+        (should (equal (list (format "Worker (%s)" worker)) (plist-get (car calls) :choices))))
+      ;; j opens another run's report from the list and from a report.
+      (pichat-jobs-toggle-back)
+      (pichat-jobs--select second)
+      (should (eq (key-binding (kbd "j")) #'pichat-jobs-open-run))
+      (pichat-test-jobs-reading (funcall pick first)
+        (call-interactively (key-binding (kbd "j"))))
+      (should (equal (cons 'runs first) pichat-jobs--detail))
+      (should (eq (key-binding (kbd "j")) #'pichat-jobs-open-run))
+      (pichat-test-jobs-reading (funcall pick second)
+        (call-interactively (key-binding (kbd "j"))))
+      (should (equal (cons 'runs second) pichat-jobs--detail))
+      ;; k on a finished run refuses without asking.
+      (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) (ert-fail "Asked"))))
+        (should-error (call-interactively (key-binding (kbd "k"))) :type 'user-error))
+      ;; Without runs, nothing is offered.
+      (pichat-job-executor-delete-runs executor (list first second labelled))
+      (should-error (pichat-jobs-read-run "Run: ") :type 'user-error))))
+
+(ert-deftest pichat-jobs-selection-is-shared-by-reports-actions-and-commands ()
+  (pichat-test-with-job-views
+    (let* ((worker (pichat-job-save store (plist-put (pichat-test-job-spec project-dir) :title "Worker")))
+           (first (pichat-test-jobs-finish
+                   store (pichat-job-enqueue store nil worker) "completed"
+                   (pichat-job-evidence-save store '(:version 1 :response "First" :transcript "T"))))
+           (second (pichat-test-jobs-finish store (pichat-job-enqueue store nil worker) "completed")))
+      (pichat-jobs)
+      (pichat-jobs-toggle-back)
+      ;; From a report: m selects that run, and the list shows it.
+      (pichat-jobs--select first)
+      (pichat-jobs-details)
+      (should (equal (cons 'runs first) pichat-jobs--detail))
+      (call-interactively (key-binding (kbd "m")))
+      (should (equal (list first) (pichat-jobs-selected-runs)))
+      (with-current-buffer pichat-jobs--buffer-name
+        (should (equal (list first) (pichat-test-jobs-selected-rows))))
+      ;; Actions offer Deselect for a selected run, Select otherwise.
+      (let* ((scope (pichat-jobs-actions-target))
+             (labels (mapcar (lambda (item) (nth 2 item))
+                             (pichat-jobs--menu-items scope (pichat-jobs--actions-current scope)))))
+        (should (member "Deselect" labels))
+        (should-not (member "Select" labels))
+        (pichat-jobs--action scope 'deselect))
+      (should-not (pichat-jobs-selected-runs))
+      (let ((scope (pichat-jobs-actions-target)))
+        (pichat-jobs--action scope 'select))
+      (should (equal (list first) (pichat-jobs-selected-runs)))
+      ;; Commands pick the selection first, then point, then ask.
+      (should (equal (list first) (pichat-jobs-target-runs)))
+      (pichat-jobs-unmark first)
+      (should (equal (list first) (pichat-jobs-target-runs)))
+      (with-temp-buffer
+        (pichat-test-jobs-reading (lambda (candidates)
+                                    (seq-find (lambda (candidate)
+                                                (equal second (pichat-jobs-candidate-id candidate)))
+                                              candidates))
+          (should (equal (list second) (pichat-jobs-target-runs)))
+          ;; M-x outside Jobs selects a run chosen by completion.
+          (call-interactively #'pichat-jobs-mark)
+          (should (equal "Select run: " (plist-get (car calls) :prompt))))
+        (should (equal (list second) (pichat-jobs-selected-runs)))
+        (should (equal (list second) (pichat-jobs-target-runs)))
+        ;; Deselecting from elsewhere offers only selected runs.
+        (pichat-test-jobs-reading #'car
+          (call-interactively #'pichat-jobs-unmark)
+          (should (equal 1 (length (plist-get (car calls) :choices))))))
+      (should-not (pichat-jobs-selected-runs))
+      ;; The run chain report selects the run at point.
+      (let ((reviewer (pichat-test-jobs-finish
+                       store (pichat-job-enqueue-options store (list :job-id worker :requested-by first))
+                       "completed")))
+        (pichat-jobs--show-chain-report executor reviewer)
+        (should (derived-mode-p 'pichat-jobs-chain-mode))
+        (call-interactively (key-binding (kbd "m")))
+        (should (equal (list reviewer) (pichat-jobs-selected-runs)))))))
 
 (provide 'pichat-test-jobs)
 ;;; pichat-test-jobs.el ends here

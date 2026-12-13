@@ -139,8 +139,10 @@ prompt cannot be scheduled. Input is text, not permission.
 next one and `S-TAB` the previous one:
 
 - **Current** lists what needs you first, then running runs, then waiting
-  ones in queue order, then up to 10 recent results. A selected or marked
-  row stays while its run exists, even past that limit. Jobs opens here.
+  ones in queue order, then up to 10 recent results. The row at point and
+  shown rows that are selected or flagged stay while their runs exist,
+  even past that limit. Older selected runs are not brought back. Jobs
+  opens here.
 - **Runs** lists every job run, newest first.
 - **Jobs** lists saved jobs with their latest run.
 
@@ -151,21 +153,30 @@ the view for the first time.
 |-------|----------------------------------------------|
 | `RET` | open the report                              |
 | `C-o` | toggle a preview of the report               |
+| `j`   | open another run's report by completion      |
 | `b`   | go to what the run waits for or its question |
 | `l`   | open the run's run chain                     |
 | `+`   | write a new job                              |
 | `r`   | run the job                                  |
 | `e`   | edit the job                                 |
+| `k`   | cancel the run, after confirmation           |
 | `h`   | show the job's runs                          |
 | `i`   | list authored job files                      |
 | `a`   | open Actions for the row                     |
 | `f`   | show only runs that need attention now       |
+| `m`   | select the run                               |
+| `w`   | copy the selected runs' answers              |
+| `d`   | flag the run's run chain for deletion        |
+| `x`   | delete the flagged runs, after confirmation  |
+| `u`   | remove the run's mark and flag               |
+| `U`   | remove every mark and flag                   |
 | `g`   | redraw                                       |
 | `q`   | quit the list window                         |
 
 Under Evil Normal state the same commands are on `g` keys: `g x` runs, `g e`
-edits, `g b`, `g l`, `g h`, `g a`, `g f`, `g c` new, `g r` redraws and `z v`
-previews.
+edits, `g b`, `g l`, `g h`, `g a`, `g f`, `g j`, `g k`, `g c` new, `g y`
+copies answers, `g r` redraws and `z v` previews. `m`, `d`, `u`, `U` and `x`
+stay as they are.
 
 The mode line names the view and the next one, and shows the number needing
 attention, active and maximum runs and any filter. Results use faces for
@@ -188,9 +199,11 @@ A status starting with `!` needs you now:
   never clear it: each run's problem stays until you retry that run or it
   is no longer recent.
 
-Under `f`, a selected or marked run stays listed after it stops needing
-you, for example once you answer its question, until you change the view
-or filter. It loses its `!` and leaves the count.
+Under `f`, the run at point and listed runs that are selected or flagged
+stay listed after they stop needing you, for example once you answer a
+question, until you change the view or filter. They lose their `!` and
+leave the count. A refresh never adds selected or flagged runs the filter
+hid; they stay selected or flagged.
 
 A waiting run says why: **Waiting: run limit** when every slot is taken,
 **Waiting: same job** when an earlier run of its job goes first, **Waiting:
@@ -201,18 +214,45 @@ active run for the run limit, and says what it waits for. When the list does
 not show that run, `b` opens its report. Its report names the workspace and
 links to the run it waits for; **Cancel run…** cancels only the waiting run.
 
+### Selecting runs
+
+As in Dired, marks select and flags delete. `m` selects the job run at
+point, and only that run, not its run chain; the list shows `*`. The
+selection stays while Emacs runs: in every view, in reports, after a
+refresh and when a filter hides the row. It never starts or deletes
+anything.
+
+- `w` copies the answers of the selected runs, or of the run at point when
+  none is selected, each under a heading with the run's label and ID, in
+  the order you selected them. Runs without a captured answer are left out
+  and counted. **Actions → Copy N selected answers** does the same.
+- In a run report, `m` selects the run and `u` deselects it; **Actions →
+  Select** or **Deselect** too. In a run chain report, `m` and `u` act on
+  the run at point.
+- `j` opens any run's report by completion, from the list, a report or
+  `M-x pichat-jobs-open-run`. `M-x pichat-jobs-open-job` does the same for
+  saved jobs. Candidates show the label and the ID, so runs with the same
+  label stay apart.
+- From any buffer, `M-x pichat-jobs-mark`, `pichat-jobs-unmark`,
+  `pichat-jobs-copy-answers` and `pichat-jobs-cancel` read a run by
+  completion when there is none at point; copying uses the selection first.
+- `u` removes the mark and the flag of the run at point, `U` removes every
+  mark and the list's flags.
+
 ### Deleting
 
-- `M-x pichat-jobs-delete` deletes the selected job after confirmation. Its
+- `M-x pichat-jobs-delete` deletes the job at point after confirmation. Its
   runs stay. A job with unfinished runs cannot be deleted.
 - `M-x pichat-jobs-delete-run`, or **Actions → Delete run…**, deletes one
   finished run. A run that other runs refer to is deleted with its whole run
   chain: **Actions → Delete chain…**.
-- In Runs, `m` (or `d`, as in Dired) marks a run with its chain for
-  deletion, `u` unmarks, `U` unmarks all and `x` deletes the marked runs
-  after one confirmation. The same keys work in Evil Normal state.
-  **Actions → Mark old runs…** (`M-x pichat-jobs-mark-old-runs`) marks
-  completed runs older than N days; with `C-u`, every finished run.
+- In Current or Runs, `d` flags the run at point with its whole run chain
+  for deletion; the list shows `D`, also over a selected run. `x` deletes
+  the flagged runs, and only those, after one confirmation, which counts
+  flagged runs a filter hides. Selected runs that are not flagged stay
+  selected. Flags end when you change the view. **Actions → Flag old
+  runs…** (`M-x pichat-jobs-flag-old-runs`) flags completed runs older
+  than N days; with `C-u`, every finished run.
 - After deleting, PiChat offers to remove run records' evidence files that
   nothing refers to any more. `M-x pichat-jobs-collect-evidence` does that
   later.
@@ -273,7 +313,9 @@ Every command is in **Actions**: `a`, or `g a` in Evil Normal state. Press
 Actions also lists related runs that exist: previous run, triggering run,
 requesting run, after-run run, blocking run and the run chain. In reports,
 `w` (Evil `g y`) copies the answer's Markdown, `l` (Evil `g l`) opens the
-run chain and `g` (Evil `g r`) refreshes.
+run chain, `m` and `u` (Evil `g m`, `g u`) select and deselect the run, `j`
+(Evil `g j`) opens another run, `k` (Evil `g k`) cancels the run and `g`
+(Evil `g r`) refreshes.
 
 - **Repeat** may repeat file changes and other effects of the first run.
 - **Preview conversation** shows the conversation as it was when the run

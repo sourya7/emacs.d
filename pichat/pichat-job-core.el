@@ -970,9 +970,31 @@ EXPECTED must match the job's current schedule."
        (equal (plist-get run :state) "finished")
        (member (plist-get run :result) '("failed" "cancelled" "needs-review"))))
 
+(defun pichat-job-stop-context (store run)
+  "Return the compact stop context of RUN for an after-run job.
+The plist holds :response, RUN's final reply from STORE's immutable evidence
+bounded by `pichat-job-followup-response-max-length', and :warning when that
+reply is missing, unreadable or truncated.  The conversation is never
+included, so its omission is not a warning.  An empty final reply is no
+:response and no warning.  Never read a live session."
+  (let ((limit pichat-job-followup-response-max-length) response warning)
+    (if-let* ((digest (plist-get run :evidence)))
+        (condition-case err
+            (setq response (plist-get (pichat-job-evidence-read store digest) :response))
+          (error (setq warning (format "Final reply unavailable (%s)" (car err)))))
+      (setq warning "Final reply not captured"))
+    (when (and response (string-blank-p response))
+      (setq response nil))
+    (when (and response (> (length response) limit))
+      (setq response (concat (substring response 0 limit) "\n[Truncated]")
+            warning (format "Final reply truncated to %d characters" limit)))
+    (list :response response :warning warning)))
+
 (defun pichat-job-context (store run)
   "Return bounded structured context for RUN from STORE's immutable evidence.
-Never read a live session or advertise host-only paths as remotely accessible."
+This is the recovery context for Continue work, an excerpt of the serialized
+evidence; after-run jobs get `pichat-job-stop-context' instead.  Never read a
+live session or advertise host-only paths as remotely accessible."
   (let ((limit 32000) evidence warning)
     (if-let* ((digest (plist-get run :evidence)))
         (condition-case err
@@ -1638,7 +1660,7 @@ Later resolution of an uncertain job run does not count as another stop."
              (not (plist-get run :dispatch))
              (member (plist-get run :state) '("finished" "uncertain")))
     (let* ((event (pichat-job-followup-event
-                   run (pichat-job-context store run)
+                   run (pichat-job-stop-context store run)
                    (list :round (plist-get (pichat-job--chain data (plist-get run :id)) :round))))
            (snapshot (plist-get run :after-job))
            (limit (or queue-limit 20))

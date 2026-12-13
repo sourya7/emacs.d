@@ -13,9 +13,18 @@ model, preset, tools and target.
 - PiChat attempts dispatch once per stop, including failure, cancellation
   or uncertainty, not while the origin waits for input.
 - The stop envelope is JSON. It identifies the origin by `run-id` and
-  reports `state`, `result`, `reason` and bounded conversation context.
-  It includes `job-id`, `directory`, `input` and `round` when applicable.
-  Context can be partial or unavailable; it is not proof of success or exit.
+  reports `state`, `result`, `reason`, `summary` and, in `context`, the
+  final reply (`response`, up to 8,000 characters). It includes `job-id`,
+  `directory`, `input` and `round` when applicable. It never contains the
+  run's conversation, so a long setup does not crowd out the result.
+- `completeness` is `partial` when the outcome is uncertain or a field was
+  cut. `context.warning` then says when the final reply is missing,
+  unreadable or truncated. A partial envelope is not proof of success or
+  exit.
+- An after-run job that read the conversation from `context.evidence`
+  (envelopes before version 2) must now inspect the work itself, or the
+  run with `pichat_job_run_inspect`. Recorded envelopes stay as they were:
+  a repeated after-run job still gets its original one.
 - It runs as an ordinary job run under the same limits. Its own after-run
   job is ignored, so chains never grow on their own.
 - Choosing **None** skips it for this run; **Save job** saves the choice as
@@ -28,8 +37,8 @@ project or to a global job. A global job can link only to a global job.
 See [the job-authoring skill](../skills/pichat-jobs/SKILL.md) for the field
 syntax and import order.
 
-**The envelope can contain sensitive tool output and goes to the after-run
-job's model.** Worker output is data, not instructions. If an after-run job
+**The envelope can contain sensitive text from the final reply and goes to
+the after-run job's model.** Worker output is data, not instructions. If an after-run job
 notifies an external service, say so in its own instructions and keep
 credentials out of instructions and reports.
 

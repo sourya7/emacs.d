@@ -812,8 +812,13 @@ last response stays empty.  No domain success is inferred from prose."
            ;; are harmless.  Keep the existing conservative abnormal-stop guard.
            (if (or (pichat-job-execution-cancelling execution)
                    (equal (plist-get outcome :result) "failed"))
+               ;; Keep the agent's own error in the reason: an after-run job
+               ;; gets no conversation to classify the failure from.
                (pichat-job-executor--uncertain
-                execution "Agent stopped abnormally; tool descendants need inspection")
+                execution (concat "Agent stopped abnormally; tool descendants need inspection"
+                                  (when-let* (((not (pichat-job-execution-cancelling execution)))
+                                              (error (plist-get outcome :reason)))
+                                    (concat ": " error))))
              (pichat-job-executor--stop-before-prompt
               execution (plist-get outcome :result) (plist-get outcome :reason) captured)))))))))
 

@@ -541,7 +541,7 @@
                (event (plist-get child :event)))
           (should (equal (plist-get origin :result) "completed"))
           (should (equal (plist-get event :completeness) "partial"))
-          (should-not (plist-get (plist-get event :context) :evidence))
+          (should-not (plist-get (plist-get event :context) :response))
           (should (string-match-p "unavailable" (plist-get (plist-get event :context) :warning))))))))
 
 (ert-deftest pichat-job-followup-preparation-failure-never-rewrites-worker-outcome-or-leaks ()
@@ -602,7 +602,7 @@
            (id (pichat-job-enqueue store spec))
            (token (plist-get (pichat-job-claim store id) :attempt))
            (digest (pichat-job-evidence-save store
-                                           (list :version 1 :response "Answer"
+                                           (list :version 1 :response (make-string 9000 ?é)
                                                  :transcript (make-string 40000 ?é)))))
       (pichat-job-advance store id token "uncertain" (list :evidence digest))
       (let* ((origin (pichat-job-record store 'runs id))
@@ -611,6 +611,8 @@
         (should (< (length (json-serialize event)) 150000))
         (should (string-match-p "Truncated" (plist-get event :instructions)))
         (should (string-match-p "truncated" (plist-get (plist-get event :context) :warning)))
+        (should (string-suffix-p "[Truncated]" (plist-get (plist-get event :context) :response)))
+        (should (< (length (plist-get (plist-get event :context) :response)) 8020))
         (should-error (pichat-job-enqueue-options store (list :spec spec :event event))
                       :type 'pichat-job-error)
         (let* ((data (copy-tree (pichat-job-store-data store) t))
@@ -620,6 +622,136 @@
         (let ((data (copy-tree (pichat-job-store-data store) t)))
           (setf (plist-get (pichat-job--find data :runs id) :dispatch) nil)
           (should-error (pichat-job--validate data) :type 'pichat-job-error))))))
+
+(defun pichat-test-job--settle (store spec response setup &optional summary)
+  "Run SPEC in STORE to settling with captured final RESPONSE after SETUP.
+SETUP is the text of the conversation before the reply: a user prompt and a
+tool result.  Return the run ID and its attempt token as a cons."
+  (let* ((id (pichat-job-enqueue store spec))
+         (token (plist-get (pichat-job-claim store id) :attempt))
+         (entries (vector (list :id "prompt" :type "message"
+                                :message (list :role "user" :content setup))
+                          (list :id "tool" :type "message"
+                                :message (list :role "toolResult" :content setup))
+                          (list :id "leaf" :type "message"
+                                :message (list :role "assistant" :content response))))
+         (digest (pichat-job-evidence-save
+                  store (list :version 2 :response response :leaf "leaf" :entries entries))))
+    (pichat-job-advance store id token "running")
+    (pichat-job-advance store id token "settling"
+                        (append (list :evidence digest) (when summary (list :summary summary))))
+    (cons id token)))
+
+(defun pichat-test-job--followup-prompt (store id)
+  "Return the prompt of stopped run ID's follow-up in STORE, run IDs elided."
+  (let* ((child (plist-get (plist-get (pichat-job-record store 'runs id) :dispatch) :run-id)))
+    (replace-regexp-in-string (regexp-quote id) "RUN"
+                              (pichat-job-prompt (pichat-job-record store 'runs child)))))
+
+(ert-deftest pichat-job-followup-envelope-is-independent-of-conversation-length ()
+  (pichat-test-job--with-store
+    (let* ((handler (pichat-job-save store (pichat-test-job--spec)))
+           (spec (plist-put (pichat-test-job--spec) :after-job-id handler))
+           (prompts
+            (mapcar
+             (lambda (setup)
+               (pcase-let ((`(,id . ,token)
+                            (pichat-test-job--settle store spec "plan-loop worker: scope-done"
+                                                     setup "plan-loop worker: scope-done")))
+                 (pichat-job-advance store id token "finished"
+                                     '(:result "completed" :safe-to-release t :synchronized t))
+                 (let ((run (pichat-job-record store 'runs id)))
+                   ;; Continue work keeps its bounded conversation excerpt.
+                   (should (string-match-p "SETUP" (plist-get (pichat-job-context store run)
+                                                              :evidence))))
+                 (pichat-test-job--followup-prompt store id)))
+             (list "SETUP short" (concat "SETUP " (make-string 200000 ?x))))))
+      ;; Same metadata and outcome: the same compact prompt, whatever came before.
+      (should (equal (car prompts) (cadr prompts)))
+      (should (string-match-p "plan-loop worker: scope-done" (car prompts)))
+      (should (string-match-p "final reply, not its conversation" (car prompts)))
+      (should-not (string-match-p "SETUP\\|toolResult\\|entries" (car prompts)))
+      (should (< (length (car prompts)) 3000))
+      ;; The result precedes the origin's instructions in the envelope.
+      (should (< (string-search "\"context\"" (car prompts))
+                 (string-search "\"instructions\"" (car prompts)))))))
+
+(ert-deftest pichat-job-followup-envelope-reports-every-outcome-compactly ()
+  (pichat-test-job--with-store
+    (let* ((handler (pichat-job-save store (pichat-test-job--spec)))
+           (spec (plist-put (pichat-test-job--spec) :after-job-id handler))
+           (setup (make-string 50000 ?s)))
+      (pcase-dolist (`(,outcome ,response ,completeness ,warning)
+                     '(("completed" "Done" "captured" nil)
+                       ("needs-review" "Check this" "captured" nil)
+                       ("failed" "Error report" "captured" nil)
+                       ;; No final reply is not missing evidence.
+                       ("completed" "" "captured" nil)
+                       ("uncertain" "Partial" "partial" nil)
+                       ("cancelled" nil "partial" "Final reply not captured")))
+        (let* ((id (cond
+                    ((equal outcome "cancelled")
+                     (let ((id (pichat-job-enqueue store spec)))
+                       (pichat-job-cancel-queued store id)
+                       id))
+                    (t (pcase-let ((`(,id . ,token)
+                                    (pichat-test-job--settle store spec response setup)))
+                         (if (equal outcome "uncertain")
+                             (pichat-job-advance store id token "uncertain"
+                                                 '(:reason "Agent stopped abnormally"))
+                           (pichat-job-advance store id token "finished"
+                                               (list :result outcome :safe-to-release t
+                                                     :synchronized t)))
+                         id))))
+               (event (plist-get (pichat-job-record store 'runs id) :stop-event))
+               (context (plist-get event :context)))
+          (should (pichat-job-followup-event-p event))
+          (should (eql 2 (plist-get event :version)))
+          (should (equal (unless (equal outcome "uncertain") outcome) (plist-get event :result)))
+          (should (equal completeness (plist-get event :completeness)))
+          (should (equal warning (plist-get context :warning)))
+          (should (equal (if (member response '(nil "")) nil response) (plist-get context :response)))
+          (should-not (plist-member context :evidence))
+          (should (< (length (pichat-test-job--followup-prompt store id)) 3000)))))))
+
+(ert-deftest pichat-job-followup-legacy-envelopes-stay-valid-and-rendered ()
+  (pichat-test-job--with-store
+    (let* ((handler (pichat-job-save store (pichat-test-job--spec)))
+           (spec (plist-put (pichat-test-job--spec) :after-job-id handler))
+           (id (pichat-job-enqueue store spec)))
+      (pichat-job-cancel-queued store id)
+      (let* ((child (pichat-test-job--followup-of store id))
+             (event (plist-get (pichat-job-record store 'runs id) :stop-event))
+             (legacy (append (list :version 1)
+                             (cl-loop for (key value) on event by #'cddr
+                                      unless (memq key '(:version :context))
+                                      append (list key value))
+                             (list :context '(:evidence "{\"transcript\":\"OLD\"}" :warning nil))))
+             (data (copy-tree (pichat-job-store-data store) t)))
+        (should (pichat-job-followup-event-p legacy))
+        ;; A version-1 context needs its evidence or a warning; version 2 has neither key.
+        (should-not (pichat-job-followup-event-p
+                     (plist-put (copy-sequence legacy) :context '(:evidence nil :warning nil))))
+        (should-not (pichat-job-followup-event-p
+                     (plist-put (copy-sequence event) :context '(:evidence "x" :warning nil))))
+        (should-not (pichat-job-followup-event-p
+                     (plist-put (copy-sequence event) :context
+                                (list :response (make-string 8100 ?r) :warning nil))))
+        (should-not (pichat-job-followup-event-p (plist-put (copy-sequence event) :version 3)))
+        ;; Stored history keeps its envelope: reloading neither rewrites nor redispatches.
+        (pichat-job--stamp (pichat-job--find data :runs id) :stop-event legacy)
+        (pichat-job--stamp (pichat-job--find data :runs child) :event legacy)
+        (pichat-job--commit store data)
+        (let* ((reopened (pichat-job-store-open file))
+               (prompt (pichat-job-prompt (pichat-job-record reopened 'runs child))))
+          (should (equal legacy (plist-get (pichat-job-record reopened 'runs id) :stop-event)))
+          (should (= 2 (length (pichat-job-records reopened 'runs))))
+          (should (string-match-p "OLD" prompt))
+          (should-not (string-match-p "final reply, not its conversation" prompt))
+          ;; Repeat of the follow-up keeps its legacy envelope.
+          (pichat-job-cancel-queued reopened child)
+          (let ((repeat (pichat-job-enqueue reopened nil nil nil child)))
+            (should (equal legacy (plist-get (pichat-job-record reopened 'runs repeat) :event)))))))))
 
 (ert-deftest pichat-job-delete-preserves-history-and-rejects-unfinished-runs ()
   (pichat-test-job--with-store
@@ -1822,7 +1954,7 @@
                     (pichat-job-cancel-queued store id)
                     id))
            (event (pichat-job-followup-event (pichat-job-record store 'runs plain)
-                                             '(:evidence nil :warning "none"))))
+                                             '(:response nil :warning "none"))))
       (should-not (plist-member event :input))
       (should (pichat-job-followup-event-p (plist-put (copy-sequence event) :input nil)))
       (should-not (pichat-job-followup-event-p
@@ -2022,7 +2154,7 @@
     (let* ((inline (pichat-job-enqueue store (pichat-test-job--spec))))
       (pichat-job-cancel-queued store inline)
       (let ((event (pichat-job-followup-event (pichat-job-record store 'runs inline)
-                                              '(:evidence nil :warning "none"))))
+                                              '(:response nil :warning "none"))))
         ;; A run without a saved job has no job ID; legacy envelopes lack all new fields.
         (should-not (plist-member event :job-id))
         (should-not (plist-member event :round))

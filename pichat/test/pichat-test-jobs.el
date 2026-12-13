@@ -2360,7 +2360,16 @@
         (erase-buffer)
         (let ((pichat-jobs--expanded '(execution)))
           (pichat-jobs--render-run executor record))
-        (should (string-match-p "Previous run context" (buffer-string)))
+        (should (string-match-p "Previous run context is partial: a field was truncated"
+                                (buffer-string)))
+        (erase-buffer)
+        (setf (plist-get record :event)
+              '(:completeness "partial" :title "Worker"
+                :context (:response nil :warning "Final reply not captured")))
+        (let ((pichat-jobs--expanded '(execution)))
+          (pichat-jobs--render-run executor record))
+        (should (string-match-p "Previous run context is partial: Final reply not captured"
+                                (buffer-string)))
         (goto-char (point-min))
         (search-forward "Times (local):")
         (should (string-match-p "Queued:.* · Started:.* · Finished:" (thing-at-point 'line t))))
@@ -4043,6 +4052,9 @@ A caller never supplies the task, and Repeat checks it again."
              (runtime (pichat-job-execution-session (gethash id (pichat-job-executor-contexts executor)))))
         (pichat-test-job-wait store id "uncertain")
         (pichat-test-assert-provider-script-consumed status-file)
+        ;; The agent's own error stays in the reason, for after-run jobs.
+        (should (string-match-p "descendants need inspection: .*Synthetic provider interruption"
+                                (plist-get (pichat-job-record store 'runs id) :reason)))
         ;; This fixture ran no tools. Explicit inspection/release, not a read-only
         ;; declaration, permits continuation after the provider error.
         (pichat-rpc-stop runtime)

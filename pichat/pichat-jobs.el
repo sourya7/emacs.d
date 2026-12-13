@@ -2922,8 +2922,15 @@ and a few buttons for the next step, then the answer.  Details are folded."
       (insert (format "Run: %s\n" id))
       (when-let* ((job-id (plist-get record :job-id))) (insert "Job: " job-id "\n"))
       (insert "Trigger: " (pichat-jobs--trigger-label record) "\n")
-      (when (equal (plist-get (plist-get record :event) :completeness) "partial")
-        (insert "Previous run context is partial or unavailable.\n"))
+      (when-let* ((event (plist-get record :event))
+                  ((equal (plist-get event :completeness) "partial")))
+        (insert "Previous run context is partial: "
+                (pichat-jobs--display
+                 (or (plist-get (plist-get event :context) :warning)
+                     (if (equal (plist-get event :state) "uncertain")
+                         "the run's outcome is uncertain"
+                       "a field was truncated")))
+                "\n"))
       (insert "Instructions:\n")
       (pichat-jobs--insert-instructions (plist-get spec :instructions))
       (when-let* ((input (plist-get record :input)))

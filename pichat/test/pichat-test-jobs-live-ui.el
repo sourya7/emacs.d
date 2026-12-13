@@ -1493,7 +1493,7 @@ it when NARROW."
       (should-not (active-minibuffer-window))
       (setf (pichat-job-execution-cancelling execution) t)
       (pichat-job-executor--advance execution "settling")
-      (should (string-prefix-p "Execution: Cancelling · " (buffer-string)))
+      (should (equal "Cancelling" (pichat-test-job-status)))
       (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))
         (pichat-job-executor--advance execution "uncertain" '(:reason "Inspect descendants/workspace")))
       (should (string-match-p "Needs inspection" (buffer-string)))

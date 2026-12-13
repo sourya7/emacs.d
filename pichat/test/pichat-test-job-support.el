@@ -257,6 +257,13 @@ The single place tests open a report, so view changes touch only this."
 The single place tests open a composer without a list or report command."
   (pichat-job--compose owner kind spec))
 
+(defun pichat-test-job-status ()
+  "Return the status the current run report shows in its heading, or nil.
+The status includes any verdict, as in \"Completed · ACCEPT\"."
+  (when-let* ((start (text-property-any (point-min) (point-max) 'pichat-job-status t)))
+    (buffer-substring-no-properties
+     start (next-single-property-change start 'pichat-job-status nil (point-max)))))
+
 (defun pichat-test-job-goto-button (label)
   "Put point at the start of the visible button containing LABEL."
   (goto-char (point-min))

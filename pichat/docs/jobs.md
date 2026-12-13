@@ -120,7 +120,8 @@ its job file stays as it is.
   after-run job still reports.
 - **Repeat** and **Continue work** check the task again and take their
   turn like a new run.
-- The run's report shows **Task:** with the task's label.
+- The run's report is headed by the task's label and shows its workspace;
+  **Details** shows **Task:**.
 
 A saved job with several unfinished runs does not stand for one of them:
 `b` and the run chain on its row ask you to choose the run in Current or
@@ -263,25 +264,47 @@ browsing.
 
 ## Reports
 
-A run report starts with a short summary, then the **Answer**. **Details**
+A run report starts with a heading, then the **Answer**. **Details**
 expands the instructions, settings, timeline and related runs. A job report
 shows the instructions, the latest run, the schedule and the workspace.
 
-The summary of a run report:
+```text
+pichat-job-context · Phase 1
+Plan loop: reviewer
 
-- **Execution:** whether the run completed, failed, was cancelled or needs
-  inspection. **Completed** means the run ended normally, not that its work
+Completed · ACCEPT                       Dec 12, 23:07 MST
+5m 42s · claude-opus-5-5                 Run 2 of 2
+Workspace  ~/work/pichat-job-context/
+```
+
+The heading shows only what the run recorded:
+
+- The run's task label, then its job's name.
+- The status: whether the run completed, failed, was cancelled, needs
+  inspection or is still waiting or running, with the local time of that
+  state. **Completed** means the run ended normally, not that its work
   was accepted.
-- **Outcome:** a task reviewer can report **ACCEPT**, **CHANGES** or
-  **STOP** for the run named under **After**. The verdict appears on that
-  reviewer's report only after the reviewer completes. **Not reported**
-  means to check the **Answer** link, not to assume acceptance.
-- **After:** the run this after-run job followed (also for a Repeat or
-  Continue work of it, which keeps the same stop event), and **Started:** each run
-  this run started with `pichat_job_run_now`, with its round. **Run input it
-  gave** unfolds the input it passed, such as a reviewer's findings.
+- A task reviewer's verdict, **ACCEPT**, **CHANGES** or **STOP**, after the
+  status, once the reviewer has completed. A completed task reviewer that
+  reported none shows **Verdict not reported**: read the **Answer**, do
+  not assume acceptance. Jobs never reads a verdict from the answer.
+- How long the run took from start to finish, without its time in the
+  queue, and the model it ran with.
+- For a run in a run chain, its place, such as **Run 2 of 2**, which opens
+  the run chain (see [Following a run chain](#following-a-run-chain)).
+- For a run on a task, the task's workspace.
+
+Below it, only when they apply:
+
+- **Latest:** the run chain's latest run, on an earlier run's report.
+- **Started:** each run this run started with `pichat_job_run_now`, with
+  its round. **Run input it gave** unfolds the input it passed, such as a
+  reviewer's findings. The run this after-run job followed is **Actions →
+  Triggered by**.
 - An after-run job that did not start, and for an uncertain run what holds
   its slot and what to check (see [Uncertain runs](#uncertain-runs)).
+- **Previous run context is partial or unavailable** when the stop event
+  this run received was incomplete; **Details** says what is missing.
 
 `TAB` and `S-TAB` move between links and buttons; `RET` follows one. A few
 buttons offer the next step and do exactly what the Actions entry of the
@@ -329,8 +352,8 @@ run chain, `m` and `u` (Evil `g m`, `g u`) select and deselect the run, `j`
 
 A run that belongs to a run chain (see
 [Job automation](./job-automation.md#run-chains-and-rounds)) shows its place
-above **Details**, for example **Run chain: run 3 of 4 · round 2**, and the
-chain's latest run when that is another one. **Run chain** there, `l` in a
+in its report's heading, for example **Run 3 of 4 · round 2**, and links to
+the chain's latest run when that is another one. That place, `l` in a
 report or on a list row, and **Actions → Run chain** open the run chain
 report:
 

@@ -866,8 +866,16 @@ types.  `transient-setup' records SCOPE, which `pichat-job--menu-composer' retur
         (should (equal "queued" (plist-get (pichat-job-record store 'runs id) :state)))
         (pichat-job-advance store other (plist-get claimed :attempt) "finished"
                            '(:result "cancelled" :safe-to-release t))
+        ;; Before dispatch its report names no model: the configured one
+        ;; is not what ran.
+        (pichat-test-job-report executor 'runs id)
+        (should-not (string-match-p "pichat-fake\\|other/model\\|^model" (buffer-string)))
         (pichat-job-executor-pump executor)
         (should (equal "other/model" (plist-get (pichat-job-record store 'runs id) :execution-model)))
+        ;; Then the recorded dispatch model, without its provider, heads it.
+        (revert-buffer nil t)
+        (should (string-match-p "^model\\( \\|$\\)" (buffer-string)))
+        (should (string-match-p "^Verified dispatch model: other/model$" (buffer-string)))
         (should (= 1 (seq-count (lambda (type) (equal type "prompt")) commands)))))))
 
 (ert-deftest pichat-job-conversation-cancellation-evidence-rejects-unbounded-or-content-fields ()

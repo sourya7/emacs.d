@@ -75,7 +75,8 @@ Keep tables narrow and pad columns for monospace readability.")
            ("plan-review" . "change_log") ("plan-review" . "change_diff")
            ("plan-review" . "test"))
     :emacs-tools '("pichat_job_inspect" "pichat_job_run_now"
-                   "pichat_job_run_inspect" "pichat_job_report_verdict"))
+                   "pichat_job_run_inspect" "pichat_job_run_evidence"
+                   "pichat_job_report_verdict"))
 
   ;; Plan-loop orchestrator chat: starts and cancels worker runs for a plan's
   ;; tasks (a fresh start requires individual approval),

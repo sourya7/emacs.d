@@ -1007,26 +1007,34 @@
       (should (= (length (pichat-job-records store 'runs)) 0))
       (let* ((id (pichat-job-enqueue store (pichat-test-job-composer-spec settings-scope))))
         (pichat-test-job-report executor 'runs id)
-        (pichat-test-job-press "Details")
+        (pichat-test-job-press "Execution details")
         (goto-char (point-min))
-        (should (search-forward "After this run: Review files · Waiting for this run to stop" nil t))
+        (should (re-search-forward "^  After this run +Review files · Waiting for this run to stop$" nil t))
         (should-not (button-at (1- (point))))
         (should-not (member "After-run run" (pichat-test-job-actions)))
-        (pichat-test-job-press "Details")
+        (pichat-test-job-press "Execution details")
         (pichat-job-cancel-queued store id)
         (let ((child (plist-get (plist-get (pichat-job-record store 'runs id) :dispatch) :run-id)))
           (pichat-test-job-report executor 'runs id)
-          (pichat-test-job-press "Details")
+          (pichat-test-job-press "Execution details")
           (should-not (string-match-p "View follow-up run" (buffer-string)))
           (goto-char (point-min))
-          (should (search-forward "After this run: Review files · Waiting" nil t))
+          (should (re-search-forward "^  After this run +Review files · Waiting" nil t))
           (should-not (button-at (1- (point))))
           (should-not (member "Triggered by" (pichat-test-job-actions)))
           (pichat-test-job-command "After-run run")
           (should (equal pichat-jobs--detail (cons 'runs child)))
-          (pichat-test-job-press "Details")
-          (should (string-match-p "Triggered by: Review files" (buffer-string)))
           (should (string-match-p "context is partial" (buffer-string)))
+          (unless (member 'execution pichat-jobs--expanded)
+            (pichat-test-job-press "Execution details"))
+          ;; The trigger links the run this one followed.
+          (goto-char (point-min))
+          (should (re-search-forward "^  Trigger +After run · Review files$" nil t))
+          (let ((report (current-buffer)))
+            (button-activate (button-at (1- (point))))
+            (should (equal pichat-jobs--detail (cons 'runs id)))
+            (quit-window)
+            (should (eq (current-buffer) report)))
           (pichat-test-job-command "Triggered by")
           (should (equal pichat-jobs--detail (cons 'runs id)))
           (should-not (pichat-session-list)))))))
@@ -1065,8 +1073,8 @@
         (goto-char (point-min))
         (should (search-forward "Not dispatched — Job queue is full" nil t))
         (should-not (button-at (1- (point))))
-        ;; It is part of the summary, above the answer and Details.
-        (should (< (point) (save-excursion (search-forward "▸ Details"))))
+        ;; It is part of the summary, above the answer and the folds.
+        (should (< (point) (save-excursion (search-forward "▸ Execution details"))))
         (should (equal "Cancelled" (pichat-test-job-status)))
         (should (string-match-p "^After this run: " (buffer-string)))
         (should-not (string-match-p "View follow-up run" (buffer-string)))
@@ -1418,17 +1426,20 @@
       (pichat-job-save store (plist-put (copy-tree spec t) :title "New definition title") job)
       (pichat-test-job-report executor 'runs id)
       (should (string-prefix-p "100%% original title" header-line-format))
-      (should (string-match-p (regexp-quote (substring job 0 12)) header-line-format))
+      ;; Report metadata has no IDs; Actions and raw settings show them.
+      (should-not (string-match-p (regexp-quote (substring job 0 12)) header-line-format))
       ;; The report names the run's captured title once, never the job's new one.
       (should (string-prefix-p "100% original title\n" (buffer-string)))
       (should (= 1 (how-many "original title" (point-min) (point-max))))
       (should-not (string-match-p "New definition title" (buffer-string)))
       (should-not (string-match-p (regexp-quote (plist-get spec :instructions)) (buffer-string)))
       (should (string-match-p (regexp-quote (pichat-jobs--local-time clock "%b %-d, %H:%M %Z")) (buffer-string)))
-      (pichat-test-job-press "Details")
-      (should (string-match-p (regexp-quote id) (buffer-string)))
-      (should (string-match-p (regexp-quote job) (buffer-string)))
+      (pichat-test-job-press "Execution details")
+      (should-not (string-match-p (regexp-quote (plist-get spec :instructions)) (buffer-string)))
+      (pichat-test-job-press "Instructions")
       (should (string-match-p (regexp-quote (plist-get spec :instructions)) (buffer-string)))
+      (dolist (hidden (list id job))
+        (should-not (string-match-p (regexp-quote hidden) (buffer-string))))
       (pichat-test-job-report executor 'jobs job)
       (should (string-prefix-p (plist-get spec :instructions) (buffer-string)))
       (should-not (string-match-p "Open latest run" (buffer-string)))
@@ -1454,7 +1465,7 @@
       (should-not (member "Copy saved-session path" (pichat-test-job-actions)))
       (pichat-test-job-report executor 'runs id)
       (should (member "Copy saved-session path" (pichat-test-job-actions)))
-      (pichat-test-job-press "Details")
+      (pichat-test-job-press "Execution details")
       (should-not (string-match-p "Copy saved-session path" (buffer-string)))
       (let ((before (copy-tree (pichat-job-store-data store) t))
             (report (current-buffer)))
@@ -1488,8 +1499,7 @@
                    (funcall callback t nil))))
         (pichat-job-executor--advance execution "uncertain" '(:reason "Remote exit unknown"))
         (pichat-test-job-report executor 'runs id)
-        (pichat-test-job-press "Details")
-        (should (string-match-p "Reservation: Held" (buffer-string)))
+        (should (string-match-p "^Holds a run slot" (buffer-string)))
         (should (string-match-p "^- whether Pi still runs: Recheck remote Pi exit$" (buffer-string)))
         (should (member "Recheck remote Pi exit" (pichat-test-job-actions)))
         (button-activate (pichat-test-job-goto-button "Recheck remote Pi exit"))
@@ -1811,8 +1821,8 @@
         (pichat-test-job-report executor 'runs id)
         (should-not (string-match-p "Preview conversation\\|Diagnostics\\|Repeat…\\|Continue work…" (buffer-string)))
         (should-not (string-match-p "Actions…" (buffer-string)))
-        (pichat-test-job-goto-button "Details")
-        (should (looking-at "▸ Details"))
+        (pichat-test-job-goto-button "Execution details")
+        (should (looking-at "▸ Execution details"))
         (let ((actions (pichat-test-job-actions)))
           (should (member "Repeat…" actions))
           (should (member "Preview conversation" actions))
@@ -2341,9 +2351,9 @@
       (should-not (eq (plist-get (pichat-job-admission store waiter 1) :ready) t))
       (should-error (pichat-job-executor-recheck-exit executor id #'ignore) :type 'user-error)
       (should-not (plist-get (pichat-job-record store 'runs id) :result))
-      (pichat-test-job-press "Details")
-      (should (string-match-p "Reservation: Held" (buffer-string)))
-      (should (string-match-p "Finished:[[:space:]]+Not established" (buffer-string)))
+      (should (string-match-p "^Holds a run slot" (buffer-string)))
+      (pichat-test-job-press "Execution details")
+      (should (string-match-p "^  Finished +Not established$" (buffer-string)))
       (should-not (plist-get (pichat-job-record store 'runs id) :finished-at)))))
 
 (ert-deftest pichat-jobs-attention-and-narrow-lists-retain-work-and-local-queue-time ()
@@ -2428,8 +2438,8 @@
       (let ((config (copy-tree (plist-get spec :configuration))))
         (setf (plist-get config :tools) '(:builtins ["read"]))
         (should (equal (pichat-jobs--tools-summary config) "read")))
-      ;; A recorded partial context warns once above the answer; Details
-      ;; give the reason.  A complete event warns nowhere.
+      ;; A recorded partial context warns once above the answer; Execution
+      ;; details give the reason.  A complete event warns nowhere.
       (setf (plist-get record :event) '(:completeness "complete" :title "Worker"))
       (with-temp-buffer
         (let ((pichat-jobs--expanded '(execution)))
@@ -2442,12 +2452,12 @@
         (goto-char (point-min))
         (search-forward "Previous run context is partial or unavailable.")
         (should (eq 'warning (get-text-property (1- (point)) 'face)))
-        (should (< (point) (save-excursion (search-forward "▸ Details"))))
+        (should (< (point) (save-excursion (search-forward "▸ Execution details"))))
         (erase-buffer)
         (let ((pichat-jobs--expanded '(execution)))
           (pichat-jobs--render-run executor record))
         (should (= 1 (how-many "Previous run context is partial" (point-min) (point-max))))
-        (should (string-match-p "Previous run context: a field was truncated"
+        (should (string-match-p "^  Context +.*Partial: a field was truncated$"
                                 (buffer-string)))
         (erase-buffer)
         (setf (plist-get record :event)
@@ -2455,11 +2465,11 @@
                 :context (:response nil :warning "Final reply not captured")))
         (let ((pichat-jobs--expanded '(execution)))
           (pichat-jobs--render-run executor record))
-        (should (string-match-p "Previous run context: Final reply not captured"
+        (should (string-match-p "^  Context +.*Partial: Final reply not captured$"
                                 (buffer-string)))
-        (goto-char (point-min))
-        (search-forward "Times (local):")
-        (should (string-match-p "Queued:.* · Started:.* · Finished:" (thing-at-point 'line t))))
+        ;; A queued run has only its queue time.
+        (should (string-match-p "^  Queued +[0-9:]+$" (buffer-string)))
+        (should-not (string-match-p "^  \\(Started\\|Finished\\) " (buffer-string))))
       ;; A consumed one-shot is omitted from the summary, not its history.
       (let ((saved (pichat-job-record store 'jobs job)))
         (setf (plist-get saved :schedule)
@@ -2949,14 +2959,16 @@ opens that run's report and starts nothing."
           (should (= 2 (length started)))
           (should (equal (cons 'runs a) pichat-jobs--detail))
           (should (string-match-p (concat "Task A · t1 already has run " a) (car messages)))
-          ;; The report names the task and the workspace it changes.
+          ;; The report names the task and the workspace it changes; the
+          ;; concurrency policy stays in raw settings.
           (pichat-test-job-report executor 'runs a)
-          (pichat-test-job-press "Details")
+          (pichat-test-job-press "Execution details")
           (let ((text (buffer-string)))
-            (should (string-match-p "^Task: A · t1 · changes its workspace (plans)$" text))
-            (should (string-match-p (concat "^Runs at once: One per task workspace · verified jj workspace "
-                                            (regexp-quote (plist-get tasks :a)))
-                                    text)))
+            (should (string-prefix-p "A · t1\n" text))
+            (should (string-match-p (concat "^Workspace  "
+                                            (regexp-quote (abbreviate-file-name (plist-get tasks :a))))
+                                    text))
+            (should-not (string-match-p "Runs at once\\|^Task" text)))
           ;; A saved job with two unfinished runs never stands for one of them.
           (pichat-jobs)
           (pichat-jobs--select worker)
@@ -3401,8 +3413,8 @@ A caller never supplies the task, and Repeat checks it again."
       (should-not (string-match-p "Runtime ID:" (buffer-string)))
       (should-not (string-match-p "independent verification" (buffer-string)))
       (should-error (pichat-jobs--preview executor id) :type 'user-error)
-      (pichat-test-job-press "Details")
-      (should (string-match-p "Times (local):" (buffer-string)))
+      (pichat-test-job-press "Execution details")
+      (should (string-match-p "^  Finished +" (buffer-string)))
       (should-not (string-match-p "Runtime ID:" (buffer-string)))
       (should-not (string-match-p "Copy saved-session path" (buffer-string)))
       (should-not (member "Copy saved-session path" (pichat-test-job-actions)))
@@ -3479,7 +3491,7 @@ A caller never supplies the task, and Repeat checks it again."
                   ((symbol-function 'browse-url) (lambda (url &rest _) (push url opened))))
           ;; Job reports have no buttons besides folds; runs keep answer URLs.
           (dolist (case (list (list 'jobs job 'definition "Details" nil)
-                             (list 'runs run 'execution "Details"
+                             (list 'runs run 'instructions "Instructions"
                                    '("Safe link" "Unsafe link"))))
             (cl-destructuring-bind (kind id section label actions) case
               (pichat-test-job-report executor kind id)
@@ -3572,7 +3584,7 @@ A caller never supplies the task, and Repeat checks it again."
                                            (progn (should (string-prefix-p "DUPLICATED_TITLE\n" (buffer-string)))
                                                   (should (= 1 (how-many "DUPLICATED_TITLE" (point-min) (point-max)))))
                                          (should-not (string-match-p "DUPLICATED_TITLE" (buffer-string))))
-                                       (when (eq kind 'runs) (pichat-test-job-press "Details"))
+                                       (when (eq kind 'runs) (pichat-test-job-press "Instructions"))
 				       (should-not (string-match-p "^Task$\\|^Instructions$\\|Full task" (buffer-string)))
 				       (goto-char (text-property-any (point-min) (point-max) 'pichat-job-section 'task))
 				       (let* ((start (point))
@@ -3666,12 +3678,13 @@ A caller never supplies the task, and Repeat checks it again."
           (cl-letf (((symbol-function 'pichat-rpc-send) (lambda (&rest _) (ert-fail "Sent RPC")))
                     ((symbol-function 'pichat-start-prepared-session) (lambda (&rest _) (ert-fail "Started Pi"))))
             (pichat-test-job-report executor 'runs id)
-            (pichat-test-job-press "Details")
-            (should (string-match-p "Preset: standard · Tools: Pi defaults" (buffer-string)))
+            (pichat-test-job-press "Execution details")
+            (should (string-match-p "^  Preset +standard$" (buffer-string)))
+            ;; Tool lists stay in raw settings.
+            (should-not (string-match-p "Tools" (buffer-string)))
             (dolist (timestamp '("2026-11-01T00:44:48Z" "2026-11-01T00:45:29Z"))
               (should (string-match-p
-                       (regexp-quote (format-time-string "%Y-%m-%d %H:%M:%S %Z"
-                                                         (date-to-time timestamp)))
+                       (regexp-quote (format-time-string "%H:%M:%S" (date-to-time timestamp)))
                        (buffer-string))))
             (dolist (hidden (list "Project/workspace:" "Run ID:" "Saved session:" "Runtime ID:"
                                   "Repeated from:" ".414546363" ".447431017" ".224605175"))
@@ -3682,10 +3695,9 @@ A caller never supplies the task, and Repeat checks it again."
             (pichat-test-job-press "Copy saved-session path")
             (should (equal (current-kill 0) file))
             (should-not (string-match-p "Instructions & settings" (buffer-string)))
-            (should (string-match-p (regexp-quote id) (buffer-string)))
-            (dolist (hidden (list origin "captured-runtime"))
+            (dolist (hidden (list id origin "captured-runtime"))
               (should-not (string-match-p (regexp-quote hidden) (buffer-string))))
-            (should (string-match-p "Repeated from an earlier run." (buffer-string)))
+            (should (string-match-p "^  Trigger +Repeat of Inspect$" (buffer-string)))
             (let ((report (current-buffer)))
               (pichat-test-job-press "Previous run")
               (should (equal pichat-jobs--detail (cons 'runs origin)))
@@ -3709,9 +3721,9 @@ A caller never supplies the task, and Repeat checks it again."
           (let* ((spec (pichat-test-job-spec project-dir))
                  (job (pichat-job-save store spec))
                  ids)
-            (dolist (scenario '(("2026-11-01T00:44:48.414546363Z" "2026-10-31 20:44:48 EDT")
-                                ("2026-11-01T05:50:00Z" "2026-11-01 01:50:00 EDT")
-                                ("2026-11-01T06:10:00Z" "2026-11-01 01:10:00 EST")))
+            (dolist (scenario '(("2026-11-01T00:44:48.414546363Z" "Oct 31, 20:44 EDT" "20:44:48")
+                                ("2026-11-01T05:50:00Z" "Nov 1, 01:50 EDT" "01:50:00")
+                                ("2026-11-01T06:10:00Z" "Nov 1, 01:10 EST" "01:10:00")))
               (cl-letf (((symbol-function 'pichat-job--now) (lambda () (car scenario))))
                 (let* ((id (pichat-job-enqueue store nil job))
                        (token (plist-get (pichat-job-claim store id) :attempt)))
@@ -3721,10 +3733,13 @@ A caller never supplies the task, and Repeat checks it again."
                   (pichat-job-advance store id token "finished"
                                       '(:result "completed" :safe-to-release t :synchronized t))
                   (pichat-test-job-report executor 'runs id)
-                  (should-not (string-match-p (regexp-quote (cadr scenario)) (buffer-string)))
-                  (pichat-test-job-press "Details")
-                  (should (string-match-p "Times (local):" (buffer-string)))
+                  ;; The heading has the date and zone; the timeline, on
+                  ;; the same day, only the time.
                   (should (string-match-p (regexp-quote (cadr scenario)) (buffer-string)))
+                  (should-not (string-match-p (regexp-quote (nth 2 scenario)) (buffer-string)))
+                  (pichat-test-job-press "Execution details")
+                  (should (string-match-p (concat "^  Finished +" (nth 2 scenario) "$")
+                                          (buffer-string)))
                   (pichat-test-job-press "Inspect raw settings…")
                   (should (eq pichat-jobs--section 'raw))
                   (should (string-match-p (regexp-quote (car scenario)) (buffer-string)))
@@ -3773,7 +3788,7 @@ A caller never supplies the task, and Repeat checks it again."
             (dolist (label secondary-controls)
               (should-not (string-match-p (regexp-quote label) (buffer-string))))
             (goto-char (point-min))
-            (dolist (label '("Captured answer" "Details"))
+            (dolist (label '("Captured answer" "Execution details"))
               (should (search-forward label nil t)))
             ;; View chat and Cancel run… are reached through Actions only.
             (dolist (label '("View chat" "Cancel run…"))
@@ -3785,7 +3800,7 @@ A caller never supplies the task, and Repeat checks it again."
             ;; The copy shortcut stays available while its button is hidden.
             (call-interactively (key-binding (kbd "w")))
             (should (equal (current-kill 0) markdown))
-            (pichat-test-job-press "Details")
+            (pichat-test-job-press "Execution details")
             (should-not (string-match-p "Inspect raw settings…" (buffer-string)))
             (dolist (label '("Copy response Markdown" "View response source" "Inspect raw settings…"))
               (should (member label (pichat-test-job-actions))))
@@ -3807,7 +3822,7 @@ A caller never supplies the task, and Repeat checks it again."
             (should (eq report (current-buffer)))
             (revert-buffer nil t)
             (should (member 'execution pichat-jobs--expanded))
-            (pichat-test-job-press "Details")
+            (pichat-test-job-press "Execution details")
             (dolist (label secondary-controls)
               (should-not (string-match-p (regexp-quote label) (buffer-string)))))
           (should (equal before (pichat-job-record store 'runs id))))))))
@@ -3835,7 +3850,7 @@ A caller never supplies the task, and Repeat checks it again."
         (goto-char (point-min))
         (search-forward "Unsafe link")
         (should-error (pichat-response-view-open-link-at-point) :type 'user-error)
-        (pichat-test-job-press "Details")
+        (pichat-test-job-press "Execution details")
         (revert-buffer nil t)
         (should (member 'execution pichat-jobs--expanded))
         (pichat-test-job-press "Preview conversation")
@@ -4197,8 +4212,9 @@ A caller never supplies the task, and Repeat checks it again."
         (should-not (string-match-p text (buffer-string))))
       (should (member "Release reservation…" (pichat-test-job-actions)))
       (should-not (member "Copy response Markdown" (pichat-test-job-actions)))
-      (pichat-test-job-press "Details")
-      (should (string-match-p "Reservation: Held" (buffer-string)))
+      (should (string-match-p "^Holds a run slot" (buffer-string)))
+      (pichat-test-job-press "Execution details")
+      (should (string-match-p "^  Finished +Not established$" (buffer-string)))
       (should-not (string-match-p "Remote exit recheck unavailable" (buffer-string)))
       (should (equal (plist-get (pichat-job-record store 'runs id) :state) "uncertain")))))
 
@@ -6188,9 +6204,11 @@ The later picker, if any, keeps its token and its own Apply/Cancel decides."
           (should (equal (plist-get run :job-id) job))
           (should (equal (plist-get run :input) "plan: a; scope: b"))
           (pichat-test-job-report executor 'runs (plist-get run :id))
-          (should-not (string-match-p "Run input:" (buffer-string)))
-          (pichat-test-job-press "Details")
-          (should (string-match-p "Run input:\n" (buffer-string)))
+          (should-not (string-match-p "Run input" (buffer-string)))
+          (pichat-test-job-press "Execution details")
+          (should-not (string-match-p "plan: a; scope: b" (buffer-string)))
+          (pichat-test-job-press "Instructions")
+          (should (string-match-p "^Run input\n" (buffer-string)))
           (should (string-match-p "plan: a; scope: b" (buffer-string))))
         (pichat-test-job-report executor 'jobs job)
         (pichat-test-job-press "Details")
@@ -6267,9 +6285,10 @@ The later picker, if any, keeps its token and its own Apply/Cancel decides."
             (should-not (plist-member run :input))
             ;; Run details name both the origin of the envelope and the repeated run.
             (pichat-test-job-report executor 'runs (plist-get run :id))
-            (unless (member 'execution pichat-jobs--expanded) (pichat-test-job-press "Details"))
-            (should (string-match-p "Triggered by: Worker" (buffer-string)))
-            (should (string-match-p "Repeated from an earlier run" (buffer-string)))
+            (unless (member 'execution pichat-jobs--expanded) (pichat-test-job-press "Execution details"))
+            (should (string-match-p "^  Context +Worker, kept from the earlier run\\b" (buffer-string)))
+            (should (string-match-p "^  Trigger +Repeat of " (buffer-string)))
+            (should-not (string-match-p "After run ·" (buffer-string)))
             (should (string-match-p "\\bRun 3 of 3$" (buffer-string)))))))))
 
 (ert-deftest pichat-jobs-new-composer-run-once-asks-for-declared-input ()
@@ -6298,13 +6317,17 @@ The later picker, if any, keeps its token and its own Apply/Cancel decides."
           ;; The heading names its place in the chain, as a link.
           (should (string-match-p "\\bRun 3 of 3 · round 2$" (buffer-string)))
           (should (< (string-match "Run 3 of 3" (buffer-string))
-                     (string-match "▸ Details" (buffer-string))))
+                     (string-match "▸ Execution details" (buffer-string))))
           (pichat-test-job-goto-button "Run 3 of 3")
-          (pichat-test-job-press "Details")
-          (should (string-match-p "Trigger: Requested by a job run" (buffer-string)))
+          (pichat-test-job-press "Execution details")
           (goto-char (point-min))
-          (should (search-forward "Requested by: Reviewer" nil t))
-          (should-not (button-at (1- (point))))
+          (should (re-search-forward "^  Trigger +Requested by Reviewer$" nil t))
+          ;; The requesting run is linked, as in Actions.
+          (let ((report (current-buffer)))
+            (button-activate (button-at (1- (point))))
+            (should (equal pichat-jobs--detail (cons 'runs r1)))
+            (quit-window)
+            (should (eq (current-buffer) report)))
           (pichat-test-job-command "Requested by")
           (should (equal pichat-jobs--detail (cons 'runs r1)))
           (should (string-match-p "\\bRun 2 of 3 · round 1$" (buffer-string)))
@@ -6340,7 +6363,7 @@ The later picker, if any, keeps its token and its own Apply/Cancel decides."
               (pichat-job-cancel-queued store w3))
             ;; A single run shows no chain line and offers no Run chain.
             (pichat-test-job-report executor 'runs alone)
-            (unless (member 'execution pichat-jobs--expanded) (pichat-test-job-press "Details"))
+            (unless (member 'execution pichat-jobs--expanded) (pichat-test-job-press "Execution details"))
             (should-not (string-match-p "Run chain\\|Run [0-9]+ of\\|^Latest:\\|Requested by:"
                                         (buffer-string)))
             (should-not (member "Run chain" (pichat-test-job-actions)))
@@ -6598,9 +6621,10 @@ FIELD is :created-at, :started-at or :finished-at."
           (should (string-match-p "^  ▸ Run input it gave$" text))
           (should-not (string-match-p "findings (round 1)" text))
           (should (string-match-p "^Answer\n[^▸]*Changes needed\\." text)))
-        ;; Keyboard order: chain, started run, folded input, details.
+        ;; Keyboard order: chain, started run, folded input, then the folds.
         (should (equal (pichat-test-jobs-button-labels)
-                       (list "Run 2 of 3" (concat "3. " task) "▸ Run input it gave" "▸ Details")))
+                       (list "Run 2 of 3" (concat "3. " task) "▸ Run input it gave"
+                             "▸ Instructions" "▸ Execution details")))
         (should-not (pichat-test-jobs-command-buttons))
         (pichat-test-job-press "Run input it gave")
         (should (string-match-p "findings (round 1):\n1\\. Fix the parser" (buffer-string)))
@@ -6631,7 +6655,8 @@ FIELD is :created-at, :started-at or :finished-at."
           (should (equal "Completed" (pichat-test-job-status)))
           (should (string-match-p "^Answer\n[^▸]*Changes needed\\." text))
           (should-not (string-match-p "^Started:\\|^Latest:\\|^Next:\\|Run [0-9]+ of\\|Workspace" text)))
-        (should (equal (pichat-test-jobs-button-labels) '("▸ Details")))))))
+        (should (equal (pichat-test-jobs-button-labels)
+                       '("▸ Instructions" "▸ Execution details")))))))
 
 (defun pichat-test-jobs-set-fields (store id &rest fields)
   "Set run ID's FIELDS, a plist such as (:started-at TIMESTAMP), in STORE."
@@ -6642,9 +6667,9 @@ FIELD is :created-at, :started-at or :finished-at."
     (pichat-job--commit store data)))
 
 (defun pichat-test-jobs-heading ()
-  "Return the current run report's text above its answer or Details."
+  "Return the current run report's text above its answer or its folds."
   (let ((text (buffer-string)))
-    (substring text 0 (string-match "^Answer$\\|^▸ Details" text))))
+    (substring text 0 (string-match "^Answer$\\|^▸ Instructions\\|^▸ Execution details" text))))
 
 (ert-deftest pichat-jobs-review-report-shows-a-verdict-only-after-successful-settlement ()
   (pichat-test-with-job-views
@@ -6766,7 +6791,8 @@ FIELD is :created-at, :started-at or :finished-at."
                                         heading))
             (should-not (string-match-p (regexp-quote review) heading))
             (should (string-match-p "^Answer\n[^▸]*\nplan-loop reviewer: ACCEPT$" (buffer-string)))
-            (should (equal (pichat-test-jobs-button-labels) '("Run 2 of 2" "▸ Details")))
+            (should (equal (pichat-test-jobs-button-labels)
+                           '("Run 2 of 2" "▸ Instructions" "▸ Execution details")))
             (button-activate (pichat-test-job-goto-button "Run 2 of 2"))
             (should (derived-mode-p 'pichat-jobs-chain-mode))
             (should (equal review (get-text-property (point) 'pichat-job-run-id)))
@@ -6780,7 +6806,8 @@ FIELD is :created-at, :started-at or :finished-at."
                              "5m 42s · pichat-fake\nRun 2 of 2\n"
                              "Workspace  " workspace "\n\n\\'")
                      (pichat-test-jobs-heading)))
-            (should (equal (pichat-test-jobs-button-labels) '("Run 2 of 2" "▸ Details")))
+            (should (equal (pichat-test-jobs-button-labels)
+                           '("Run 2 of 2" "▸ Instructions" "▸ Execution details")))
             ;; A label and a path wider than the window are kept whole,
             ;; for visual-line-mode to wrap, and the full path is at hand.
             (let* ((record (pichat-job-record store 'runs review))
@@ -6827,6 +6854,210 @@ FIELD is :created-at, :started-at or :finished-at."
           (pichat-test-jobs-set-fields store alone :started-at nil)
           (revert-buffer nil t)
           (should (string-match-p "^pichat-fake$" (pichat-test-jobs-heading))))))))
+
+(ert-deftest pichat-jobs-run-report-folds-instructions-and-execution-details-independently ()
+  (let ((previous-zone (getenv "TZ")))
+    (unwind-protect
+        (pichat-test-with-job-views
+          (set-time-zone-rule "MST7")
+          (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))
+            (let* ((pichat-job-task-adapters nil)
+                   (tasks (pichat-test-job-tasks store project-dir))
+                   (worker (plist-get tasks :worker))
+                   (directory (regexp-quote (abbreviate-file-name (plist-get tasks :repo))))
+                   (work (pichat-job-enqueue-options
+                          store (list :job-id worker :input "A t1"
+                                      :task (pichat-job-task-resolve
+                                             (pichat-job-record store 'jobs worker) "A t1"))))
+                   (digest (pichat-job-evidence-save
+                            store '(:version 1 :response "Done." :transcript "T")))
+                   (_ (pichat-test-jobs-finish store work "completed" digest))
+                   (review (plist-get (plist-get (pichat-job-record store 'runs work) :dispatch)
+                                      :run-id))
+                   (_ (pichat-test-jobs-finish store review "completed" digest))
+                   (width 80)
+                   before)
+              (pichat-test-jobs-set-fields store review :created-at "2026-12-13T06:01:35Z"
+                                           :started-at "2026-12-13T06:01:36Z"
+                                           :finished-at "2026-12-13T06:07:18Z")
+              (setq before (copy-tree (pichat-job-store-data store) t))
+              (cl-letf (((symbol-function 'pichat-jobs--width) (lambda () width))
+                        ((symbol-function 'pichat-job-executor-submit-options)
+                         (lambda (&rest _) (ert-fail "Submitted work")))
+                        ((symbol-function 'pichat-start-prepared-session)
+                         (lambda (&rest _) (ert-fail "Started Pi"))))
+                (pichat-test-job-report executor 'runs review)
+                ;; Both folds start closed, after the answer.
+                (should (equal (pichat-test-jobs-button-labels)
+                               '("Run 2 of 2" "▸ Instructions" "▸ Execution details")))
+                (should-not (string-match-p "Inspect the supplied files\\|Trigger" (buffer-string)))
+                (pichat-test-job-press "Execution details")
+                (should (equal pichat-jobs--expanded '(execution)))
+                (should (string-match-p
+                         (concat "\n▸ Instructions\n▾ Execution details\n\n"
+                                 "  Trigger +After run · Worker\n"
+                                 "  Preset +review\n"
+                                 "  Target +local\n"
+                                 "  Directory +" directory "\n\n"
+                                 "  Queued +23:01:35\n"
+                                 "  Started +23:01:36\n"
+                                 "  Finished +23:07:18\n\\'")
+                         (buffer-string)))
+                ;; No IDs, tool lists or concurrency policy, even expanded.
+                (dolist (hidden (list review work worker "Tools" "Runs at once" "Task"))
+                  (should-not (string-match-p (regexp-quote hidden) (buffer-string))))
+                (should-not (string-match-p (regexp-quote review) header-line-format))
+                ;; The folds open and close independently.
+                (pichat-test-job-press "Instructions")
+                (should (string-match-p "^▾ Instructions\n\n.*Inspect the supplied files\\."
+                                        (buffer-string)))
+                (should (member 'execution pichat-jobs--expanded))
+                (pichat-test-job-press "Execution details")
+                (should (equal pichat-jobs--expanded '(instructions)))
+                (should-not (string-match-p "Trigger" (buffer-string)))
+                (pichat-test-job-press "Execution details")
+                ;; Refreshing or folding text above keeps point on its row.
+                (goto-char (point-min))
+                (re-search-forward "^  Directory +")
+                (revert-buffer nil t)
+                (should (string-prefix-p "  Directory " (thing-at-point 'line t)))
+                (button-activate (save-excursion (pichat-test-job-goto-button "Instructions")))
+                (should (equal pichat-jobs--expanded '(execution)))
+                (should (string-prefix-p "  Directory " (thing-at-point 'line t)))
+                ;; The trigger links the run it followed.
+                (let ((report (current-buffer)))
+                  (button-activate (pichat-test-job-goto-button "Worker"))
+                  (should (equal pichat-jobs--detail (cons 'runs work)))
+                  ;; The work run's Instructions hold its run input.
+                  (pichat-test-job-press "Instructions")
+                  (should (string-match-p "^Run input\n.*A t1" (buffer-string)))
+                  (pichat-test-job-press "Execution details")
+                  (should (string-match-p "^  Trigger +Manual\n" (buffer-string)))
+                  (should (string-match-p "^  After this run +Reviewer · Completed\n" (buffer-string)))
+                  (quit-window)
+                  (should (eq (current-buffer) report)))
+                ;; Values wrap under their column, or stack when it is too narrow.
+                (setq width 40)
+                (revert-buffer nil t)
+                (goto-char (point-min))
+                (re-search-forward "^  Directory +")
+                (should (equal (get-text-property (point) 'wrap-prefix)
+                               (make-string (current-column) ?\s)))
+                (setq width 24)
+                (revert-buffer nil t)
+                (should (string-match-p "^  Trigger\n    After run · Worker\n" (buffer-string)))
+                ;; Overnight, the times on another day keep their date and zone.
+                (setq width 80)
+                (pichat-test-jobs-set-fields store review :finished-at "2026-12-13T07:02:00Z")
+                (setq before (copy-tree (pichat-job-store-data store) t))
+                (revert-buffer nil t)
+                (should (string-match-p "Dec 13, 00:02 MST" (buffer-string)))
+                (should (string-match-p "^  Queued +Dec 12, 23:01:35 MST\n" (buffer-string)))
+                (should (string-match-p "^  Finished +00:02:00\n" (buffer-string)))
+                ;; A run without instructions or input has no Instructions fold.
+                (let ((record (copy-tree (pichat-job-record store 'runs review) t)))
+                  (setf (plist-get (plist-get record :spec) :instructions) "")
+                  (with-temp-buffer
+                    (pichat-jobs--render-run executor record)
+                    (should-not (string-match-p "Instructions" (buffer-string)))
+                    (should (string-match-p "^▸ Execution details$" (buffer-string)))))
+                (should (equal before (pichat-job-store-data store)))))))
+      (set-time-zone-rule previous-zone))))
+
+(ert-deftest pichat-jobs-run-actions-heading-names-label-result-verdict-and-short-id ()
+  (pichat-test-with-job-views
+    (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))
+      (let* ((pichat-job-task-adapters nil)
+             (tasks (pichat-test-job-tasks store project-dir))
+             (worker (plist-get tasks :worker))
+             (work (pichat-job-enqueue-options
+                    store (list :job-id worker :input "A t1"
+                                :task (pichat-job-task-resolve
+                                       (pichat-job-record store 'jobs worker) "A t1"))))
+             (_ (pichat-test-jobs-finish store work "completed"))
+             (review (plist-get (plist-get (pichat-job-record store 'runs work) :dispatch) :run-id))
+             (token (plist-get (pichat-job-claim store review) :attempt))
+             (short (substring review 0 12))
+             (width 80))
+        (pichat-job-advance store review token "running")
+        (pichat-job-report-verdict store review work 1 "ACCEPT")
+        (pichat-job-advance store review token "settling")
+        (pichat-job-advance store review token "finished"
+                            '(:result "completed" :safe-to-release t :synchronized t))
+        (cl-flet ((heading (kind id)
+                    (pichat-test-job-report executor kind id)
+                    (pichat-test-job-actions)
+                    (let ((scope pichat-jobs--actions))
+                      (cl-letf (((symbol-function 'transient-scope) (lambda (&rest _) scope))
+                                ((symbol-function 'frame-width) (lambda (&rest _) width)))
+                        (pichat-jobs--actions-heading)))))
+          (should (equal (heading 'runs review) (concat "A · t1 · Completed · ACCEPT · " short)))
+          ;; The work run has no verdict of its own.
+          (should (equal (heading 'runs work)
+                         (concat "A · t1 · Completed · " (substring work 0 12))))
+          ;; A long label is shortened first; the short ID stays.
+          (let ((label (concat "plan: a-long-plan-identifier; scope: "
+                               "Phase 1: Put the result")))
+            (pichat-test-jobs-set-fields store review :label label)
+            (let ((text (heading 'runs review)))
+              (should (<= (string-width text) (1- width)))
+              (should (string-prefix-p "plan: a-long" text))
+              (should (string-match-p "… · Completed · ACCEPT · " text))
+              (should (string-suffix-p short text)))
+            (setq width 50)
+            (let ((text (heading 'runs review)))
+              (should (<= (string-width text) 49))
+              (should (string-suffix-p (concat " · Completed · ACCEPT · " short) text))))
+          ;; Saved jobs and lists keep their headings.
+          (setq width 80)
+          (should (equal (heading 'jobs worker) "Job · Worker")))))))
+
+(ert-deftest pichat-jobs-run-actions-heading-keeps-short-id-without-verdict-at-40-columns ()
+  (pichat-test-with-job-views
+    (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))
+      (let* ((pichat-job-task-adapters nil)
+             (tasks (pichat-test-job-tasks store project-dir))
+             (worker (plist-get tasks :worker))
+             (work (pichat-job-enqueue-options
+                    store (list :job-id worker :input "A t1"
+                                :task (pichat-job-task-resolve
+                                       (pichat-job-record store 'jobs worker) "A t1"))))
+             (_ (pichat-test-jobs-finish store work "completed"))
+             (review (plist-get (plist-get (pichat-job-record store 'runs work) :dispatch) :run-id))
+             (token (plist-get (pichat-job-claim store review) :attempt))
+             (short (substring review 0 12))
+             (frame 80))
+        ;; A direct task reviewer that completes without reporting a verdict.
+        (pichat-job-advance store review token "running")
+        (pichat-job-advance store review token "settling")
+        (pichat-job-advance store review token "finished"
+                            '(:result "completed" :safe-to-release t :synchronized t))
+        (cl-flet ((heading ()
+                    (pichat-test-job-report executor 'runs review)
+                    (pichat-test-job-actions)
+                    (let ((scope pichat-jobs--actions))
+                      (cl-letf (((symbol-function 'transient-scope) (lambda (&rest _) scope))
+                                ((symbol-function 'frame-width) (lambda (&rest _) frame)))
+                        (pichat-jobs--actions-heading)))))
+          (should (equal (heading)
+                         (concat "A · t1 · Completed · Verdict not reported · " short)))
+          ;; At 40 columns the wording is compacted; the distinguishing ID
+          ;; digits stay whole.
+          (setq frame 40)
+          (let ((text (heading)))
+            (should (<= (string-width text) 39))
+            (should (string-suffix-p (concat " · " short) text))
+            (should (string-match-p "Completed · No verdict · " text)))
+          ;; Where the label fits beside the compact wording, it stays.
+          (setq frame 47)
+          (let ((text (heading)))
+            (should (<= (string-width text) 46))
+            (should (equal text (concat "A · t1 · Completed · No verdict · " short))))
+          ;; Even a very narrow frame keeps the ID.
+          (setq frame 20)
+          (let ((text (heading)))
+            (should (<= (string-width text) 19))
+            (should (string-suffix-p short text))))))))
 
 (ert-deftest pichat-jobs-repeated-and-continued-review-are-triggered-by-the-original-worker ()
   (pichat-test-with-job-views
@@ -6972,7 +7203,7 @@ Labels in IGNORE are left out."
                                                     "Latest run" "Last occurrence")))
                                   (pichat-test-job-actions))))
             (pichat-test-job-report executor 'runs waiting)
-            (pichat-test-job-press "Details")
+            (pichat-test-job-press "Execution details")
             (should (string-match-p "Waiting reason: Previous run of this job" (buffer-string)))
             (should-not (string-match-p "Open blocking run\\|Cancel run…" (buffer-string)))
             (should-not (pichat-test-jobs-command-buttons))

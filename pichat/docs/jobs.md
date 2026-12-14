@@ -120,8 +120,7 @@ its job file stays as it is.
   after-run job still reports.
 - **Repeat** and **Continue work** check the task again and take their
   turn like a new run.
-- The run's report is headed by the task's label and shows its workspace;
-  **Details** shows **Task:**.
+- The run's report is headed by the task's label and shows its workspace.
 
 A saved job with several unfinished runs does not stand for one of them:
 `b` and the run chain on its row ask you to choose the run in Current or
@@ -264,9 +263,9 @@ browsing.
 
 ## Reports
 
-A run report starts with a heading, then the **Answer**. **Details**
-expands the instructions, settings, timeline and related runs. A job report
-shows the instructions, the latest run, the schedule and the workspace.
+A run report starts with a heading, then the **Answer**, then two folds,
+**Instructions** and **Execution details**. A job report shows the
+instructions, the latest run, the schedule and the workspace.
 
 ```text
 pichat-job-context · Phase 1
@@ -304,7 +303,38 @@ Below it, only when they apply:
 - An after-run job that did not start, and for an uncertain run what holds
   its slot and what to check (see [Uncertain runs](#uncertain-runs)).
 - **Previous run context is partial or unavailable** when the stop event
-  this run received was incomplete; **Details** says what is missing.
+  this run received was incomplete; **Execution details** say what is
+  missing. A Continue work whose earlier conversation was cut says so too.
+
+Below the **Answer**, the folds open and close independently with `TAB`
+or `RET` on their line, and stay as they are when the report refreshes:
+
+- **Instructions**: the job's instructions, the run input and the
+  additional instructions of Continue work. Long text shows its first
+  lines; `TAB` or `RET` on it shows the rest.
+- **Execution details**: what started the run, linking the run it came
+  from (**After run**, **Repeat of**, **Continue work of** or **Requested
+  by**), the stop event a Repeat or Continue work kept from the earlier run,
+  the chat notification, the after-run job, then the preset, target and
+  directory, and the run's times. Times on another day than the heading's
+  keep their date and zone.
+
+```text
+▾ Execution details
+
+  Trigger      After run · Plan loop: worker
+  Preset       plan-reviewer
+  Target       local
+  Directory    ~/project/
+
+  Queued       23:01:35
+  Started      23:01:36
+  Finished     23:07:18
+```
+
+IDs, tool lists, the provider of the model and how runs take turns are in
+**Actions → Inspect raw settings…**; what PiChat recorded about the
+runtime is in **Actions → Diagnostics**.
 
 `TAB` and `S-TAB` move between links and buttons; `RET` follows one. A few
 buttons offer the next step and do exactly what the Actions entry of the
@@ -314,8 +344,12 @@ for input, **Continue work…** for a failed, cancelled or released run,
 inspection steps of an uncertain run. A button the run no longer
 supports redraws the report instead. Showing a result never starts work.
 
-Every command is in **Actions**: `a`, or `g a` in Evil Normal state. Press
-`C-g` to leave the menu without closing the report.
+Every command is in **Actions**: `a`, or `g a` in Evil Normal state. Its
+heading names the run's label, result, any verdict and the start of its
+ID, which tells runs with the same label apart. On a narrow frame the ID
+stays: the label is shortened first, and a missing verdict then reads
+**No verdict**. Press `C-g` to leave the menu without closing
+the report.
 
 | Action                    | Does                                 |
 |---------------------------|--------------------------------------|

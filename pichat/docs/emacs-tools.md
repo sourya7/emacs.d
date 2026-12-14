@@ -154,7 +154,8 @@ last run. A chain that fails, is cancelled or becomes uncertain notifies too.
   current work when busy, after manual compaction ends.
 - It is sent at most once and never retried. It is not sent when the chat
   was closed, its runtime stopped or restarted, or its Pi session changed.
-  The run's Jobs details show **Chat notification: …** with the outcome.
+  The run's **Execution details** in Jobs show **Notification** with the
+  outcome.
 - **Actions → Job run chain** in that chat opens the chain in Jobs; see
   [Following a run chain](./jobs.md#following-a-run-chain).
 - It is a user-role message in the Pi session and counts as input: it

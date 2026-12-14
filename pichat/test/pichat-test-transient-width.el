@@ -174,7 +174,7 @@
       (pichat-jobs--show-detail executor 'runs run)
       (pichat-test-transient-width--capturing scope (pichat-jobs-actions)
         (pichat-test-transient-width--check
-         'pichat-job-runs-actions-menu scope "^Run " "c Continue work…" "r Repeat…"))
+         'pichat-job-runs-actions-menu scope "Failed · run-" "c Continue work…" "r Repeat…"))
       (with-temp-buffer
         (pichat-jobs-mode)
         (setq pichat-jobs--owner executor pichat-jobs--kind 'runs)

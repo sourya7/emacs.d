@@ -1566,8 +1566,8 @@ chat's own synchronization) are left unanswered."
                                                          (list :run_id review))
                                 :chat_notification))
       (pichat-test-job-report executor 'runs root)
-      (unless (member 'execution pichat-jobs--expanded) (pichat-test-job-press "Details"))
-      (should (string-match-p "^Chat notification: Sent to the starting chat$" (buffer-string))))))
+      (unless (member 'execution pichat-jobs--expanded) (pichat-test-job-press "Execution details"))
+      (should (string-match-p "^  Notification +Sent to the starting chat$" (buffer-string))))))
 
 (ert-deftest pichat-job-tools-chain-finish-queues-behind-a-busy-chat-and-notifies-again-after-repeat ()
   (pichat-test-with-chain-delivery

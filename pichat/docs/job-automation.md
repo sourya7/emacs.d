@@ -91,8 +91,9 @@ Runs linked this way, and by Repeat and Continue work, form a **run chain**.
 A run's report links to its run chain, which lists the runs in order with
 their rounds; see [Following a run chain](./jobs.md#following-a-run-chain).
 A reviewer's report links to the worker run it started, whose run input
-holds the findings, and **Actions → Triggered by** opens the worker run it
-followed (see [Reports](./jobs.md#reports)). Jobs does not read a verdict
+holds the findings, and its **Execution details** and **Actions →
+Triggered by** open the worker run it followed (see
+[Reports](./jobs.md#reports)). Jobs does not read a verdict
 from the answer.
 
 - The round starts at 1 and rises when a run in the chain uses a job tool

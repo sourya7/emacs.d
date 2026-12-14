@@ -66,6 +66,12 @@ The chain is derived again on every refresh, so later members appear.")
 (defvar-local pichat-jobs--chain-known nil
   "Member run IDs this run chain report showed last, oldest first.
 If the chain's first run is deleted, the report follows a surviving one.")
+(defvar-local pichat-jobs--overview nil
+  "Overview of this list for its tab line, cached by `pichat-jobs-refresh'.
+A plist: :view is the view shown, :filter the filter's text or nil, and
+:totals a list of (TEXT . COMPACT), the most important first.  COMPACT
+is a shorter TEXT or nil.  Redisplay only lays these out in each window;
+see `pichat-jobs--overview-text'.")
 (defvar-local pichat-jobs--flags nil
   "Run IDs flagged for deletion in this list; always whole run chains.
 Kept across refreshes and filters, pruned of deleted runs and cleared
@@ -392,6 +398,142 @@ Sorting by a column replaces this order."
             "No runs match this filter.  TAB changes the view."
           "No runs yet.  TAB shows saved jobs.")))))
 
+(defun pichat-jobs--count (count noun)
+  "Return COUNT and NOUN, with a plural s unless COUNT is 1."
+  (format "%d %s%s" count noun (if (= count 1) "" "s")))
+
+(defun pichat-jobs--overview-data (store view runs jobs attention chain)
+  "Return the overview of this list for `pichat-jobs--overview'.
+STORE holds RUNS and JOBS, the records of every run and saved job.
+VIEW is the view shown, ATTENTION the number of runs that need attention
+among those the job or run chain filter covers (all runs without one)
+and CHAIN the members of the run chain filter.  Call this after the
+list's entries are set: filtered totals count the rows shown."
+  (let* ((shown (length tabulated-list-entries))
+         ;; Runs counts runs already; Jobs says that these are runs.
+         (needs (lambda (count)
+                  (when (> attention 0)
+                    (list (cons (propertize
+                                 (format "%s %s attention" count
+                                         (if (= attention 1) "needs" "need"))
+                                 'face 'warning)
+                                (propertize (format "! %d" attention)
+                                            'face 'warning))))))
+         (filter
+          (and (eq view 'runs)
+               (cond (pichat-jobs--attention-only "Needs attention")
+                     (chain
+                      (concat "Chain: "
+                              (pichat-jobs--label
+                               (pichat-job-record store 'runs (car chain)))))
+                     (pichat-jobs--filter
+                      (concat "Job: "
+                              (pichat-jobs--display
+                               (plist-get
+                                (plist-get
+                                 (or (seq-find (lambda (job)
+                                                 (equal (plist-get job :id)
+                                                        pichat-jobs--filter))
+                                               jobs)
+                                     (pichat-jobs--latest store pichat-jobs--filter runs))
+                                 :spec)
+                                :title))))))))
+    (list
+     :view view
+     :filter (and filter (propertize filter 'help-echo filter))
+     :totals
+     (if (eq view 'jobs)
+         (let ((scheduled (seq-count (lambda (job)
+                                       (eq (plist-get (plist-get job :schedule) :enabled) t))
+                                     jobs)))
+           (append (list (list (pichat-jobs--count (length jobs) "job")))
+                   (when (> scheduled 0) (list (list (format "%d scheduled" scheduled))))
+                   (funcall needs (pichat-jobs--count attention "run"))))
+       (cond (pichat-jobs--attention-only
+              (list (cons (format "%d of %s" shown
+                                  (pichat-jobs--count (length runs) "run"))
+                          (format "%d/%d" shown (length runs)))))
+             (chain (cons (list (pichat-jobs--count shown "run"))
+                          (funcall needs attention)))
+             (pichat-jobs--filter
+              (cons (cons (format "%d of %s" shown
+                                  (pichat-jobs--count (length runs) "run"))
+                          (format "%d/%d" shown (length runs)))
+                    (funcall needs attention)))
+             (t (cons (list (pichat-jobs--count (length runs) "run"))
+                      (funcall needs attention))))))))
+
+(defconst pichat-jobs--overview-filter-width 12
+  "Cells a long filter keeps in the tab line before totals give way.")
+
+(defun pichat-jobs--overview-choices (totals)
+  "Return the texts TOTALS can show, widest first.
+See `pichat-jobs--overview' for TOTALS.  Later totals give way first,
+each after trying the compact form of the totals that remain."
+  (let (choices)
+    (dotimes (dropped (length totals))
+      (let ((kept (seq-take totals (- (length totals) dropped))))
+        (push (mapconcat #'car kept " · ") choices)
+        (push (mapconcat (lambda (total) (or (cdr total) (car total))) kept " · ")
+              choices)))
+    (nreverse choices)))
+
+(defun pichat-jobs--overview-text (overview width)
+  "Lay out OVERVIEW in WIDTH display cells, as the tab line shows it.
+The views come first, the active one in brackets, then the filter, then
+the totals on the right as far as they fit.  A long filter is shortened
+to make room for the compact totals, but not below
+`pichat-jobs--overview-filter-width' cells.  See `pichat-jobs--overview'."
+  (let* ((view (plist-get overview :view))
+         (tabs (mapconcat
+                (lambda (entry)
+                  (if (eq (car entry) view)
+                      (propertize (concat "[" (cdr entry) "]") 'face 'bold)
+                    (propertize (cdr entry) 'face 'shadow)))
+                pichat-jobs--views "  "))
+         (filter (plist-get overview :filter))
+         (fixed (+ (string-width tabs) (if filter 2 0)))
+         (filter-width (if filter (string-width filter) 0))
+         (totals (plist-get overview :totals))
+         (right-width (lambda (right)
+                        (if (string-empty-p right) 0 (+ 2 (string-width right)))))
+         (fit (lambda (budget totals)
+                (seq-find (lambda (right)
+                            (<= (+ fixed (funcall right-width right)) budget))
+                          (pichat-jobs--overview-choices totals))))
+         ;; The whole filter with totals; else a shortened filter with
+         ;; compact totals, which leave it the most room; else the filter.
+         (right (or (funcall fit (- width filter-width) totals)
+                    (and filter
+                         (funcall fit (- width (min filter-width
+                                                    pichat-jobs--overview-filter-width))
+                                  (mapcar (lambda (total)
+                                            (list (or (cdr total) (car total))))
+                                          totals)))
+                    "")))
+    (when filter
+      (let ((room (- width fixed (funcall right-width right))))
+        (setq filter (and (> room 0)
+                          (truncate-string-to-width filter room nil nil "…")))))
+    (let ((left (concat tabs (when filter (concat "  " filter)))))
+      (truncate-string-to-width
+       (if (string-empty-p right) left
+         (concat left
+                 (make-string (max 2 (- width (string-width left) (string-width right))) ?\s)
+                 right))
+       width))))
+
+(defun pichat-jobs--tab-line ()
+  "Return the tab-line construct of the Jobs list for the window redisplayed."
+  ;; Emacs selects each window temporarily while evaluating its tab line.
+  ;; Escape literal percent signs because :eval results are mode-line constructs.
+  (if pichat-jobs--overview
+      (replace-regexp-in-string
+       "%" "%%" (pichat-jobs--overview-text pichat-jobs--overview
+                                           (window-body-width (selected-window)))
+       t t)
+    ""))
+
 (defconst pichat-jobs--work-max-width 40
   "Widest Work column in the run list, in display cells.")
 
@@ -451,7 +593,19 @@ cells), Result (RESULT-WIDTH cells), the gaps between columns and
          (active (seq-count (lambda (run) (member (plist-get run :state)
                                                  pichat-job--active-states)) runs))
          (attention (seq-count (lambda (run) (pichat-jobs--attention-p pichat-jobs--owner run)) runs))
-         (chain (pichat-jobs--chain-members store)))
+         (chain (pichat-jobs--chain-members store))
+         (in-scope (lambda (run)
+                     (and (or (null pichat-jobs--filter)
+                              (equal pichat-jobs--filter (plist-get run :job-id)))
+                          (or (null chain) (member (plist-get run :id) chain)))))
+         ;; The overview counts attention within the job or chain shown.
+         (scoped-attention
+          (if (and (eq view 'runs) (or pichat-jobs--filter chain))
+              (seq-count (lambda (run)
+                           (and (funcall in-scope run)
+                                (pichat-jobs--attention-p pichat-jobs--owner run)))
+                         runs)
+            attention)))
     (setq pichat-jobs--last-view view pichat-jobs--shown shown)
     (let ((exists (lambda (id) (seq-find (lambda (run) (equal id (plist-get run :id))) runs))))
       (setq pichat-jobs--flags (and (eq pichat-jobs--kind 'runs)
@@ -488,14 +642,14 @@ cells), Result (RESULT-WIDTH cells), the gaps between columns and
                (pichat-jobs--ordered-runs
                 pichat-jobs--owner
                 (cl-loop for run in (reverse (append runs nil))
-                         when (and (or (null pichat-jobs--filter)
-                                       (equal pichat-jobs--filter (plist-get run :job-id)))
-                                   (or (null chain) (member (plist-get run :id) chain))
+                         when (and (funcall in-scope run)
                                    (or (not pichat-jobs--attention-only)
                                        (pichat-jobs--attention-p pichat-jobs--owner run)
                                        (member (plist-get run :id) keep)))
                          collect run))))))
     (tabulated-list-init-header)
+    (setq pichat-jobs--overview
+          (pichat-jobs--overview-data store view runs jobs scoped-attention chain))
     (setq mode-line-process
           (format "%s · %d need attention · %d/%d active%s · TAB %s"
                   (alist-get view pichat-jobs--views)
@@ -533,7 +687,8 @@ cells), Result (RESULT-WIDTH cells), the gaps between columns and
         (save-excursion
           (pichat-jobs--select (cadr position))
           (move-to-column (caddr position))
-          (set-window-point (car position) (point)))))))
+          (set-window-point (car position) (point)))))
+    (force-mode-line-update)))
 
 (defun pichat-jobs--chain-members (store)
   "Return the run IDs of the current Runs chain filter in STORE, root first.
@@ -1220,7 +1375,8 @@ when they open."
 that need you (marked \"!\"), then active runs, then waiting runs in queue
 order, then all others, newest first.  Sorting by a column replaces that
 order.  Jobs lists saved jobs.  \\[pichat-jobs-toggle] or \\[pichat-jobs-toggle-back] switches
-between them, and Jobs reopens in the view you chose last.
+between them, and Jobs reopens in the view you chose last.  The tab line
+above the column headings names the view, any filter and the totals.
 
 \\[pichat-jobs-details] opens the row at point.
 \\[pichat-jobs-goto-blocker] goes to what the run waits for, or to its question.
@@ -1247,6 +1403,11 @@ after you enter an inspection note.
   (add-hook 'window-size-change-functions #'pichat-jobs--resize nil t)
   (add-hook 'pichat-job-executor-changed-functions #'pichat-jobs--changed)
   (setq tabulated-list-padding 1)
+  ;; The tab line above the sortable column headings shows the view, filter
+  ;; and totals.  It is this buffer's own: `global-tab-line-mode' leaves the
+  ;; buffer alone, and other buffers keep the user's tab-line settings.
+  (setq-local tab-line-exclude t)
+  (setq-local tab-line-format '(:eval (pichat-jobs--tab-line)))
   ;; Keep native sortable column headings above the rows, with the compact
   ;; overview/filter always visible below rather than replacing those headings.
   (setq-local mode-line-format '("%e" mode-line-front-space "PiChat Jobs  "
@@ -1516,7 +1677,7 @@ stop running tools or verify shutdown.  An empty note cancels."
 
 (defun pichat-jobs--show-chain (owner id)
   "Display Runs in OWNER filtered to the run chain of exact run ID.
-Point stays on ID's row.  The filter is shown in the mode line."
+Point stays on ID's row.  The tab line shows the filter."
   (pichat-view-pop-to-buffer (get-buffer-create pichat-jobs--buffer-name) 'pichat-jobs)
   (unless (derived-mode-p 'pichat-jobs-mode) (pichat-jobs-mode))
   (when (eq pichat-jobs--kind 'jobs)

@@ -2652,6 +2652,200 @@
       (call-interactively (key-binding (kbd "f")))
       (should (string-match-p "No runs match this filter" (buffer-string))))))
 
+(defun pichat-test-jobs-tab-line (&optional width window)
+  "Return the Jobs tab line as WINDOW (default selected) shows it, WIDTH cells wide.
+Without WIDTH, use the real window width.  Batch Emacs does not format
+mode-line constructs, so this undoes the escaping of percent signs."
+  (with-selected-window (or window (selected-window))
+    (substring-no-properties
+     (replace-regexp-in-string
+      "%%" "%"
+      (if width
+          (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) width)))
+            (pichat-jobs--tab-line))
+        (pichat-jobs--tab-line))
+      t t))))
+
+(defun pichat-test-jobs-line (left right width)
+  "Return LEFT and RIGHT text with RIGHT ending at WIDTH cells."
+  (concat left (make-string (- width (string-width left) (string-width right)) ?\s) right))
+
+(ert-deftest pichat-jobs-tab-line-shows-view-filter-and-totals ()
+  (pichat-test-with-job-views
+    (let* ((pichat-jobs-initial-view 'runs)
+           (spec (pichat-test-job-spec project-dir))
+           (worker (pichat-job-save store (plist-put (copy-tree spec) :title "Worker")))
+           (nightly (pichat-job-save store (plist-put (copy-tree spec) :title "Nightly")))
+           (first (pichat-test-jobs-finish store (pichat-job-enqueue store nil worker) "failed"))
+           (second (pichat-test-jobs-finish store (pichat-job-enqueue store nil worker) "failed")))
+      (pichat-test-jobs-finish store (pichat-job-enqueue store spec) "completed")
+      (pichat-test-jobs-finish store (pichat-job-enqueue store spec) "completed")
+      (pichat-job-schedule-set store nightly
+                               (list :kind "once" :start (+ (truncate (float-time)) 86400)))
+      (pichat-job-schedule-enable store nightly t (truncate (float-time)))
+      (pichat-jobs)
+      (should (equal tab-line-format '(:eval (pichat-jobs--tab-line))))
+      ;; Totals sit on the right and give way, compact forms first, as the
+      ;; window narrows; the views always come first.
+      (should (equal (pichat-test-jobs-tab-line 80)
+                     (pichat-test-jobs-line "[Runs]  Jobs" "4 runs · 2 need attention" 80)))
+      (should (equal (pichat-test-jobs-tab-line 30)
+                     (pichat-test-jobs-line "[Runs]  Jobs" "4 runs · ! 2" 30)))
+      (should (equal (pichat-test-jobs-tab-line 20)
+                     (pichat-test-jobs-line "[Runs]  Jobs" "4 runs" 20)))
+      (should (equal (pichat-test-jobs-tab-line 8) "[Runs]  "))
+      (should (eq (get-text-property 1 'face (pichat-jobs--tab-line)) 'bold))
+      ;; A job filter shows the job and how many of all runs are shown.
+      (pichat-jobs-toggle)
+      (should (equal (pichat-test-jobs-tab-line 80)
+                     (pichat-test-jobs-line "Runs  [Jobs]"
+                                            "2 jobs · 1 scheduled · 2 runs need attention" 80)))
+      (pichat-jobs--select worker)
+      (call-interactively (key-binding (kbd "h")))
+      (should (equal (pichat-test-jobs-tab-line 80)
+                     (pichat-test-jobs-line "[Runs]  Jobs  Job: Worker"
+                                            "2 of 4 runs · 2 need attention" 80)))
+      (should (equal (pichat-test-jobs-tab-line 40)
+                     (pichat-test-jobs-line "[Runs]  Jobs  Job: Worker" "2/4 · ! 2" 40)))
+      ;; Attention counts the job's runs only; an unrelated failure adds
+      ;; to all runs, not to the job's attention.
+      (let ((unrelated (pichat-test-jobs-finish store (pichat-job-enqueue store spec) "failed")))
+        (pichat-job-executor-notify-changed executor)
+        (should (equal (pichat-test-jobs-tab-line 80)
+                       (pichat-test-jobs-line "[Runs]  Jobs  Job: Worker"
+                                              "2 of 5 runs · 2 need attention" 80)))
+        (should (equal (pichat-test-jobs-tab-line 40)
+                       (pichat-test-jobs-line "[Runs]  Jobs  Job: Worker" "2/5 · ! 2" 40)))
+        ;; A job none of whose runs need attention shows no attention,
+        ;; in full or compact form, while other runs still do.
+        (pichat-jobs-toggle)
+        (pichat-jobs--select nightly)
+        (call-interactively (key-binding (kbd "h")))
+        (should (equal (pichat-test-jobs-tab-line 80)
+                       (pichat-test-jobs-line "[Runs]  Jobs  Job: Nightly" "0 of 5 runs" 80)))
+        (should (equal (pichat-test-jobs-tab-line 31)
+                       (pichat-test-jobs-line "[Runs]  Jobs  Job: Nightly" "0/5" 31)))
+        (pichat-job-runs-delete store (list unrelated))
+        (pichat-jobs-toggle)
+        (pichat-jobs--select worker)
+        (call-interactively (key-binding (kbd "h"))))
+      ;; Column sorting keeps the overview and the native column headings.
+      (tabulated-list-sort 0)
+      (should (string-match-p "\\`\\[Runs]  Jobs  Job: Worker .* 2 of 4 runs"
+                              (pichat-test-jobs-tab-line 80)))
+      (should (string-match-p "Work" (format "%s" header-line-format)))
+      ;; The attention filter counts the rows it shows.
+      (call-interactively (key-binding (kbd "f")))
+      (should (equal (mapcar #'car tabulated-list-entries) (list second first)))
+      (should (equal (pichat-test-jobs-tab-line 80)
+                     (pichat-test-jobs-line "[Runs]  Jobs  Needs attention" "2 of 4 runs" 80)))
+      ;; A run chain shows its first run's label, its size and the
+      ;; attention within it.
+      (let ((follow (pichat-job-enqueue-options store (list :job-id worker :requested-by second))))
+        (pichat-jobs--show-chain executor follow)
+        (should (equal (pichat-test-jobs-tab-line 80)
+                       (pichat-test-jobs-line "[Runs]  Jobs  Chain: Worker"
+                                              "2 runs · 1 needs attention" 80)))
+        (should (equal (pichat-test-jobs-tab-line 36)
+                       (pichat-test-jobs-line "[Runs]  Jobs  Chain: Worker" "2 runs" 36))))
+      ;; Background changes update the counts, but an unrelated failure is
+      ;; not the chain's; switching views drops the filter.
+      (pichat-test-jobs-finish store (pichat-job-enqueue store spec) "failed")
+      (pichat-job-executor-notify-changed executor)
+      (should (equal (pichat-test-jobs-tab-line 80)
+                     (pichat-test-jobs-line "[Runs]  Jobs  Chain: Worker"
+                                            "2 runs · 1 needs attention" 80)))
+      (pichat-jobs-toggle)
+      (pichat-jobs-toggle)
+      (should (equal (pichat-test-jobs-tab-line 80)
+                     (pichat-test-jobs-line "[Runs]  Jobs" "6 runs · 3 need attention" 80)))
+      (should-not (pichat-session-list)))))
+
+(ert-deftest pichat-jobs-tab-line-fits-each-window-and-long-labels ()
+  (pichat-test-with-job-views
+    (let* ((pichat-jobs-initial-view 'runs)
+           (title "Review 100% of the parser, the printer and everything else")
+           (job (pichat-job-save store (plist-put (pichat-test-job-spec project-dir)
+                                                  :title title))))
+      (pichat-test-jobs-finish store (pichat-job-enqueue store nil job) "completed")
+      (delete-other-windows)
+      (pichat-jobs)
+      ;; Empty and nonempty totals, singular counts.
+      (should (equal (pichat-test-jobs-tab-line 80)
+                     (pichat-test-jobs-line "[Runs]  Jobs" "1 run" 80)))
+      (pichat-jobs-toggle)
+      (pichat-jobs--select job)
+      (call-interactively (key-binding (kbd "h")))
+      ;; A long label is shortened to keep the totals; a percent sign is
+      ;; literal text, not a mode-line construct.
+      (let ((line (pichat-test-jobs-tab-line 80)))
+        (should (= (string-width line) 80))
+        (should (string-prefix-p "[Runs]  Jobs  Job: Review 100% of the parser" line))
+        (should (string-match-p "…  1/1\\'" line)))
+      (should (string-match-p "100%%" (cl-letf (((symbol-function 'window-body-width)
+                                                  (lambda (&rest _) 80)))
+                                         (pichat-jobs--tab-line))))
+      (should (equal (get-text-property 20 'help-echo (pichat-jobs--tab-line))
+                     (concat "Job: " title)))
+      ;; Narrow windows keep the views and as much of the filter as fits;
+      ;; totals give way once the filter would shrink below 12 cells.
+      (should (equal (pichat-test-jobs-tab-line 34)
+                     (pichat-test-jobs-line "[Runs]  Jobs  Job: Review 10…" "1/1" 34)))
+      (should (equal (pichat-test-jobs-tab-line 30) "[Runs]  Jobs  Job: Review 100…"))
+      (should (equal (pichat-test-jobs-tab-line 20) "[Runs]  Jobs  Job: …"))
+      ;; Each window lays the same overview out in its own width.
+      (let* ((wide (selected-window))
+             (narrow (split-window-right -40))
+             (widths (lambda (window) (window-body-width window))))
+        (should (eq (window-buffer narrow) (current-buffer)))
+        (should (= (string-width (pichat-test-jobs-tab-line nil wide)) (funcall widths wide)))
+        (should (= (string-width (pichat-test-jobs-tab-line nil narrow)) (funcall widths narrow)))
+        (should (string-suffix-p "1/1" (pichat-test-jobs-tab-line nil narrow)))
+        ;; Resizing refreshes from cached records without losing the filter.
+        (delete-window narrow)
+        (should (equal pichat-jobs--filter job))
+        (should (string-match-p "Job: Review" (pichat-test-jobs-tab-line nil wide))))
+      ;; An empty filter result still counts.
+      (pichat-job-runs-delete store (mapcar (lambda (run) (plist-get run :id))
+                                            (append (pichat-job-records store 'runs) nil)))
+      (revert-buffer nil t)
+      (should-not tabulated-list-entries)
+      (should (equal (pichat-test-jobs-tab-line 100)
+                     (pichat-test-jobs-line (concat "[Runs]  Jobs  Job: " title)
+                                            "0 of 0 runs" 100)))
+      (pichat-jobs-toggle)
+      (pichat-job-delete store job)
+      (revert-buffer nil t)
+      (should (equal (pichat-test-jobs-tab-line 80)
+                     (pichat-test-jobs-line "Runs  [Jobs]" "0 jobs" 80)))
+      (pichat-jobs-toggle)
+      (should (equal (pichat-test-jobs-tab-line 80)
+                     (pichat-test-jobs-line "[Runs]  Jobs" "0 runs" 80))))))
+
+(ert-deftest pichat-jobs-tab-line-leaves-user-tab-line-settings-alone ()
+  (pichat-test-with-job-views
+    (let ((global global-tab-line-mode)
+          (other (generate-new-buffer "pichat-test tab line")))
+      (unwind-protect
+          (progn
+            (global-tab-line-mode 1)
+            (pichat-jobs)
+            ;; The global mode skips Jobs, which keeps its own tab line.
+            (should-not (bound-and-true-p tab-line-mode))
+            (should (equal tab-line-format '(:eval (pichat-jobs--tab-line))))
+            (revert-buffer nil t)
+            (should (equal tab-line-format '(:eval (pichat-jobs--tab-line))))
+            ;; Other buffers keep the user's tab line, and the mode stays on.
+            (with-current-buffer other
+              (fundamental-mode)
+              (should tab-line-mode)
+              (should (equal tab-line-format '(:eval (tab-line-format)))))
+            (should global-tab-line-mode)
+            (global-tab-line-mode -1)
+            (should (equal tab-line-format '(:eval (pichat-jobs--tab-line)))))
+        (global-tab-line-mode (if global 1 -1))
+        (kill-buffer other)))))
+
 (ert-deftest pichat-jobs-old-and-retried-failures-do-not-need-attention ()
   (pichat-test-with-job-views
     (let* ((spec (pichat-test-job-spec project-dir))

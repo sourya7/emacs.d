@@ -845,9 +845,19 @@ terminal or half of it when NARROW."
             (should (equal (funcall status plan-a) "! Failed"))
             (should (equal (funcall status plan-b) "Completed"))
             (should (string-match-p "\\`Runs · 1 need attention" mode-line-process))
+            ;; The tab line shows the view and totals in this window's width.
+            (redisplay)
+            (should (> (window-tab-line-height) 0))
+            (should (string-match-p
+                     "\\`\\[Runs]  Jobs +2 runs · \\(1 needs attention\\|! 1\\)\\'"
+                     (format-mode-line tab-line-format nil (selected-window))))
+            (should (<= (string-width (format-mode-line tab-line-format nil (selected-window)))
+                        (window-body-width)))
             ;; Filtered by Needs attention, Runs lists exactly Plan A.
             (execute-kbd-macro (kbd (if (pichat-view-evil-normal-p) "g f" "f")))
             (should (equal (mapcar #'car tabulated-list-entries) (list plan-a)))
+            (should (string-match-p "\\`\\[Runs]  Jobs  Needs attention +\\(1 of 2 runs\\|1/2\\)\\'"
+                                    (format-mode-line tab-line-format nil (selected-window))))
             (should (string-match-p "Plan A" (buffer-string)))
             ;; Open A and retry it explicitly.
             (goto-char (point-min))

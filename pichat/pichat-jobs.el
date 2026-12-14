@@ -3813,7 +3813,9 @@ Ask for a name, and a model when none is chosen."
       (setq pichat-job--inspection-scope scope)
       (let ((inhibit-read-only t))
         (insert (format "Name: %s\nWorkspace: %s\nAfter this run: %s\nRun input prompt: %s\nRuns at once: %s\n\nInstructions:\n"
-                        (plist-get draft :title) (plist-get draft :directory)
+                        (plist-get draft :title) (if (plist-get draft :global-root)
+                                                     "Selected project (local)"
+                                                   (plist-get draft :directory))
                         (let ((pichat-jobs--owner (pichat-job--composer-owner scope)))
                           (pichat-job--after-job-title (plist-get draft :after-job-id)))
                         (or (plist-get draft :input) "None")
@@ -3861,7 +3863,10 @@ Ask for a name, and a model when none is chosen."
          (buffer-string)))
      (split-string
       (concat (pcase (pichat-job--composer-kind scope)
-                ('edit "Edit job") ('repeat "Repeat run")
+                ('edit (if (plist-get draft :global-root)
+                           "Edit global job · Workspace: Selected project · Target: local"
+                         "Edit job"))
+                ('repeat "Repeat run")
                 ('continue "Continue work")
                 ('save-as "Save as job")
                 ('schedule "Schedule · This conversation")
@@ -3882,10 +3887,11 @@ Ask for a name, and a model when none is chosen."
       "\n")
      "\n")))
 
-(defun pichat-job--make-draft (spec id directory)
-  "Return detached editable work from SPEC/ID, defaulting to DIRECTORY."
-  (list :spec (and spec (pichat-job--copy spec)) :id id
-        :directory (or (plist-get spec :directory)
+(defun pichat-job--make-draft (spec id directory &optional global-root)
+  "Return detached editable work from SPEC/ID, defaulting to DIRECTORY.
+For global jobs use GLOBAL-ROOT for pickers, never as a run directory."
+  (list :spec (and spec (pichat-job--copy spec)) :id id :global-root global-root
+        :directory (or global-root (plist-get spec :directory)
                        (pichat-project-root directory) directory)
         :instructions (or (plist-get spec :instructions) "")
         :title (or (plist-get spec :title) "")
@@ -4514,6 +4520,9 @@ nothing: cancel the choice and keep the draft unchanged."
      "Job draft changed; reopen Execution settings")
     (when (pichat-job--composer-pending scope) (user-error "Finish the pending picker first"))
     (when (pichat-job--composer-conversation scope) (user-error "This conversation's settings are inherited read-only"))
+    (when (and (plist-get (pichat-job--composer-draft scope) :global-root)
+               (member choice '("Workspace" "Target")))
+      (user-error "Global jobs run in the selected local project"))
     (when (and (plist-get (pichat-job--composer-draft scope) :continue-of)
                (equal choice "Target"))
       (user-error "Continuation keeps the original target"))
@@ -4663,15 +4672,20 @@ nothing: cancel the choice and keep the draft unchanged."
                         (equal pichat-jobs--detail (cons 'jobs id))
                         (null pichat-jobs--section))))
     (user-error "Job view changed; reopen Edit"))
-  (let ((job (pichat-job-record (pichat-jobs--store) 'jobs id)))
-    (when (plist-get (plist-get (plist-get job :spec) :configuration) :portable)
-      (user-error "Edit the global definition and reimport it"))
+  (let* ((job (pichat-job-record (pichat-jobs--store) 'jobs id))
+         (spec (plist-get job :spec))
+         (draft (pichat-job--make-draft spec id default-directory (pichat-job-global-root job))))
     (pichat-job--settings-start
      (pichat-job--composer-create
       :origin (current-buffer) :owner owner :job job
       :kind 'edit :origin-owner pichat-jobs--owner
       :context (pichat-job--edit-context)
-      :draft (pichat-job--make-draft (plist-get job :spec) id default-directory)))))
+      :draft draft))))
+
+(defun pichat-job--location-fixed-p ()
+  "Return non-nil when neither workspace nor target can be edited."
+  (or (pichat-job--composer-fixed-source-p)
+      (plist-get (pichat-job--composer-draft (pichat-job--menu-composer)) :global-root)))
 
 (defun pichat-job--edit-description (field)
   "Describe saved-job FIELD with one bounded inline value."
@@ -4779,7 +4793,8 @@ its own runs, not other processes or editors using the workspace."
 (transient-define-prefix pichat-job-edit-menu ()
   "Compose a job, repeat, continuation, or scheduled prompt.
 Only explicit final actions save, run or schedule work.  Inspection shows
-full instructions and captured execution settings.
+full instructions and captured execution settings.  Global jobs keep the
+selected project and local target; edits never change the authored file.
 
 Repeat uses captured settings and may repeat changes or external actions;
 previous effects are not undone.  Continue work starts a fresh Pi session
@@ -4798,7 +4813,7 @@ See `pichat-job-schedule-continuation'."
      :if-not pichat-job--composer-fixed-source-p)
     ("i" pichat-job-edit-text :description (lambda () (pichat-job--edit-description 'instructions)))
     ("d" pichat-job-edit-workspace :description (lambda () (pichat-job--edit-description 'workspace))
-     :if-not pichat-job--composer-fixed-source-p)
+     :if-not pichat-job--location-fixed-p)
     ("a" pichat-job-edit-after :description (lambda () (pichat-job--edit-description 'after))
      :if-not pichat-job--composer-conversation-p)
     ("u" pichat-job-edit-input :description (lambda () (pichat-job--edit-description 'input))
@@ -4819,7 +4834,7 @@ See `pichat-job-schedule-continuation'."
      :description (lambda () (pichat-job--edit-execution-description 'tools)))
     ("t" pichat-job-settings-target
      :description (lambda () (pichat-job--edit-execution-description 'target))
-     :if-not pichat-job--settings-continuation-p)]]
+     :if-not pichat-job--location-fixed-p)]]
   [["Inspect" ("v" "Details" pichat-job-composer-inspect)]
    ["Action"
     ("RET" "Save" pichat-job-edit-save :if pichat-job--composer-edit-p)
@@ -4864,7 +4879,11 @@ Show the job's workspace and model."
   "Pick an after-run job for the bound draft without presenting setup."
   (let* ((origin (current-buffer)) (draft pichat-job--draft)
          (snapshot (copy-tree draft t))
-         (jobs (append (pichat-job-records (pichat-jobs--store) 'jobs) nil))
+         (all (append (pichat-job-records (pichat-jobs--store) 'jobs) nil))
+         (jobs (if-let* ((root (plist-get draft :global-root)))
+                   (seq-filter (lambda (job)
+                                 (pichat-job-global-successor-p job root (plist-get draft :id))) all)
+                 all))
          (choices (cons '("None") (pichat-jobs--job-choices jobs)))
          (default (car (rassoc (plist-get draft :after-job-id) choices)))
          (choice (pichat-completing-read
@@ -4898,8 +4917,10 @@ Show the job's workspace and model."
                  spec)
              (unless (stringp (plist-get (plist-get draft :profile) :model))
                (user-error "Choose Model in Execution settings before submission"))
-             (pichat-job-launch-capture title text (plist-get draft :directory)
-                                       (plist-get draft :profile)))))
+             (if-let* ((root (plist-get draft :global-root)))
+                 (pichat-job-launch-capture-global title text root (plist-get draft :profile))
+               (pichat-job-launch-capture title text (plist-get draft :directory)
+                                          (plist-get draft :profile))))))
       (when (or (plist-member spec :after-job-id) (plist-get draft :after-job-id))
         (setf (plist-get spec :after-job-id) (plist-get draft :after-job-id)))
       ;; Remove a cleared declaration rather than storing nil.
@@ -4908,8 +4929,9 @@ Show the job's workspace and model."
                        (plist-put spec key (plist-get draft key))
                      (cl-loop for (name value) on spec by #'cddr
                               unless (eq name key) append (list name value)))))
-      ;; Never save or run a job that cannot find its workspace.
-      (when (equal (pichat-job-concurrency spec) "workspace")
+      ;; Global jobs choose and verify their workspace at submission.
+      (when (and (not (plist-get draft :global-root))
+                 (equal (pichat-job-concurrency spec) "workspace"))
         (condition-case err (pichat-job-workspace-identity (plist-get spec :directory))
           (pichat-job-workspace-error (user-error "%s" (cadr err)))))
       (pichat-job--validate-spec spec))))

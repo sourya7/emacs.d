@@ -500,8 +500,13 @@ have to save. `d` inspects, `o` opens the file from the initial menu, and
 Global jobs run in a local project, not the folder you imported from.
 Jobs asks for the project. `M-x pichat-jobs-run-in-project` uses the
 current buffer's project. A chat uses its own project; the model cannot
-choose a directory. Edit global jobs in JSON and reimport them. For old
-fixed-directory global definitions, remove `directory` before reimporting.
+choose a directory. For old fixed-directory global definitions, remove
+`directory` before reimporting.
+
+Use **Edit…** to change a saved global job for all projects. The workspace
+stays **Selected project** and the target stays local. **After this run**
+offers other global jobs from the same agent directory. Saving changes
+neither the JSON file nor existing runs.
 
 The global `jobs/` directory can link to a local directory. Review shows
 its resolved file. If you change the link target, rediscover and review again.

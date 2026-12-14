@@ -98,17 +98,12 @@ default is kept only while no import has set it."
                                   pichat-targets)))))
     (unless preset (user-error "Unknown named preset: %s" preset-name))
     (unless target (user-error "Unknown named target: %s (no local fallback)" target-name))
-    (let ((spec (pichat-job-launch-capture
-                 (plist-get data :title) (plist-get data :instructions)
-                 (or (plist-get record :directory) (plist-get record :root))
-                 (list :preset preset :model (plist-get data :model) :target target))))
-      (when (equal (plist-get record :scope) "global")
-        (let ((config (plist-get spec :configuration)))
-          (unless (equal (plist-get config :runtime-directory) (plist-get spec :directory))
-            (user-error "Global jobs cannot use a mapped working directory"))
-          (setf (plist-get spec :directory) nil
-                (plist-get config :runtime-directory) nil
-                (plist-get spec :configuration) (plist-put config :portable t))))
+    (let ((spec (funcall (if (equal (plist-get record :scope) "global")
+                             #'pichat-job-launch-capture-global
+                           #'pichat-job-launch-capture)
+                         (plist-get data :title) (plist-get data :instructions)
+                         (or (plist-get record :directory) (plist-get record :root))
+                         (list :preset preset :model (plist-get data :model) :target target))))
       (when (plist-member (plist-get previous :spec) :resources)
         (setq spec (plist-put spec :resources (plist-get (plist-get previous :spec) :resources))))
       (cond (after-job (setq spec (plist-put spec :after-job-id (plist-get after-job :id))))
@@ -151,8 +146,15 @@ work."
                (bytes (pichat-job-store-bytes store))
                (previous (pichat-job-import--job store (plist-get record :identity)))
                (digest (pichat-job-import--authored-digest record))
-               (diverged (pichat-job-source-diverged-p previous))
                (after-job (pichat-job-import--after-job store record (plist-get previous :id)))
+               ;; The spec digest excludes native after-run defaults.  Protect
+               ;; an edited global link when the file would replace it.
+               (diverged (or (pichat-job-source-diverged-p previous)
+                             (and previous after-job (equal (plist-get record :scope) "global")
+                                  (equal (plist-get (plist-get previous :source) :after-job)
+                                         (plist-get (plist-get record :definition) :after-job))
+                                  (not (equal (plist-get after-job :id)
+                                              (plist-get (plist-get previous :spec) :after-job-id))))))
                (unchanged (and previous (not refresh) (not diverged)
                                (equal digest (plist-get (plist-get previous :source) :authored-digest))
                                ;; A relinked target (deleted and imported again) is an update.

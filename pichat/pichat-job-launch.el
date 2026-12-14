@@ -188,6 +188,20 @@ Complete command wrappers are not supported."
                     :mappings (pichat-job-launch--pairs (pichat-path-context-mappings context))
                     :strict (if (pichat-path-context-strict-p context) t :false))))))))
 
+(defun pichat-job-launch-capture-global (title instructions root profile)
+  "Capture TITLE, INSTRUCTIONS and local PROFILE for a global job.
+Use the agent ROOT to resolve settings, not as the run's directory."
+  (unless (eq (plist-get profile :target) 'local)
+    (user-error "Global jobs require a local target"))
+  (let* ((spec (pichat-job-launch-capture title instructions root profile))
+         (config (plist-get spec :configuration)))
+    (unless (equal (plist-get config :runtime-directory) (plist-get spec :directory))
+      (user-error "Global jobs cannot use a mapped working directory"))
+    (setf (plist-get spec :directory) nil
+          (plist-get config :runtime-directory) nil
+          (plist-get spec :configuration) (plist-put config :portable t))
+    spec))
+
 (defun pichat-job-launch-project-error (spec)
   "Return a reason to refuse portable SPEC before dispatch, or nil."
   (when (plist-get (plist-get spec :configuration) :portable)

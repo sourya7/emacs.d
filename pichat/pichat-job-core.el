@@ -743,6 +743,18 @@ an unreferenced private file, never a reference to uncommitted evidence."
   (pichat-job--copy (pichat-job--find (pichat-job-store-data store)
                                     (if (eq kind 'jobs) :jobs :runs) id)))
 
+(defun pichat-job-global-root (job)
+  "Return the agent root of portable saved JOB, or nil for other jobs."
+  (let ((identity (plist-get (plist-get job :source) :identity)))
+    (and identity (equal (aref identity 0) "global")
+         (plist-get (plist-get (plist-get job :spec) :configuration) :portable)
+         (aref identity 1))))
+
+(defun pichat-job-global-successor-p (job root id)
+  "Return non-nil if JOB can follow global job ID from agent ROOT."
+  (and root (equal root (pichat-job-global-root job))
+       (not (equal (plist-get job :id) id))))
+
 (defun pichat-job-save (store spec &optional id source)
   "Save captured SPEC in STORE without executing it; return its stable ID.
 With ID, edit that definition.  Existing run snapshots are never changed.
@@ -756,6 +768,15 @@ preserves existing linkage, including on native edits; timing is preserved."
          (record (if id (pichat-job--find data :jobs id)
                    (list :id (pichat-job--id "job") :created-at now
                          :updated-at now :spec nil))))
+    (when-let* ((root (pichat-job-global-root record)))
+      (let ((config (plist-get spec :configuration)))
+        (unless (and (plist-get config :portable) (not (plist-get spec :directory))
+                     (not (plist-get config :runtime-directory)) (not (plist-get spec :project))
+                     (equal (plist-get (plist-get config :transport) :kind) "local"))
+          (pichat-job--fail "Global jobs must keep the selected local project")))
+      (when-let* ((after (plist-get spec :after-job-id)))
+        (unless (pichat-job-global-successor-p (pichat-job--find data :jobs after) root id)
+          (pichat-job--fail "Choose another global job from the same agent directory"))))
     (when (and (plist-get spec :input) (plist-get record :schedule))
       (pichat-job--fail "Remove this job's timing before declaring run input"))
     (setf (plist-get record :spec) spec

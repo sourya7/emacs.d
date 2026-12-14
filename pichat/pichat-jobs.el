@@ -403,6 +403,22 @@ TAB shows all runs; S-TAB shows saved jobs.")
             "No runs match this filter.  TAB changes the view."
           "No runs yet.")))))
 
+(defconst pichat-jobs--work-max-width 40
+  "Widest Work column in the run list, in display cells.")
+
+(defconst pichat-jobs--project-allowance 12
+  "Cells kept for Project before Work grows into spare room.")
+
+(defun pichat-jobs--work-width (width floor when-width result-width)
+  "Return the Work column width for a run list WIDTH cells wide.
+Work is at least FLOOR cells.  It grows, up to `pichat-jobs--work-max-width'
+cells, into the room that remains after the mark column, When (WHEN-WIDTH
+cells), Result (RESULT-WIDTH cells), the gaps between columns and
+`pichat-jobs--project-allowance'."
+  (let ((spare (- width tabulated-list-padding (1+ floor) (1+ when-width)
+                  (1+ result-width) pichat-jobs--project-allowance)))
+    (max floor (min pichat-jobs--work-max-width (+ floor (max 0 spare))))))
+
 (defun pichat-jobs-refresh ()
   "Redraw Jobs/Runs using cached records; never dispatch or contact Pi."
   (interactive)
@@ -437,6 +453,10 @@ TAB shows all runs; S-TAB shows saved jobs.")
          ;; Below 50 columns only the clock time fits beside the status.
          (tiny (< width 50))
          (title-width (if narrow (max 10 (min 20 (/ width 4))) 24))
+         (when-width (cond (tiny 5) (compact 11) (narrow 16) (t 20)))
+         (result-width (if compact 18 20))
+         (work-width (pichat-jobs--work-width
+                      width title-width when-width result-width))
          (jobs (pichat-job-records store 'jobs))
          (scheduled (seq-some (lambda (job) (plist-get job :schedule)) jobs))
          (active (seq-count (lambda (run) (member (plist-get run :state)
@@ -453,10 +473,9 @@ TAB shows all runs; S-TAB shows saved jobs.")
               (vconcat (list (list "Job" title-width t))
                        (when scheduled (list '("Schedule" 26 nil)))
                        (list '("Latest run" 20 nil) '("Project" 0 t)))
-            (vector (list "Work" title-width t)
-                    (list "When" (cond (tiny 5) (compact 11) (narrow 16) (t 20))
-                          #'pichat-jobs--queued-less-p)
-                    (list "Result" (if compact 18 20) nil) '("Project" 0 t))))
+            (vector (list "Work" work-width t)
+                    (list "When" when-width #'pichat-jobs--queued-less-p)
+                    (list "Result" result-width nil) '("Project" 0 t))))
     ;; A sort column can disappear when changing tabs or narrowing the view.
     (unless (assoc (car tabulated-list-sort-key) (append tabulated-list-format nil))
       (setq tabulated-list-sort-key nil))

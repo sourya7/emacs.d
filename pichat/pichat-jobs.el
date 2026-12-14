@@ -532,10 +532,15 @@ to make room for the compact totals, but not below
   ;; Emacs selects each window temporarily while evaluating its tab line.
   ;; Escape literal percent signs because :eval results are mode-line constructs.
   (if pichat-jobs--overview
-      (replace-regexp-in-string
-       "%" "%%" (pichat-jobs--overview-text pichat-jobs--overview
-                                           (window-body-width (selected-window)))
-       t t)
+      (let* ((text (pichat-jobs--overview-text
+                    pichat-jobs--overview (window-body-width (selected-window))))
+             (line (replace-regexp-in-string "%" "%%" text t t)))
+        ;; Style after escaping so the replacement characters get faces too.
+        ;; Match the column headings, but fall back to `default' when
+        ;; `header-line' leaves the invisible `tab-line' foreground intact.
+        (add-face-text-property 0 (length line) 'header-line t line)
+        (add-face-text-property 0 (length line) 'default t line)
+        line)
     ""))
 
 (defconst pichat-jobs--mode-line-compact-width 60

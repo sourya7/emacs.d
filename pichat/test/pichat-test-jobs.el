@@ -2789,7 +2789,8 @@ manual refresh; view, filter and attention stay in the tab line."
       (should (equal (pichat-test-jobs-tab-line 20)
                      (pichat-test-jobs-line "[Runs]  Jobs" "4 runs" 20)))
       (should (equal (pichat-test-jobs-tab-line 8) "[Runs]  "))
-      (should (eq (get-text-property 1 'face (pichat-jobs--tab-line)) 'bold))
+      (should (memq 'bold (ensure-list (get-text-property
+                                       1 'face (pichat-jobs--tab-line)))))
       ;; A job filter shows the job and how many of all runs are shown.
       (pichat-jobs-toggle)
       (should (equal (pichat-test-jobs-tab-line 80)
@@ -2916,6 +2917,56 @@ manual refresh; view, filter and attention stay in the tab line."
       (pichat-jobs-toggle)
       (should (equal (pichat-test-jobs-tab-line 80)
                      (pichat-test-jobs-line "[Runs]  Jobs" "0 runs" 80))))))
+
+(ert-deftest pichat-jobs-tab-line-stays-readable-when-tab-line-face-matches ()
+  "Every non-space tab-line character survives a theme with an invisible tab line."
+  (let* ((frame (selected-frame))
+         (face-specs '((tab-line "#1E2029" "#1E2029")
+                       (header-line unspecified "#1E2029")
+                       (shadow "#6272a4" unspecified)))
+         (saved (mapcar (lambda (spec)
+                          (list (car spec)
+                                (face-attribute (car spec) :foreground frame)
+                                (face-attribute (car spec) :background frame)
+                                (face-attribute (car spec) :inherit frame)))
+                        face-specs))
+         (resolve (lambda (faces attribute)
+                    (let ((stack (append faces '(tab-line default))))
+                      (face-attribute (car stack) attribute frame (cdr stack)))))
+         (check (lambda (expected)
+                  (let ((line (cl-letf (((symbol-function 'window-body-width)
+                                         (lambda (&rest _) 120)))
+                                (pichat-jobs--tab-line))))
+                    (should (string-match-p expected line))
+                    (dotimes (index (length line))
+                      (unless (eq (aref line index) ?\s)
+                        (let ((faces (ensure-list
+                                      (get-text-property index 'face line))))
+                          (should-not
+                           (equal (funcall resolve faces :foreground)
+                                  (funcall resolve faces :background))))))))))
+    (unwind-protect
+        (progn
+          (pcase-dolist (`(,face ,fg ,bg) face-specs)
+            (set-face-attribute face frame :foreground fg :background bg
+                                :inherit 'unspecified))
+          (pichat-test-with-job-views
+            (let* ((pichat-jobs-initial-view 'runs)
+                   (spec (pichat-test-job-spec project-dir))
+                   (worker (pichat-job-save
+                            store (plist-put spec :title "50% Worker"))))
+              (pichat-test-jobs-finish store (pichat-job-enqueue store nil worker)
+                                       "failed")
+              (pichat-jobs)
+              (funcall check "\\[Runs\\]  Jobs.*1 run")
+              (pichat-jobs-toggle)
+              (funcall check "Runs  \\[Jobs\\].*1 job")
+              (pichat-jobs--select worker)
+              (call-interactively (key-binding (kbd "h")))
+              (funcall check "Job: 50%% Worker.*1 of 1 run"))))
+      (pcase-dolist (`(,face ,fg ,bg ,inherit) saved)
+        (set-face-attribute face frame :foreground fg :background bg
+                            :inherit inherit)))))
 
 (ert-deftest pichat-jobs-tab-line-leaves-user-tab-line-settings-alone ()
   (pichat-test-with-job-views

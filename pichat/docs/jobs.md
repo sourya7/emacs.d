@@ -144,7 +144,32 @@ switches between them:
 - **Jobs** lists saved jobs with their latest run.
 
 Jobs reopens in the view you chose last. `pichat-jobs-initial-view` sets
-the view for the first time; its former value `current` means Runs.
+the view for the first time. Switching views drops the filters and the
+deletion flags; the selection stays.
+
+The tab line above the column headings stays in place while you scroll.
+It names both views, the active one in brackets, then the filter, then
+the totals:
+
+```text
+[Runs]  Jobs                             42 runs · 2 need attention
+[Runs]  Jobs  Job: Plan worker     8 of 42 runs · 1 needs attention
+Runs  [Jobs]          12 jobs · 4 scheduled · 2 runs need attention
+```
+
+- In Runs, the totals count every run and those that need attention.
+- Under a filter they count what it shows: **Job:** (`h` in Jobs) and
+  **Needs attention** (`f`) give the shown runs of all runs, **Chain:**
+  (`h` in a run chain report) the chain's runs. Attention counts only the
+  runs that the job or chain filter covers.
+- In Jobs, the totals count saved jobs, those with an enabled schedule
+  and the runs that need attention.
+- In a narrow window, totals shorten, as in `8/42 · ! 1`, then give way,
+  the last first. A long filter is shortened; hovering shows it whole.
+
+**Actions → Clear filters** returns to all runs. The list keeps its own
+tab line when `global-tab-line-mode` is on, and other buffers keep your
+tab-line settings.
 
 | Key   | Does                                         |
 |-------|----------------------------------------------|
@@ -177,11 +202,13 @@ stay as they are.
 
 The mode line names the buffer and shows `Idle` or the active runs and the
 run limit, then the queued, selected and flagged runs when there are any.
-The selected count includes runs the list does not show. Results use faces for
-success, failure, attention and cancellation; a `·` after a run's name
-marks a run without a saved job. A run started with a task label (see
-`label` in [Emacs tools](./emacs-tools.md)) shows the label instead of the
-job name. Run input never appears in the list.
+The selected count includes runs the list does not show. A narrow window
+shows short forms, such as `1/3  Q:1  *:2  D:1`; hovering explains them.
+
+Results use faces for success, failure, attention and cancellation; a `·`
+after a run's name marks a run without a saved job. A run started with a
+task label (see `label` in [Emacs tools](./emacs-tools.md)) shows the label
+instead of the job name. Run input never appears in the list.
 
 ### What needs attention
 

@@ -30,7 +30,7 @@ are not frozen.  Use only one owning Emacs per file."
 (defcustom pichat-jobs-initial-view 'runs
   "View that Jobs shows when its list opens for the first time.
 `runs' lists every job run, those that need you first; `jobs' lists
-saved jobs.  The former `current' view means `runs'.  After you switch
+saved jobs.  A saved value of `current' means `runs'.  After you switch
 views, Jobs reopens in the view you chose last."
   :type '(choice (const :tag "Runs" runs)
                  (const :tag "Saved jobs" jobs))
@@ -336,7 +336,7 @@ See `pichat-job-concurrency' for the values."
 
 (defun pichat-jobs--normalize-view (view)
   "Return the list view that VIEW names: `jobs' for `jobs', else `runs'.
-The former `current' view and unknown values mean Runs."
+A saved `current' and unknown values mean Runs."
   (if (eq view 'jobs) 'jobs 'runs))
 
 (defun pichat-jobs--set-view (view)
@@ -399,8 +399,8 @@ Sorting by a column replaces this order."
    (pcase (pichat-jobs--view)
      ('jobs "No saved jobs.  \\<pichat-jobs-mode-map>\\[pichat-job-new] writes one; \\[pichat-job-definitions] lists job files.")
      (_ (if (or pichat-jobs--filter pichat-jobs--attention-only pichat-jobs--chain)
-            "No runs match this filter.  TAB changes the view."
-          "No runs yet.  TAB shows saved jobs.")))))
+            "No runs match this filter.  \\<pichat-jobs-mode-map>\\[pichat-jobs-toggle] changes the view."
+          "No runs yet.  \\<pichat-jobs-mode-map>\\[pichat-jobs-toggle] shows saved jobs.")))))
 
 (defun pichat-jobs--count (count noun)
   "Return COUNT and NOUN, with a plural s unless COUNT is 1."

@@ -72,6 +72,10 @@ A plist: :view is the view shown, :filter the filter's text or nil, and
 :totals a list of (TEXT . COMPACT), the most important first.  COMPACT
 is a shorter TEXT or nil.  Redisplay only lays these out in each window;
 see `pichat-jobs--overview-text'.")
+(defvar-local pichat-jobs--load nil
+  "Run counts of this list's mode line, cached by `pichat-jobs-refresh'.
+The value is (ACTIVE . QUEUED): runs holding a run slot and runs waiting
+in the queue.  Scheduled occurrences are not queued yet.")
 (defvar-local pichat-jobs--flags nil
   "Run IDs flagged for deletion in this list; always whole run chains.
 Kept across refreshes and filters, pruned of deleted runs and cleared
@@ -534,6 +538,43 @@ to make room for the compact totals, but not below
        t t)
     ""))
 
+(defconst pichat-jobs--mode-line-compact-width 60
+  "Windows narrower than this many columns show the compact mode line.")
+
+(defun pichat-jobs--mode-line-status ()
+  "Return the Jobs list's mode-line status for the window redisplayed.
+Show Idle or the active runs and the run limit, then the queued runs,
+selected runs and runs flagged for deletion when there are any.  The
+selection counts runs this list does not show.  Use only cached
+values; see `pichat-jobs--load'."
+  ;; Emacs selects each window temporarily while evaluating its mode line.
+  (let* ((compact (< (window-total-width) pichat-jobs--mode-line-compact-width))
+         (active (or (car pichat-jobs--load) 0))
+         (queued (or (cdr pichat-jobs--load) 0))
+         (selected (length pichat-jobs--selected))
+         (flagged (length pichat-jobs--flags))
+         (item (lambda (count full short help)
+                 (unless (zerop count)
+                   (propertize (format (if compact short full) count)
+                               'help-echo (format help count))))))
+    (string-join
+     (delq nil
+           (list (if (zerop active)
+                     (propertize "Idle" 'help-echo
+                                 (format "No job run active; %d run slots"
+                                         pichat-jobs-max-concurrency))
+                   (propertize (format (if compact "%d/%d" "%d/%d active")
+                                       active pichat-jobs-max-concurrency)
+                               'face 'mode-line-emphasis
+                               'help-echo (format "%d of %d run slots in use"
+                                                  active pichat-jobs-max-concurrency)))
+                 (funcall item queued "%d queued" "Q:%d" "Queued job runs: %d")
+                 (funcall item selected "%d selected" "*:%d"
+                          "Selected job runs, also those not shown: %d")
+                 (funcall item flagged "%d flagged" "D:%d"
+                          "Job runs flagged for deletion: %d")))
+     "  ")))
+
 (defconst pichat-jobs--work-max-width 40
   "Widest Work column in the run list, in display cells.")
 
@@ -650,28 +691,9 @@ cells), Result (RESULT-WIDTH cells), the gaps between columns and
     (tabulated-list-init-header)
     (setq pichat-jobs--overview
           (pichat-jobs--overview-data store view runs jobs scoped-attention chain))
-    (setq mode-line-process
-          (format "%s · %d need attention · %d/%d active%s · TAB %s"
-                  (alist-get view pichat-jobs--views)
-                  attention active pichat-jobs-max-concurrency
-                  (cond (pichat-jobs--attention-only ": Needs attention")
-                        (chain
-                         (format ": Run chain of %s · %d runs"
-                                 (pichat-jobs--label
-                                  (pichat-job-record store 'runs (car chain)))
-                                 (length chain)))
-                        (pichat-jobs--filter
-                         (format ": %s"
-                                 (plist-get
-                                  (plist-get
-                                   (or (seq-find (lambda (job)
-                                                   (equal (plist-get job :id) pichat-jobs--filter))
-                                                 (pichat-job-records store 'jobs))
-                                       (pichat-jobs--latest store pichat-jobs--filter runs))
-                                   :spec)
-                                  :title)))
-                        (t ""))
-                  (alist-get (pichat-jobs--next-view) pichat-jobs--views)))
+    (setq pichat-jobs--load
+          (cons active (seq-count (lambda (run) (equal (plist-get run :state) "queued"))
+                                  runs)))
     (tabulated-list-print t)
     (pichat-jobs--show-marks)
     (unless tabulated-list-entries
@@ -1134,7 +1156,8 @@ waits for or the runs of its run chain."
 
 (defun pichat-jobs--show-marks ()
   "Show selection and deletion tags on the printed job run rows.
-A flagged row shows \"D\", a selected one \"*\"."
+A flagged row shows \"D\", a selected one \"*\".  Update the counts in
+the mode line, which include runs not shown."
   (when (eq pichat-jobs--kind 'runs)
     (save-excursion
       (goto-char (point-min))
@@ -1143,7 +1166,9 @@ A flagged row shows \"D\", a selected one \"*\"."
           (tabulated-list-put-tag (cond ((member id pichat-jobs--flags) "D")
                                         ((member id pichat-jobs--selected) "*")
                                         (t " "))))
-        (forward-line 1)))))
+        (forward-line 1))))
+  ;; The mode line counts selected and flagged runs, also those not shown.
+  (force-mode-line-update))
 
 (defun pichat-jobs--chain-deletable (store id)
   "Return (IDS . BLOCKER) for the run chain of run ID in STORE.
@@ -1377,6 +1402,8 @@ order, then all others, newest first.  Sorting by a column replaces that
 order.  Jobs lists saved jobs.  \\[pichat-jobs-toggle] or \\[pichat-jobs-toggle-back] switches
 between them, and Jobs reopens in the view you chose last.  The tab line
 above the column headings names the view, any filter and the totals.
+The mode line shows the active and queued runs and how many runs are
+selected or flagged.
 
 \\[pichat-jobs-details] opens the row at point.
 \\[pichat-jobs-goto-blocker] goes to what the run waits for, or to its question.
@@ -1410,8 +1437,11 @@ after you enter an inspection note.
   (setq-local tab-line-format '(:eval (pichat-jobs--tab-line)))
   ;; Keep native sortable column headings above the rows, with the compact
   ;; overview/filter always visible below rather than replacing those headings.
-  (setq-local mode-line-format '("%e" mode-line-front-space "PiChat Jobs  "
-                                mode-line-process mode-line-end-spaces)))
+  ;; As in chats, the mode line names the buffer and shows the run state;
+  ;; the tab line has the view, filter and attention.
+  (setq-local mode-line-format
+              '(" " mode-line-buffer-identification
+                "  " (:eval (pichat-jobs--mode-line-status)))))
 
 ;;;###autoload
 (defun pichat-jobs ()

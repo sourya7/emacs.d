@@ -844,9 +844,11 @@ terminal or half of it when NARROW."
             (should (equal (mapcar #'car tabulated-list-entries) (list plan-a plan-b)))
             (should (equal (funcall status plan-a) "! Failed"))
             (should (equal (funcall status plan-b) "Completed"))
-            (should (string-match-p "\\`Runs · 1 need attention" mode-line-process))
-            ;; The tab line shows the view and totals in this window's width.
+            ;; The mode line names the buffer and the idle run slots; the
+            ;; tab line shows the view and totals in this window's width.
             (redisplay)
+            (should (string-match-p "\\` \\*pi Jobs\\* +Idle *\\'"
+                                    (format-mode-line mode-line-format nil (selected-window))))
             (should (> (window-tab-line-height) 0))
             (should (string-match-p
                      "\\`\\[Runs]  Jobs +2 runs · \\(1 needs attention\\|! 1\\)\\'"
@@ -883,7 +885,10 @@ terminal or half of it when NARROW."
             (should (derived-mode-p 'pichat-jobs-mode))
             (should (eq (pichat-jobs--view) 'runs))
             (revert-buffer nil t)
-            (should (string-match-p "\\`Runs · 0 need attention" mode-line-process))
+            (should (string-match-p "\\`\\[Runs]  Jobs  Needs attention +\\(1 of 3 runs\\|1/3\\)\\'"
+                                    (format-mode-line tab-line-format nil (selected-window))))
+            (should (string-match-p "\\` \\*pi Jobs\\* +Idle *\\'"
+                                    (format-mode-line mode-line-format nil (selected-window))))
             ;; The open row stays under the filter until it is applied again.
             (should (equal (funcall status plan-a) "Failed"))
             (execute-kbd-macro (kbd (if (pichat-view-evil-normal-p) "g f" "f")))
@@ -1440,7 +1445,7 @@ it when NARROW."
             (pichat-test-job-press "Run history")
             (should (= (length tabulated-list-entries) 1))
             (should (equal pichat-jobs--filter job))
-            (should (string-match-p "Live review" mode-line-process))
+            (should (string-match-p "Live review" (plist-get pichat-jobs--overview :filter)))
             (call-interactively (key-binding (kbd "TAB")))
             (should (equal (tabulated-list-get-id) job))
             (pichat-test-assert-provider-script-consumed status-file))

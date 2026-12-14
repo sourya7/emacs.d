@@ -344,7 +344,7 @@
               (should (eq (key-binding (kbd "g i")) #'pichat-job-definitions))
               (setq pichat-jobs--owner executor)
               (revert-buffer nil t)
-              (should (string-match-p "Jobs · 0 need attention · 0/3 active" mode-line-process))
+              (should (equal (substring-no-properties (pichat-jobs--mode-line-status)) "Idle"))
               (should (eq (key-binding (kbd "g a")) #'pichat-jobs-actions))
               (should (eq (key-binding (kbd "a")) #'evil-append))
               (should (eq (key-binding (kbd "f")) #'evil-find-char))
@@ -372,7 +372,9 @@
               (should (eq (key-binding (kbd "f")) #'pichat-jobs-attention))
               (should (eq (key-binding (kbd "x")) #'pichat-jobs-delete-flagged))
               (revert-buffer nil t)
-              (should-not (string-match-p "(a)\\|(g a)" mode-line-process))))
+              (should-not (string-match-p "(a)\\|(g a)"
+                                          (concat (pichat-jobs--mode-line-status)
+                                                  (pichat-jobs--tab-line))))))
           (with-temp-buffer
             (pichat-artifact-elisp-result-mode)
             (should (eq evil-state 'normal))

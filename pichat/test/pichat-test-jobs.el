@@ -1277,7 +1277,7 @@
       (should-not (member "Job definition" (pichat-test-job-actions)))
       (pichat-test-job-press "Run history")
       (should (equal (mapcar #'car tabulated-list-entries) (list run)))
-      (should (string-match-p (regexp-quote (plist-get spec :title)) mode-line-process))
+      (should (string-match-p (regexp-quote (plist-get spec :title)) (pichat-test-jobs-tab-line 120)))
       (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) (ert-fail "Unexpected confirmation"))))
         (should-error (pichat-jobs-delete) :type 'user-error)
         (pichat-jobs-toggle)
@@ -2325,8 +2325,8 @@
         (pichat-test-job-command "Latest run")
         (pichat-test-job-press "Run history")
         (should (equal pichat-jobs--filter job))
-        (should (string-match-p (plist-get spec :title) mode-line-process))
-        (should-not (string-match-p (regexp-quote job) mode-line-process))
+        (should (string-match-p (plist-get spec :title) (pichat-test-jobs-tab-line 120)))
+        (should-not (string-match-p (regexp-quote job) (pichat-test-jobs-tab-line 120)))
         (should (equal (mapcar #'car tabulated-list-entries) (list latest older)))
         (pichat-jobs-toggle)
         (should (equal (tabulated-list-get-id) job))
@@ -2364,14 +2364,16 @@
       (pichat-job-advance store run (plist-get claim :attempt) "uncertain")
       (pichat-job-enqueue store (pichat-test-job-spec project-dir))
       (pichat-jobs)
-      (should (string-match-p "1/3 active" mode-line-process))
-      (should (string-match-p "1 need attention" mode-line-process))
+      (should (equal (pichat-test-jobs-mode-line 80) "1/3 active  1 queued"))
+      (should (string-match-p "· 1 run needs attention\\'" (pichat-test-jobs-tab-line 120)))
       (call-interactively (key-binding (kbd "f")))
       (should (equal (mapcar #'car tabulated-list-entries) (list run)))
-      (should (string-match-p "Runs · 1 need attention · 1/3 active: Needs attention" mode-line-process))
+      (should (string-match-p "\\`\\[Runs]  Jobs  Needs attention +1 of 2 runs\\'"
+                              (pichat-test-jobs-tab-line 120)))
+      (should (equal (pichat-test-jobs-mode-line 80) "1/3 active  1 queued"))
       (call-interactively (key-binding (kbd "f")))
       (should (= (length tabulated-list-entries) 2))
-      (should-not (string-match-p "Runs: Needs attention" mode-line-process))
+      (should-not (string-match-p "Jobs  Needs attention" (pichat-test-jobs-tab-line 120)))
       (call-interactively (key-binding (kbd "f")))
       (should (equal (mapcar #'car tabulated-list-entries) (list run)))
       (let ((ids (mapcar #'car tabulated-list-entries)))
@@ -2579,7 +2581,9 @@
       (should (equal (pichat-test-jobs-statuses)
                      '("! Needs inspection" "! Failed" "Running" "Waiting: run limit"
                        "Completed" "Completed")))
-      (should (equal mode-line-process "Runs · 2 need attention · 2/2 active · TAB Jobs"))
+      (should (equal (pichat-test-jobs-mode-line 80) "2/2 active  1 queued"))
+      (should (string-match-p "\\`\\[Runs]  Jobs +6 runs · 2 need attention\\'"
+                              (pichat-test-jobs-tab-line 120)))
       ;; Background refreshes and resizing keep the selected row.
       (pichat-jobs--select active)
       (dolist (width '(40 60 80 140))
@@ -2593,7 +2597,8 @@
       ;; TAB and S-TAB both switch between the two views; Jobs keeps its row.
       (call-interactively (key-binding (kbd "TAB")))
       (should (eq (pichat-jobs--view) 'jobs))
-      (should (string-match-p "\\`Jobs · .* · TAB Runs\\'" mode-line-process))
+      (should (string-match-p "\\`Runs  \\[Jobs]" (pichat-test-jobs-tab-line 120)))
+      (should (equal (pichat-test-jobs-mode-line 80) "2/2 active  1 queued"))
       (should (equal (cadr (assoc worker tabulated-list-entries))
                      (vector "Worker" "! Failed"
                              (aref (cadr (assoc worker tabulated-list-entries)) 2))))
@@ -2625,7 +2630,7 @@
     (let ((pichat-jobs--last-view 'current))
       (pichat-jobs)
       (should (eq (pichat-jobs--view) 'runs))
-      (should (string-match-p "\\`Runs · " mode-line-process))
+      (should (string-match-p "\\`\\[Runs]  Jobs" (pichat-test-jobs-tab-line 120)))
       (pichat-jobs-toggle)
       (should (eq (pichat-jobs--view) 'jobs))
       (pichat-jobs--set-view 'current)
@@ -2665,6 +2670,96 @@ mode-line constructs, so this undoes the escaping of percent signs."
             (pichat-jobs--tab-line))
         (pichat-jobs--tab-line))
       t t))))
+
+(defun pichat-test-jobs-mode-line (&optional width)
+  "Return the Jobs mode-line status as a window WIDTH columns wide shows it.
+Without WIDTH, use the selected window's width.  Batch Emacs does not
+format mode-line constructs, so this calls the status function."
+  (substring-no-properties
+   (if width
+       (cl-letf (((symbol-function 'window-total-width) (lambda (&rest _) width)))
+         (pichat-jobs--mode-line-status))
+     (pichat-jobs--mode-line-status))))
+
+(ert-deftest pichat-jobs-mode-line-names-buffer-and-run-state ()
+  "The mode line names the buffer, then run slots, queue, selection and flags.
+Marks, flags, view switches and executor changes update it without a
+manual refresh; view, filter and attention stay in the tab line."
+  (pichat-test-with-job-views
+    (let* ((pichat-jobs-initial-view 'runs)
+           (spec (pichat-test-job-spec project-dir))
+           (worker (pichat-job-save store (plist-put (copy-tree spec) :title "Worker")))
+           (first (pichat-test-jobs-finish store (pichat-job-enqueue store spec) "completed"))
+           (second (pichat-test-jobs-finish store (pichat-job-enqueue store spec) "completed"))
+           (failed (pichat-test-jobs-finish store (pichat-job-enqueue store nil worker) "failed"))
+           (updates nil)
+           active waiting jobs)
+      (pichat-jobs)
+      (setq jobs (current-buffer))
+      (should (equal mode-line-format
+                     '(" " mode-line-buffer-identification
+                       "  " (:eval (pichat-jobs--mode-line-status)))))
+      (should-not mode-line-process)
+      (should (equal (pichat-test-jobs-mode-line 80) "Idle"))
+      ;; Background work updates the counts through the executor.
+      (setq active (pichat-job-enqueue store spec)
+            waiting (pichat-job-enqueue store spec))
+      (pichat-job-advance store active (plist-get (pichat-job-claim store active) :attempt)
+                          "running")
+      (pichat-job-executor-notify-changed executor)
+      (should (equal (pichat-test-jobs-mode-line 80) "1/3 active  1 queued"))
+      (should (equal (pichat-test-jobs-mode-line 40) "1/3  Q:1"))
+      ;; Selecting and flagging update the mode line at once.
+      (cl-letf (((symbol-function 'force-mode-line-update)
+                 (lambda (&rest _) (push (current-buffer) updates))))
+        (pichat-jobs--select first)
+        (call-interactively (key-binding (kbd "m")))
+        (should (memq jobs updates))
+        (should (equal (pichat-test-jobs-mode-line 80) "1/3 active  1 queued  1 selected"))
+        (setq updates nil)
+        (pichat-jobs--select second)
+        (call-interactively (key-binding (kbd "d")))
+        (should (memq jobs updates))
+        (should (equal (pichat-test-jobs-mode-line 80)
+                       "1/3 active  1 queued  1 selected  1 flagged"))
+        (should (equal (pichat-test-jobs-mode-line 40) "1/3  Q:1  *:1  D:1"))
+        (setq updates nil)
+        (pichat-jobs--select second)
+        (call-interactively (key-binding (kbd "u")))
+        (should (memq jobs updates))
+        (should (equal (pichat-test-jobs-mode-line 80) "1/3 active  1 queued  1 selected"))
+        ;; A run selected in its report counts in the list too.
+        (setq updates nil)
+        (pichat-test-job-report executor 'runs failed)
+        (pichat-jobs-mark failed)
+        (should (memq jobs updates)))
+      (set-buffer jobs)
+      (should (equal (pichat-test-jobs-mode-line 80) "1/3 active  1 queued  2 selected"))
+      ;; The count includes selected runs a filter hides; flags end with the view.
+      (pichat-jobs--select second)
+      (call-interactively (key-binding (kbd "d")))
+      (call-interactively (key-binding (kbd "f")))
+      (should-not (assoc first tabulated-list-entries))
+      (should (equal (pichat-test-jobs-mode-line 80)
+                     "1/3 active  1 queued  2 selected  1 flagged"))
+      (call-interactively (key-binding (kbd "TAB")))
+      (should (eq (pichat-jobs--view) 'jobs))
+      (should (equal (pichat-test-jobs-mode-line 80) "1/3 active  1 queued  2 selected"))
+      ;; Neither view, filter nor attention is in the mode line.
+      (should-not (string-match-p "Runs\\|Jobs\\|attention\\|TAB\\|Worker"
+                                  (pichat-test-jobs-mode-line 80)))
+      (call-interactively (key-binding (kbd "<backtab>")))
+      (call-interactively (key-binding (kbd "U")))
+      (should (equal (pichat-test-jobs-mode-line 80) "1/3 active  1 queued"))
+      ;; Once both runs finish, the list is idle again.
+      (pichat-test-jobs-finish store waiting "completed")
+      (let ((token (plist-get (pichat-job-record store 'runs active) :attempt)))
+        (pichat-job-advance store active token "settling")
+        (pichat-job-advance store active token "finished"
+                            '(:result "completed" :safe-to-release t :synchronized t)))
+      (pichat-job-executor-notify-changed executor)
+      (should (equal (pichat-test-jobs-mode-line 80) "Idle"))
+      (should-not (pichat-session-list)))))
 
 (defun pichat-test-jobs-line (left right width)
   "Return LEFT and RIGHT text with RIGHT ending at WIDTH cells."
@@ -2862,7 +2957,8 @@ mode-line constructs, so this undoes the escaping of percent signs."
       (should (eq (pichat-jobs--view) 'runs))
       ;; Recent problems need attention until retried; a later run of the same
       ;; job is independent work and replaces nothing.
-      (should (string-match-p "\\`Runs · 2 need attention " mode-line-process))
+      (should (string-match-p "· 2 need attention\\'" (pichat-test-jobs-tab-line 120)))
+      (should (equal (pichat-test-jobs-mode-line 80) "Idle  1 queued"))
       (let ((status (lambda (id)
                       (substring-no-properties (aref (cadr (assoc id tabulated-list-entries)) 2)))))
         (should (equal (funcall status latest) "! Failed"))
@@ -2889,7 +2985,7 @@ mode-line constructs, so this undoes the escaping of percent signs."
         (should (equal (mapcar #'car tabulated-list-entries)
                        (append (list repeat new) (reverse old) (list one-off latest earlier))))
         (should (equal (tabulated-list-get-id) repeat))
-        (should (string-match-p "\\`Runs · 0 need attention" mode-line-process))))))
+        (should-not (string-match-p "attention" (pichat-test-jobs-tab-line 120)))))))
 
 (ert-deftest pichat-jobs-attention-filter-keeps-selected-rows-that-stop-needing-attention ()
   (pichat-test-with-job-views
@@ -2918,7 +3014,8 @@ mode-line constructs, so this undoes the escaping of percent signs."
               (should (equal (tabulated-list-get-id) first))
               (should (equal (mapcar #'car tabulated-list-entries) (list third second first)))
               (should (equal (funcall status first) "Failed"))
-              (should (string-match-p "\\`Runs · 2 need attention " mode-line-process))
+              (should (string-match-p "Needs attention +3 of 4 runs\\'"
+                                      (pichat-test-jobs-tab-line 120)))
               ;; The same holds in a window that is not selected.
               (set-window-point list-window (save-excursion (pichat-jobs--select second) (point)))
               (select-window (split-window-below))
@@ -2931,7 +3028,8 @@ mode-line constructs, so this undoes the escaping of percent signs."
                                                (tabulated-list-get-id))
                                second))
                 (should (equal (funcall status second) "Failed"))
-                (should (string-match-p "\\`Runs · 1 need attention " mode-line-process)))
+                (should (string-match-p "Needs attention +[0-9] of 5 runs\\'"
+                                        (pichat-test-jobs-tab-line 120 list-window))))
               ;; Applying the filter again drops rows that no longer need attention.
               (select-window list-window)
               (call-interactively (key-binding (kbd "f")))
@@ -2965,8 +3063,9 @@ Plan B.  Only an explicit Repeat of a Plan A run resolves it."
                      (substring-no-properties (aref (cadr (assoc id tabulated-list-entries)) 2))))
            (expect
             (lambda (count a-status review-status)
-              (should (string-match-p (format "\\`Runs · %d need attention " count)
-                                      mode-line-process))
+              (should (string-match-p (if (zerop count) " runs\\'"
+                                        (format "· %d needs? attention\\'" count))
+                                      (pichat-test-jobs-tab-line 120)))
               (should (equal (funcall status plan-a) a-status))
               (should (equal (funcall status review-a) review-status))))
            (filter (lambda ()
@@ -6671,7 +6770,8 @@ The later picker, if any, keeps its token and its own Apply/Cancel decides."
             (should (equal (tabulated-list-get-id) r1))
             (should (equal (sort (mapcar #'car tabulated-list-entries) #'string<)
                            (sort (list w1 r1 w2) #'string<)))
-            (should (string-match-p "Run chain of Worker · 3 runs" mode-line-process))
+            (should (string-match-p "\\`\\[Runs]  Jobs  Chain: Worker +3 runs\\'"
+                                    (pichat-test-jobs-tab-line 120)))
             (let ((labels (pichat-test-jobs-list-actions)))
               (dolist (label '("Clear filters" "Run chain" "Requested by"))
                 (should (member label labels))))

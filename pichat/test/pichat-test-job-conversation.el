@@ -20,6 +20,27 @@
         (should (string-match-p "not sent" (plist-get (pichat-job-record store 'runs id) :reason)))
         (should (= 0 (hash-table-count (pichat-job-executor-schedules executor))))))))
 
+(ert-deftest pichat-job-conversation-scheduled-run-is-not-queued-in-jobs-mode-line ()
+  "A scheduled occurrence waits in Runs but counts as queued only once due."
+  (pichat-test-with-conversation-job
+    (pichat-test-with-conversation-rpc
+      (let* ((pichat-jobs--executor executor)
+             (pichat-jobs-file (pichat-job-store-file store))
+             (pichat-jobs-initial-view 'runs)
+             (pichat-jobs--last-view nil)
+             (pichat-jobs--selected nil)
+             (id (pichat-test-job-conversation-schedule executor session)))
+        (save-window-excursion
+          (pichat-jobs)
+          (should (assoc id tabulated-list-entries))
+          (should (equal (substring-no-properties (pichat-jobs--mode-line-status)) "Idle"))
+          (pichat-job-conversation-dispatch store id (pichat-job-record store 'runs id)
+                                            (float-time) 20 nil t)
+          (should (equal "queued" (plist-get (pichat-job-record store 'runs id) :state)))
+          (pichat-job-executor-notify-changed executor)
+          (should (equal (substring-no-properties (pichat-jobs--mode-line-status))
+                         "Idle  1 queued")))))))
+
 (ert-deftest pichat-job-conversation-run-now-atomically-consumes-future-attempt ()
   (pichat-test-with-conversation-job
     (pichat-test-with-conversation-rpc

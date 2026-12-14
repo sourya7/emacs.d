@@ -175,8 +175,9 @@ edits, `g b`, `g l`, `g h`, `g a`, `g f`, `g j`, `g k`, `g c` new, `g y`
 copies answers, `g r` redraws and `z v` previews. `m`, `d`, `u`, `U` and `x`
 stay as they are.
 
-The mode line names the view and the next one, and shows the number needing
-attention, active and maximum runs and any filter. Results use faces for
+The mode line names the buffer and shows `Idle` or the active runs and the
+run limit, then the queued, selected and flagged runs when there are any.
+The selected count includes runs the list does not show. Results use faces for
 success, failure, attention and cancellation; a `·` after a run's name
 marks a run without a saved job. A run started with a task label (see
 `label` in [Emacs tools](./emacs-tools.md)) shows the label instead of the

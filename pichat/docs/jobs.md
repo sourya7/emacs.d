@@ -123,8 +123,7 @@ its job file stays as it is.
 - The run's report is headed by the task's label and shows its workspace.
 
 A saved job with several unfinished runs does not stand for one of them:
-`b` and the run chain on its row ask you to choose the run in Current or
-Runs.
+`b` and the run chain on its row ask you to choose the run in Runs.
 
 ### Run input
 
@@ -135,19 +134,17 @@ prompt cannot be scheduled. Input is text, not permission.
 
 ## The Jobs list
 
-`M-x pichat-jobs` opens the list in one of three views. `TAB` shows the
-next one and `S-TAB` the previous one:
+`M-x pichat-jobs` opens the list in one of two views. `TAB` or `S-TAB`
+switches between them:
 
-- **Current** lists what needs you first, then running runs, then waiting
-  ones in queue order, then up to 10 recent results. The row at point and
-  shown rows that are selected or flagged stay while their runs exist,
-  even past that limit. Older selected runs are not brought back. Jobs
+- **Runs** lists every job run: what needs you first, then running runs,
+  then waiting ones in queue order, then all others, newest first.
+  Sorting by a column replaces this order until you switch views. Jobs
   opens here.
-- **Runs** lists every job run, newest first.
 - **Jobs** lists saved jobs with their latest run.
 
 Jobs reopens in the view you chose last. `pichat-jobs-initial-view` sets
-the view for the first time.
+the view for the first time; its former value `current` means Runs.
 
 | Key   | Does                                         |
 |-------|----------------------------------------------|
@@ -246,7 +243,7 @@ anything.
 - `M-x pichat-jobs-delete-run`, or **Actions → Delete run…**, deletes one
   finished run. A run that other runs refer to is deleted with its whole run
   chain: **Actions → Delete chain…**.
-- In Current or Runs, `d` flags the run at point with its whole run chain
+- In Runs, `d` flags the run at point with its whole run chain
   for deletion; the list shows `D`, also over a selected run. `x` deletes
   the flagged runs, and only those, after one confirmation, which counts
   flagged runs a filter hides. Selected runs that are not flagged stay

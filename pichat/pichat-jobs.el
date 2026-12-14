@@ -27,27 +27,24 @@ credentials in job instructions/arguments.  Environment and installed extensions
 are not frozen.  Use only one owning Emacs per file."
   :type 'file :group 'pichat-jobs)
 
-(defcustom pichat-jobs-initial-view 'current
+(defcustom pichat-jobs-initial-view 'runs
   "View that Jobs shows when its list opens for the first time.
-`current' lists job runs that need you, then active and waiting runs,
-then recent results; `jobs' lists saved jobs; `runs' lists every job run.
-After you switch views, Jobs reopens in the view you chose last."
-  :type '(choice (const :tag "Current work" current)
-                 (const :tag "Saved jobs" jobs)
-                 (const :tag "All runs" runs))
+`runs' lists every job run, those that need you first; `jobs' lists
+saved jobs.  The former `current' view means `runs'.  After you switch
+views, Jobs reopens in the view you chose last."
+  :type '(choice (const :tag "Runs" runs)
+                 (const :tag "Saved jobs" jobs))
   :group 'pichat-jobs)
 
 (defcustom pichat-jobs-recent-days 7
   "Days for which a finished job run counts as recent.
-Current lists recent results, and a failed or review-needing run older
-than this no longer needs attention.  So does one that a Repeat or a
-Continue work of it replaced; a later run of the same job does not."
+A failed or review-needing run older than this no longer needs
+attention.  So does one that a Repeat or a Continue work of it replaced;
+a later run of the same job does not."
   :type 'natnum :group 'pichat-jobs)
 
-(defconst pichat-jobs--recent-limit 10
-  "Maximum recent results listed in Current.")
 (defvar pichat-jobs--last-view nil
-  "View the Jobs list showed last in this Emacs: `current', `jobs' or `runs'.")
+  "View the Jobs list showed last in this Emacs: `runs' or `jobs'.")
 (defvar pichat-jobs--superseded nil
   "Table of replaced run IDs while a list renders, else nil.")
 (defvar pichat-jobs--executor nil)
@@ -60,8 +57,6 @@ Continue work of it replaced; a later run of the same job does not."
 (defvar-local pichat-jobs--section nil)
 (defvar-local pichat-jobs--selection nil)
 (defvar-local pichat-jobs--attention-only nil)
-(defvar-local pichat-jobs--current nil
-  "Non-nil when Runs shows only current work: the Current view.")
 (defvar-local pichat-jobs--shown nil
   "View and attention filter this list buffer rendered last, or nil.
 The value is (VIEW . ATTENTION-ONLY); it is nil before the first refresh.")
@@ -322,27 +317,30 @@ See `pichat-job-concurrency' for the values."
           (t (time-less-p (date-to-time left) (date-to-time right))))))
 
 (defun pichat-jobs--view ()
-  "Return the current list's view: `current', `jobs' or `runs'."
-  (cond ((eq pichat-jobs--kind 'jobs) 'jobs)
-        (pichat-jobs--current 'current)
-        (t 'runs)))
+  "Return the current list's view: `runs' or `jobs'."
+  (if (eq pichat-jobs--kind 'jobs) 'jobs 'runs))
 
 (defconst pichat-jobs--views
-  '((current . "Current") (runs . "Runs") (jobs . "Jobs"))
+  '((runs . "Runs") (jobs . "Jobs"))
   "List views in the order TAB cycles through them, with their names.")
+
+(defun pichat-jobs--normalize-view (view)
+  "Return the list view that VIEW names: `jobs' for `jobs', else `runs'.
+The former `current' view and unknown values mean Runs."
+  (if (eq view 'jobs) 'jobs 'runs))
 
 (defun pichat-jobs--set-view (view)
   "Show VIEW in this list without filters or deletion flags.
 See `pichat-jobs--views'.  The selection stays.  Leaving Jobs remembers
 its row; returning to Jobs restores it."
+  (setq view (pichat-jobs--normalize-view view))
   (when (eq pichat-jobs--kind 'jobs)
     (setq pichat-jobs--selection (tabulated-list-get-id)))
-  (setq pichat-jobs--kind (if (eq view 'jobs) 'jobs 'runs)
-        pichat-jobs--current (eq view 'current)
+  (setq pichat-jobs--kind view
         pichat-jobs--filter nil pichat-jobs--attention-only nil pichat-jobs--chain nil
         pichat-jobs--flags nil)
-  ;; Current is ordered by what needs you first, not by a column.
-  (when (eq view 'current) (setq tabulated-list-sort-key nil))
+  ;; Runs opens ordered by what needs you first, not by a column.
+  (when (eq view 'runs) (setq tabulated-list-sort-key nil))
   (pichat-jobs-refresh)
   (when (eq view 'jobs) (pichat-jobs--select pichat-jobs--selection)))
 
@@ -352,27 +350,20 @@ its row; returning to Jobs restores it."
          (position (seq-position views (pichat-jobs--view))))
     (nth (mod (+ position (if backward -1 1)) (length views)) views)))
 
-(defun pichat-jobs--current-runs (owner runs &optional keep)
-  "Return OWNER's RUNS for Current, most urgent first.
+(defun pichat-jobs--ordered-runs (owner runs)
+  "Return OWNER's RUNS, given newest first, in the default Runs order.
 First runs that need attention now, then active runs, then waiting and
-scheduled runs in queue order, then at most `pichat-jobs--recent-limit'
-recent results, newest first.  Runs whose IDs are in KEEP stay among the
-results beyond that limit or the recent window, so a refresh never drops a
-row the user has selected."
-  (let (attention active waiting recent)
+scheduled runs in queue order, then every other run, newest first.
+Sorting by a column replaces this order."
+  (let (attention active waiting others)
     (seq-doseq (run runs)
       (let ((state (plist-get run :state)))
         (cond ((pichat-jobs--attention-p owner run) (push run attention))
               ((member state pichat-job--active-states) (push run active))
               ((member state '("queued" "scheduled")) (push run waiting))
-              ((or (pichat-jobs--recent-p run) (member (plist-get run :id) keep))
-               (push run recent)))))
+              (t (push run others)))))
     ;; RUNS are newest first, so pushing made each group oldest first.
-    (append (nreverse attention) (nreverse active) waiting
-            (cl-loop for run in (nreverse recent) for index from 0
-                     when (or (< index pichat-jobs--recent-limit)
-                              (member (plist-get run :id) keep))
-                     collect run))))
+    (append (nreverse attention) (nreverse active) waiting (nreverse others))))
 
 (defun pichat-jobs--run-entry (run time-format)
   "Return the Runs list entry of RUN, formatting its time with TIME-FORMAT."
@@ -396,12 +387,10 @@ row the user has selected."
   "Return the line explaining an empty list in the current view."
   (substitute-command-keys
    (pcase (pichat-jobs--view)
-     ('current "Nothing needs you, runs or waits, and nothing finished recently.
-TAB shows all runs; S-TAB shows saved jobs.")
      ('jobs "No saved jobs.  \\<pichat-jobs-mode-map>\\[pichat-job-new] writes one; \\[pichat-job-definitions] lists job files.")
      (_ (if (or pichat-jobs--filter pichat-jobs--attention-only pichat-jobs--chain)
             "No runs match this filter.  TAB changes the view."
-          "No runs yet.")))))
+          "No runs yet.  TAB shows saved jobs.")))))
 
 (defconst pichat-jobs--work-max-width 40
   "Widest Work column in the run list, in display cells.")
@@ -434,8 +423,8 @@ cells), Result (RESULT-WIDTH cells), the gaps between columns and
                          (list window (tabulated-list-get-id) (current-column))))
                      windows))
          ;; Rows at point in this view (in any window), and shown rows that
-         ;; are selected or flagged, survive the refresh, even when Current
-         ;; or the attention filter would now leave them out.  Marks on rows
+         ;; are selected or flagged, survive the refresh, even when the
+         ;; attention filter would now leave them out.  Marks on rows
          ;; this view did not show stay recorded but do not bring the rows
          ;; in.  Choosing a view or filter starts without them.
          (shown (cons view pichat-jobs--attention-only))
@@ -496,19 +485,19 @@ cells), Result (RESULT-WIDTH cells), the gaps between columns and
                                 (t "%Y-%m-%d %H:%M:%S"))))
               (mapcar
                (lambda (run) (pichat-jobs--run-entry run format))
-               (if (eq view 'current)
-                   (pichat-jobs--current-runs pichat-jobs--owner (reverse (append runs nil)) keep)
-                 (cl-loop for run in (reverse (append runs nil))
-                          when (and (or (null pichat-jobs--filter)
-                                        (equal pichat-jobs--filter (plist-get run :job-id)))
-                                    (or (null chain) (member (plist-get run :id) chain))
-                                    (or (not pichat-jobs--attention-only)
-                                        (pichat-jobs--attention-p pichat-jobs--owner run)
-                                        (member (plist-get run :id) keep)))
-                          collect run))))))
+               (pichat-jobs--ordered-runs
+                pichat-jobs--owner
+                (cl-loop for run in (reverse (append runs nil))
+                         when (and (or (null pichat-jobs--filter)
+                                       (equal pichat-jobs--filter (plist-get run :job-id)))
+                                   (or (null chain) (member (plist-get run :id) chain))
+                                   (or (not pichat-jobs--attention-only)
+                                       (pichat-jobs--attention-p pichat-jobs--owner run)
+                                       (member (plist-get run :id) keep)))
+                         collect run))))))
     (tabulated-list-init-header)
     (setq mode-line-process
-          (format "%s · %d need attention · %d/%d active%s · TAB %s%s"
+          (format "%s · %d need attention · %d/%d active%s · TAB %s"
                   (alist-get view pichat-jobs--views)
                   attention active pichat-jobs-max-concurrency
                   (cond (pichat-jobs--attention-only ": Needs attention")
@@ -528,11 +517,7 @@ cells), Result (RESULT-WIDTH cells), the gaps between columns and
                                    :spec)
                                   :title)))
                         (t ""))
-                  (alist-get (pichat-jobs--next-view) pichat-jobs--views)
-                  ;; Current is where Jobs opens: name both neighbours there.
-                  (if (eq view 'current)
-                      (format " · S-TAB %s" (alist-get (pichat-jobs--next-view t) pichat-jobs--views))
-                    "")))
+                  (alist-get (pichat-jobs--next-view) pichat-jobs--views)))
     (tabulated-list-print t)
     (pichat-jobs--show-marks)
     (unless tabulated-list-entries
@@ -579,14 +564,14 @@ what it waits for."
                  (t 'default)))))
 
 (defun pichat-jobs-toggle ()
-  "Show the next view: Current, then all Runs, then saved Jobs.
+  "Switch between Runs and saved Jobs.
 Switching drops filters and deletion flags and keeps the selection;
-returning to Jobs restores its row."
+returning to Jobs restores its row, and Runs returns to its default order."
   (interactive)
   (pichat-jobs--set-view (pichat-jobs--next-view)))
 
 (defun pichat-jobs-toggle-back ()
-  "Show the previous view: Current, then saved Jobs, then all Runs."
+  "Switch between saved Jobs and Runs, like `pichat-jobs-toggle'."
   (interactive)
   (pichat-jobs--set-view (pichat-jobs--next-view t)))
 
@@ -599,15 +584,13 @@ and flagged runs that no longer need attention."
     (when (eq pichat-jobs--kind 'jobs)
       (setq pichat-jobs--selection (tabulated-list-get-id)))
     (setq pichat-jobs--kind 'runs pichat-jobs--filter nil pichat-jobs--chain nil
-          pichat-jobs--current nil
           pichat-jobs--attention-only (not pichat-jobs--attention-only))
     (pichat-jobs-refresh)))
 
 (defun pichat-jobs-clear-filters ()
   "Show every run again, dropping the job, run chain and attention filters."
   (interactive)
-  (setq pichat-jobs--filter nil pichat-jobs--attention-only nil pichat-jobs--chain nil
-        pichat-jobs--current nil)
+  (setq pichat-jobs--filter nil pichat-jobs--attention-only nil pichat-jobs--chain nil)
   (pichat-jobs-refresh))
 
 (defun pichat-jobs--job-run (store job-id)
@@ -620,14 +603,14 @@ tasks), signal a user error instead of choosing one."
                                         (not (equal (plist-get run :state) "finished"))))
                                  runs)))
     (when (cdr unfinished)
-      (user-error "This job has %d unfinished runs; choose one in Current or Runs"
+      (user-error "This job has %d unfinished runs; choose one in Runs"
                   (length unfinished)))
     (or (car unfinished) (pichat-jobs--latest store job-id runs))))
 
 (defun pichat-jobs-goto-blocker ()
   "Go to what the run at point waits for, or to where it needs you.
 On a saved job, use its unfinished run, else its latest run; a job with
-several unfinished runs asks you to choose one in Current or Runs.  A
+several unfinished runs asks you to choose one in Runs.  A
 run waiting for input opens its chat, where the question is.  A run
 waiting for an earlier run of its job, or for the run that holds its
 workspace, selects that run's row, or opens its report.  A run waiting
@@ -1175,8 +1158,7 @@ Keeps files not named by a digest and files modified in the last hour."
     (unless (eq pichat-jobs--kind 'jobs) (user-error "Select a job in Jobs first"))
     (setq pichat-jobs--selection (pichat-jobs-id-at-point)
           pichat-jobs--filter pichat-jobs--selection
-          pichat-jobs--attention-only nil pichat-jobs--chain nil pichat-jobs--kind 'runs
-          pichat-jobs--current nil)
+          pichat-jobs--attention-only nil pichat-jobs--chain nil pichat-jobs--kind 'runs)
     (pichat-jobs-refresh)))
 
 (defun pichat-jobs--resize (_window)
@@ -1234,11 +1216,11 @@ when they open."
 (define-derived-mode pichat-jobs-mode tabulated-list-mode "PiChat Jobs"
   "Inspect saved jobs and job runs without starting work.
 
-\\<pichat-jobs-mode-map>The list has three views.  Current lists job runs that need you
-(marked \"!\"), then active and waiting runs, then recent results.  Runs
-lists every job run and Jobs lists saved jobs.  \\[pichat-jobs-toggle] shows the next
-view and \\[pichat-jobs-toggle-back] the previous one.  Jobs reopens in the view you
-chose last.
+\\<pichat-jobs-mode-map>The list has two views.  Runs lists every job run: first those
+that need you (marked \"!\"), then active runs, then waiting runs in queue
+order, then all others, newest first.  Sorting by a column replaces that
+order.  Jobs lists saved jobs.  \\[pichat-jobs-toggle] or \\[pichat-jobs-toggle-back] switches
+between them, and Jobs reopens in the view you chose last.
 
 \\[pichat-jobs-details] opens the row at point.
 \\[pichat-jobs-goto-blocker] goes to what the run waits for, or to its question.
@@ -1281,9 +1263,8 @@ Preserve the caller's directory for project-aware commands in the view."
                                'pichat-jobs)
     (unless (derived-mode-p 'pichat-jobs-mode)
       (pichat-jobs-mode)
-      (let ((view (or pichat-jobs--last-view pichat-jobs-initial-view)))
-        (setq pichat-jobs--kind (if (eq view 'jobs) 'jobs 'runs)
-              pichat-jobs--current (eq view 'current))))
+      (setq pichat-jobs--kind (pichat-jobs--normalize-view
+                               (or pichat-jobs--last-view pichat-jobs-initial-view))))
     (setq-local default-directory directory)
     (setq pichat-jobs--owner owner)
     (pichat-jobs-refresh)))
@@ -1530,7 +1511,7 @@ stop running tools or verify shutdown.  An empty note cancels."
   (unless (derived-mode-p 'pichat-jobs-mode) (pichat-jobs-mode))
   (setq pichat-jobs--owner owner pichat-jobs--selection job-id
         pichat-jobs--filter job-id pichat-jobs--attention-only nil pichat-jobs--chain nil
-        pichat-jobs--kind 'runs pichat-jobs--current nil)
+        pichat-jobs--kind 'runs)
   (pichat-jobs-refresh))
 
 (defun pichat-jobs--show-chain (owner id)
@@ -1541,7 +1522,7 @@ Point stays on ID's row.  The filter is shown in the mode line."
   (when (eq pichat-jobs--kind 'jobs)
     (setq pichat-jobs--selection (tabulated-list-get-id)))
   (setq pichat-jobs--owner owner pichat-jobs--filter nil pichat-jobs--attention-only nil
-        pichat-jobs--chain id pichat-jobs--kind 'runs pichat-jobs--current nil)
+        pichat-jobs--chain id pichat-jobs--kind 'runs)
   (pichat-jobs-refresh)
   (pichat-jobs--select id))
 

@@ -377,6 +377,8 @@
     (let* ((pichat-jobs--executor executor)
            (pichat-jobs--selected nil)
            (pichat-jobs-file (pichat-job-store-file store))
+           (pichat-jobs-initial-view 'runs)
+           (pichat-jobs--last-view nil)
            (job (pichat-job-save store (pichat-test-job-spec project-dir)))
            (first (pichat-job-enqueue store nil job))
            second prompts)
@@ -388,7 +390,7 @@
       (unwind-protect
           (progn
             (pichat-jobs)
-            (execute-kbd-macro (kbd "TAB"))
+            (should (eq (pichat-jobs--view) 'runs))
             (pichat-jobs--select second)
             (deactivate-mark)
             (execute-kbd-macro (kbd (if (pichat-view-evil-normal-p) "g a" "a")))
@@ -813,7 +815,7 @@ terminal or half of it when NARROW."
       (:script '(:turns [(:text "PLAN_B_RESULT" :delayMs 100)]))
     (let* ((pichat-jobs--executor executor)
            (pichat-jobs-file (pichat-job-store-file store))
-           (pichat-jobs-initial-view 'current)
+           (pichat-jobs-initial-view 'runs)
            (pichat-jobs--last-view nil)
            (worker (pichat-job-save store (plist-put (pichat-test-job-spec project-dir)
                                                      :title "Worker")))
@@ -837,15 +839,13 @@ terminal or half of it when NARROW."
             (execute-kbd-macro (kbd "M-x pichat-jobs RET"))
             (if narrow (should (< (window-body-width) 45))
               (should (>= (window-body-width) 78)))
-            ;; Current opens with Plan A first, still needing attention.
-            (should (eq (pichat-jobs--view) 'current))
-            (should (equal (caar tabulated-list-entries) plan-a))
+            ;; Runs opens with the older Plan A first, still needing attention.
+            (should (eq (pichat-jobs--view) 'runs))
+            (should (equal (mapcar #'car tabulated-list-entries) (list plan-a plan-b)))
             (should (equal (funcall status plan-a) "! Failed"))
             (should (equal (funcall status plan-b) "Completed"))
-            (should (string-match-p "\\`Current · 1 need attention" mode-line-process))
-            ;; Runs filtered by Needs attention lists exactly Plan A.
-            (execute-kbd-macro (kbd "TAB"))
-            (should (eq (pichat-jobs--view) 'runs))
+            (should (string-match-p "\\`Runs · 1 need attention" mode-line-process))
+            ;; Filtered by Needs attention, Runs lists exactly Plan A.
             (execute-kbd-macro (kbd (if (pichat-view-evil-normal-p) "g f" "f")))
             (should (equal (mapcar #'car tabulated-list-entries) (list plan-a)))
             (should (string-match-p "Plan A" (buffer-string)))
@@ -895,7 +895,7 @@ NARROW.  Finished fixture records only; no Pi starts."
   (pichat-test-with-job-executor ()
     (let* ((pichat-jobs--executor executor)
            (pichat-jobs-file (pichat-job-store-file store))
-           (pichat-jobs-initial-view 'current)
+           (pichat-jobs-initial-view 'runs)
            (pichat-jobs--last-view nil)
            (pichat-jobs--selected nil)
            evil
@@ -933,7 +933,6 @@ NARROW.  Finished fixture records only; no Pi starts."
             (execute-kbd-macro (kbd "M-x pichat-jobs RET"))
             (if narrow (should (< (window-body-width) 45))
               (should (>= (window-body-width) 78)))
-            (execute-kbd-macro (kbd "TAB"))
             (should (eq (pichat-jobs--view) 'runs))
             (setq evil (pichat-view-evil-normal-p))
             ;; An Evil run uses the Evil keys below.
@@ -1068,7 +1067,7 @@ A job with independent runs then runs twice at once.  Use the whole
               (let ((waiting (plist-get (car (funcall runs-of formatter)) :id)))
                 (should (equal "queued" (plist-get (pichat-job-record store 'runs waiting) :state)))
                 (execute-kbd-macro (kbd "TAB"))
-                (should (eq (pichat-jobs--view) 'current))
+                (should (eq (pichat-jobs--view) 'runs))
                 (should (equal (funcall status waiting) "Waiting: workspace busy"))
                 (pichat-jobs--select waiting)
                 (execute-kbd-macro (kbd (if (pichat-view-evil-normal-p) "g b" "b")))
@@ -1205,7 +1204,7 @@ it when NARROW."
               (execute-kbd-macro (kbd "q"))
               ;; Stop B from its report; A and C keep running.
               (pichat-jobs-toggle)
-              (should (eq (pichat-jobs--view) 'current))
+              (should (eq (pichat-jobs--view) 'runs))
               (pichat-jobs--select b1)
               (execute-kbd-macro (kbd "RET"))
               (should (equal pichat-jobs--detail (cons 'runs b1)))
@@ -1352,12 +1351,11 @@ it when NARROW."
               (should (eq (current-buffer) origin))
               ;; The completed run forgot its runtime and killed its hidden chat.
               (should-not (pichat-job-execution-session execution))
-              ;; Start in Current, whatever an earlier test chose; TAB shows Runs.
+              ;; Start in Runs, whatever an earlier test chose.
               (when (get-buffer pichat-jobs--buffer-name)
                 (kill-buffer pichat-jobs--buffer-name))
-              (let ((pichat-jobs--last-view nil) (pichat-jobs-initial-view 'current))
+              (let ((pichat-jobs--last-view nil) (pichat-jobs-initial-view 'runs))
                 (call-interactively #'pichat-jobs))
-              (call-interactively (key-binding (kbd "TAB")))
               (goto-char (point-min))
               (call-interactively (key-binding (kbd "RET")))
               (should (string-match-p "LIVE_JOB_RESULT" (buffer-string)))

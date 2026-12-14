@@ -927,7 +927,7 @@
   `(pichat-test-with-job-executor ()
      (let ((pichat-jobs--executor executor)
            (pichat-jobs-file (pichat-job-store-file store))
-           ;; Most tests start in saved Jobs; Current has its own tests.
+           ;; Most tests start in saved Jobs; Runs has its own tests.
            (pichat-jobs-initial-view 'jobs)
            (pichat-jobs--last-view nil)
            (pichat-jobs--selected nil)
@@ -2555,13 +2555,13 @@
   (mapcar (lambda (entry) (substring-no-properties (aref (cadr entry) 2)))
           tabulated-list-entries))
 
-(ert-deftest pichat-jobs-current-view-opens-first-with-attention-active-waiting-recent ()
+(ert-deftest pichat-jobs-runs-open-first-with-attention-active-waiting-then-history ()
   (pichat-test-with-job-views
-    (let* ((pichat-jobs-initial-view 'current)
+    (let* ((pichat-jobs-initial-view 'runs)
            (pichat-jobs-max-concurrency 2)
            (spec (pichat-test-job-spec project-dir))
            (worker (pichat-job-save store (plist-put (copy-tree spec) :title "Worker")))
-           (_old (pichat-test-jobs-finish store (pichat-job-enqueue store spec) "completed" nil 30))
+           (old (pichat-test-jobs-finish store (pichat-job-enqueue store spec) "completed" nil 30))
            (done (pichat-test-jobs-finish store (pichat-job-enqueue store spec) "completed"))
            (failed (pichat-test-jobs-finish store (pichat-job-enqueue store nil worker) "failed"))
            (active (pichat-job-enqueue store spec))
@@ -2571,14 +2571,15 @@
       (pichat-job-advance store uncertain (plist-get (pichat-job-claim store uncertain) :attempt)
                           "uncertain")
       (pichat-jobs)
-      ;; Needs attention, then active, then waiting, then recent results only.
-      (should (eq (pichat-jobs--view) 'current))
+      ;; Needs attention, then active, then waiting, then all other runs,
+      ;; newest first: old history stays in the list.
+      (should (eq (pichat-jobs--view) 'runs))
       (should (equal (mapcar #'car tabulated-list-entries)
-                     (list uncertain failed active waiting done)))
+                     (list uncertain failed active waiting done old)))
       (should (equal (pichat-test-jobs-statuses)
-                     '("! Needs inspection" "! Failed" "Running" "Waiting: run limit" "Completed")))
-      (should (equal mode-line-process
-                     "Current · 2 need attention · 2/2 active · TAB Runs · S-TAB Jobs"))
+                     '("! Needs inspection" "! Failed" "Running" "Waiting: run limit"
+                       "Completed" "Completed")))
+      (should (equal mode-line-process "Runs · 2 need attention · 2/2 active · TAB Jobs"))
       ;; Background refreshes and resizing keep the selected row.
       (pichat-jobs--select active)
       (dolist (width '(40 60 80 140))
@@ -2586,17 +2587,13 @@
           (revert-buffer nil t))
         (should (equal (tabulated-list-get-id) active))
         (should (equal (mapcar #'car tabulated-list-entries)
-                       (list uncertain failed active waiting done))))
+                       (list uncertain failed active waiting done old))))
       (pichat-job-executor-notify-changed executor)
       (should (equal (tabulated-list-get-id) active))
-      ;; Full history and saved jobs are one key away, and Jobs keeps its row.
-      (call-interactively (key-binding (kbd "TAB")))
-      (should (eq (pichat-jobs--view) 'runs))
-      (should (= (length tabulated-list-entries) 6))
-      (should (string-match-p "\\`Runs · .* · TAB Jobs\\'" mode-line-process))
+      ;; TAB and S-TAB both switch between the two views; Jobs keeps its row.
       (call-interactively (key-binding (kbd "TAB")))
       (should (eq (pichat-jobs--view) 'jobs))
-      (should (string-match-p "· TAB Current\\'" mode-line-process))
+      (should (string-match-p "\\`Jobs · .* · TAB Runs\\'" mode-line-process))
       (should (equal (cadr (assoc worker tabulated-list-entries))
                      (vector "Worker" "! Failed"
                              (aref (cadr (assoc worker tabulated-list-entries)) 2))))
@@ -2604,8 +2601,6 @@
       (call-interactively (key-binding (kbd "<backtab>")))
       (should (eq (pichat-jobs--view) 'runs))
       (call-interactively (key-binding (kbd "S-TAB")))
-      (should (eq (pichat-jobs--view) 'current))
-      (call-interactively (key-binding (kbd "<backtab>")))
       (should (eq (pichat-jobs--view) 'jobs))
       (should (equal (tabulated-list-get-id) worker))
       ;; Jobs reopens in the view chosen last, also after the list was killed.
@@ -2615,29 +2610,47 @@
       (call-interactively (key-binding (kbd "TAB")))
       (kill-buffer (current-buffer))
       (pichat-jobs)
-      (should (eq (pichat-jobs--view) 'current))
+      (should (eq (pichat-jobs--view) 'runs))
       (should-not (pichat-session-list)))))
+
+(ert-deftest pichat-jobs-legacy-current-view-opens-runs ()
+  (pichat-test-with-job-views
+    (should (eq (eval (car (get 'pichat-jobs-initial-view 'standard-value)) t) 'runs))
+    ;; An old customization and a view remembered before the update.
+    (let ((pichat-jobs-initial-view 'current))
+      (pichat-jobs)
+      (should (eq (pichat-jobs--view) 'runs))
+      (should (eq pichat-jobs--last-view 'runs))
+      (kill-buffer (current-buffer)))
+    (let ((pichat-jobs--last-view 'current))
+      (pichat-jobs)
+      (should (eq (pichat-jobs--view) 'runs))
+      (should (string-match-p "\\`Runs · " mode-line-process))
+      (pichat-jobs-toggle)
+      (should (eq (pichat-jobs--view) 'jobs))
+      (pichat-jobs--set-view 'current)
+      (should (eq (pichat-jobs--view) 'runs)))))
 
 (ert-deftest pichat-jobs-empty-views-say-where-to-go ()
   (pichat-test-with-job-views
-    (let ((pichat-jobs-initial-view 'current))
+    (let ((pichat-jobs-initial-view 'runs))
       (pichat-jobs)
       (should-not tabulated-list-entries)
-      (should (string-match-p "Nothing needs you.*\nTAB shows all runs; S-TAB shows saved jobs"
-                              (buffer-string)))
-      (pichat-jobs-toggle)
-      (should (string-match-p "No runs yet" (buffer-string)))
+      (should (string-match-p "No runs yet.  TAB shows saved jobs" (buffer-string)))
       (pichat-jobs-toggle)
       (should (string-match-p "No saved jobs.  \\+ writes one; i lists job files" (buffer-string)))
-      ;; Only saved jobs: Current stays empty, Jobs lists them.
+      ;; Only saved jobs: Runs stays empty, Jobs lists them.
       (pichat-job-save store (pichat-test-job-spec project-dir))
       (revert-buffer nil t)
       (should (= (length tabulated-list-entries) 1))
       (should (equal (aref (cadar tabulated-list-entries) 1) "Never run"))
       (should-not (string-match-p "No saved jobs" (buffer-string)))
       (pichat-jobs-toggle)
-      (should (string-match-p "Nothing needs you" (buffer-string)))
-      (should-error (pichat-jobs-goto-blocker) :type 'user-error))))
+      (should (string-match-p "No runs yet" (buffer-string)))
+      (should-error (pichat-jobs-goto-blocker) :type 'user-error)
+      ;; A filter that matches nothing says so.
+      (call-interactively (key-binding (kbd "f")))
+      (should (string-match-p "No runs match this filter" (buffer-string))))))
 
 (ert-deftest pichat-jobs-old-and-retried-failures-do-not-need-attention ()
   (pichat-test-with-job-views
@@ -2666,19 +2679,23 @@
                     'error)))
       (call-interactively (key-binding (kbd "f")))
       (should (equal (mapcar #'car tabulated-list-entries) (list latest earlier)))
-      ;; Current shows retried failures as recent results, never old ones.
-      (pichat-jobs-toggle-back)
-      (should (eq (pichat-jobs--view) 'current))
-      (should (equal (mapcar #'car tabulated-list-entries) (list latest earlier repeat one-off)))
-      (should (equal (pichat-test-jobs-statuses) '("! Failed" "! Failed" "Waiting" "Failed")))
-      ;; A shorter recent window turns the latest problem into an old one.
-      ;; (The selected row would stay; select the waiting run instead.)
+      ;; Without the filter, Runs lists problems that need you first, then
+      ;; the waiting retry, then the retried and old failures, newest first.
+      (call-interactively (key-binding (kbd "f")))
+      (should (equal (mapcar #'car tabulated-list-entries)
+                     (append (list latest earlier repeat) (reverse old) (list one-off))))
+      (should (equal (seq-take (pichat-test-jobs-statuses) 4)
+                     '("! Failed" "! Failed" "Waiting" "Failed")))
+      ;; A shorter recent window turns the latest problem into an old one,
+      ;; which keeps its place among the results.
       (pichat-jobs--select repeat)
-      (let ((pichat-jobs-recent-days 0))
-        (pichat-test-jobs-finish store (pichat-job-enqueue store spec) "failed" nil 1)
+      (let* ((pichat-jobs-recent-days 0)
+             (new (pichat-test-jobs-finish store (pichat-job-enqueue store spec) "failed" nil 1)))
         (revert-buffer nil t)
-        (should (equal (mapcar #'car tabulated-list-entries) (list repeat)))
-        (should (string-match-p "\\`Current · 0 need attention" mode-line-process))))))
+        (should (equal (mapcar #'car tabulated-list-entries)
+                       (append (list repeat new) (reverse old) (list one-off latest earlier))))
+        (should (equal (tabulated-list-get-id) repeat))
+        (should (string-match-p "\\`Runs · 0 need attention" mode-line-process))))))
 
 (ert-deftest pichat-jobs-attention-filter-keeps-selected-rows-that-stop-needing-attention ()
   (pichat-test-with-job-views
@@ -2785,13 +2802,12 @@ Plan B.  Only an explicit Repeat of a Plan A run resolves it."
         (should (equal (funcall status plan-b) "Completed"))
         (should (equal (funcall status review-b) "Completed"))
         (should (equal (funcall filter) (list review-a plan-a)))
-        ;; Current lists Plan A's runs first, as needing attention.
-        (pichat-jobs-toggle-back)
-        (should (eq (pichat-jobs--view) 'current))
+        ;; Runs lists Plan A's runs first, as needing attention, before the
+        ;; newer Plan B.
+        (should (eq (pichat-jobs--view) 'runs))
         (should (equal (seq-take (mapcar #'car tabulated-list-entries) 2) (list review-a plan-a)))
         (should (equal (seq-take (pichat-test-jobs-statuses) 2) '("! Completed" "! Failed")))
-        (should (string-match-p "\\`Current · 2 need attention " mode-line-process))
-        (pichat-jobs-toggle))
+        (should (member plan-b (mapcar #'car tabulated-list-entries))))
       ;; Retrying Plan A explicitly resolves it; the open row keeps its place.
       (call-interactively (key-binding (kbd "f")))
       (pichat-jobs--select plan-a)
@@ -2876,7 +2892,7 @@ runs twice at once without another saved job."
           (let ((waiting (plist-get (car (funcall runs-of formatter)) :id)))
             (should-not (member waiting started))
             (pichat-jobs-toggle)
-            (should (eq (pichat-jobs--view) 'current))
+            (should (eq (pichat-jobs--view) 'runs))
             (should (equal (funcall status waiting) "Waiting: workspace busy"))
             (pichat-jobs--select waiting)
             (pichat-test-jobs-run-key "b")
@@ -2903,7 +2919,6 @@ runs twice at once without another saved job."
             (should-not (member waiting started))))
         ;; Two independent requests, from one saved job.
         (pichat-jobs)
-        (pichat-jobs-toggle)
         (pichat-jobs-toggle)
         (should (eq (pichat-jobs--view) 'jobs))
         (dotimes (_ 2)
@@ -3247,15 +3262,26 @@ A caller never supplies the task, and Repeat checks it again."
                 (should (equal (tabulated-list-get-id) waiting)))))
           (should-not (pichat-session-list)))))))
 
-(ert-deftest pichat-jobs-current-keeps-selected-rows-past-the-recent-limit ()
+(defun pichat-test-jobs-stagger-queue-times (store)
+  "Give each run in STORE its own queue time, one minute apart, oldest first."
+  (let ((data (copy-tree (pichat-job-store-data store) t))
+        (count (length (plist-get (pichat-job-store-data store) :runs)))
+        (index 0))
+    (seq-doseq (run (plist-get data :runs))
+      (plist-put run :created-at
+                 (format-time-string "%FT%TZ" (- (float-time) (* 60 (- count index))) t))
+      (cl-incf index))
+    (pichat-job--commit store data)))
+
+(ert-deftest pichat-jobs-runs-list-all-history-and-keep-rows-across-windows ()
   (pichat-test-with-job-views
-    (let* ((pichat-jobs-initial-view 'current)
+    (let* ((pichat-jobs-initial-view 'runs)
            (spec (pichat-test-job-spec project-dir))
            (long (pichat-job-enqueue store spec))
            (token (plist-get (pichat-job-claim store long) :attempt))
-           results elsewhere)
+           results newest elsewhere)
       (pichat-job-advance store long token "running")
-      (setq results (cl-loop repeat pichat-jobs--recent-limit
+      (setq results (cl-loop repeat 12
                              collect (pichat-test-jobs-finish
                                       store (pichat-job-enqueue store spec) "completed")))
       (unwind-protect
@@ -3263,13 +3289,14 @@ A caller never supplies the task, and Repeat checks it again."
             (delete-other-windows)
             (pichat-jobs)
             (let ((jobs (current-buffer)) (list-window (selected-window)))
+              ;; More than ten results: every one is listed, none is capped.
               (should (equal (mapcar #'car tabulated-list-entries) (cons long (reverse results))))
-              ;; A newer result would push the selected oldest one past the limit.
+              ;; A newer result leaves the selected oldest one in place.
               (pichat-jobs--select (car results))
-              (pichat-test-jobs-finish store (pichat-job-enqueue store spec) "completed")
+              (setq newest (pichat-test-jobs-finish store (pichat-job-enqueue store spec) "completed"))
               (pichat-job-executor-notify-changed executor)
               (should (equal (tabulated-list-get-id) (car results)))
-              (should (= (length tabulated-list-entries) (+ 2 pichat-jobs--recent-limit)))
+              (should (= (length tabulated-list-entries) 14))
               ;; A long run finishing behind newer results stays selected in a
               ;; window that is not selected, as does the buffer's own point.
               (set-window-point list-window (save-excursion (pichat-jobs--select long) (point)))
@@ -3286,22 +3313,59 @@ A caller never supplies the task, and Repeat checks it again."
                 (should (equal (save-excursion (goto-char (window-point list-window))
                                                (tabulated-list-get-id))
                                long))
-                (should (equal (car (car (last tabulated-list-entries))) long)))
-              ;; Choosing the view again shows only the newest results.
+                (should (equal (mapcar #'car tabulated-list-entries)
+                               (append (list newest) (reverse results) (list long)))))
+              ;; Sorting by a column wins over that order, also on refresh.
               (select-window list-window)
+              (pichat-test-jobs-stagger-queue-times store)
+              (setq tabulated-list-sort-key '("When" . nil))
+              (revert-buffer nil t)
+              (pichat-job-executor-notify-changed executor)
+              (should (equal (mapcar #'car tabulated-list-entries)
+                             (append (list long) results (list newest))))
+              ;; Choosing Runs again restores the default order.
               (pichat-jobs-toggle)
               (pichat-jobs-toggle-back)
-              (should (eq (pichat-jobs--view) 'current))
-              (should (= (length tabulated-list-entries) pichat-jobs--recent-limit))
-              (should-not (assoc long tabulated-list-entries))
+              (should (eq (pichat-jobs--view) 'runs))
+              (should-not tabulated-list-sort-key)
+              (should (equal (mapcar #'car tabulated-list-entries)
+                             (append (list newest) (reverse results) (list long))))
               (should-not (pichat-session-list))))
         (when (buffer-live-p elsewhere) (kill-buffer elsewhere))))))
+
+(ert-deftest pichat-jobs-runs-filters-keep-the-urgent-order ()
+  (pichat-test-with-job-views
+    (let* ((pichat-jobs-initial-view 'runs)
+           (spec (pichat-test-job-spec project-dir))
+           (worker (pichat-job-save store (plist-put (copy-tree spec) :title "Worker")))
+           (w1 (pichat-test-jobs-finish store (pichat-job-enqueue store nil worker) "completed" nil 30))
+           (r1 (pichat-test-jobs-finish
+                store (pichat-job-enqueue-options store (list :job-id worker :requested-by w1))
+                "failed"))
+           (other (pichat-test-jobs-finish store (pichat-job-enqueue store spec) "completed"))
+           (w2 (pichat-job-enqueue store nil worker))
+           (ids (lambda () (mapcar #'car tabulated-list-entries))))
+      (pichat-jobs)
+      (should (equal (funcall ids) (list r1 w2 other w1)))
+      ;; A job filter and a run chain filter order their runs the same way.
+      (pichat-jobs-toggle)
+      (pichat-jobs--select worker)
+      (pichat-jobs-history)
+      (should (eq (pichat-jobs--view) 'runs))
+      (should (equal (funcall ids) (list r1 w2 w1)))
+      (pichat-jobs--show-chain executor w1)
+      (should (equal (funcall ids) (list r1 w1)))
+      (should (equal (tabulated-list-get-id) w1))
+      ;; Clearing the filters lists every run again, urgent ones first.
+      (pichat-jobs-clear-filters)
+      (should (equal (funcall ids) (list r1 w2 other w1)))
+      (should (equal (tabulated-list-get-id) w1)))))
 
 (ert-deftest pichat-jobs-goto-blocker-opens-the-question-and-keeps-the-row ()
   (pichat-test-with-owned-job
     (let ((pichat-jobs--executor executor)
           (pichat-jobs-file (pichat-job-store-file store))
-          (pichat-jobs-initial-view 'current)
+          (pichat-jobs-initial-view 'runs)
           (pichat-jobs--last-view nil)
           (other (pichat-test-jobs-finish store (pichat-job-enqueue store (pichat-test-job-spec project-dir))
                                           "completed"))
@@ -7646,12 +7710,11 @@ ANSWER gets the list of candidate strings and returns the choice.  Bind
         (should (pichat-job-record store 'runs r2))
         ;; The selection survives changing views; Jobs rows cannot be selected.
         (pichat-jobs-toggle-back)
-        (should (eq pichat-jobs--kind 'runs))
-        (should (equal (list r2) (pichat-test-jobs-selected-rows)))
-        (pichat-jobs-toggle-back)
         (should (eq pichat-jobs--kind 'jobs))
         (should-error (call-interactively (key-binding (kbd "m"))) :type 'user-error)
         (pichat-jobs-toggle)
+        (should (eq pichat-jobs--kind 'runs))
+        (should (equal (list r2) (pichat-test-jobs-selected-rows)))
         ;; u deselects; U clears the selection everywhere.
         (pichat-jobs--select r2)
         (call-interactively (key-binding (kbd "u")))
@@ -7676,9 +7739,9 @@ ANSWER gets the list of candidate strings and returns the choice.  Bind
 (ert-deftest pichat-jobs-refresh-keeps-marks-without-showing-hidden-rows ()
   "Marks and flags on rows a view hides stay recorded but never bring them in."
   (pichat-test-with-job-views
-    (let* ((pichat-jobs-initial-view 'current)
+    (let* ((pichat-jobs-initial-view 'runs)
            (spec (pichat-test-job-spec project-dir))
-           (done (cl-loop repeat (1+ pichat-jobs--recent-limit)
+           (done (cl-loop repeat 11
                           collect (pichat-test-jobs-finish
                                    store (pichat-job-enqueue store spec) "completed")))
            (oldest (car done)) (newest (car (last done)))
@@ -7686,11 +7749,9 @@ ANSWER gets the list of candidate strings and returns the choice.  Bind
            (failed (pichat-test-jobs-finish store (pichat-job-enqueue store spec) "failed"))
            prompts)
       (pichat-jobs)
-      (should (eq (pichat-jobs--view) 'current))
-      (should-not (assoc oldest tabulated-list-entries))
-      ;; In Runs, select one completed run and flag another.
-      (pichat-jobs-toggle)
       (should (eq (pichat-jobs--view) 'runs))
+      (should (assoc oldest tabulated-list-entries))
+      ;; In Runs, select one completed run and flag another.
       (pichat-jobs-mark selected)
       (pichat-jobs--select newest)
       (pichat-jobs-flag)
@@ -7711,15 +7772,15 @@ ANSWER gets the list of candidate strings and returns the choice.  Bind
       (pichat-jobs-attention)
       (should (equal (list newest) (pichat-test-jobs-marked-rows)))
       (should (seq-set-equal-p (list selected oldest) (pichat-test-jobs-selected-rows)))
-      ;; Current keeps its cap: a selection older than it stays out.
+      ;; Changing views keeps the selection and drops the flags.
+      (pichat-jobs-toggle)
       (pichat-jobs-toggle-back)
-      (should (eq (pichat-jobs--view) 'current))
-      (should-not (assoc oldest tabulated-list-entries))
+      (should (eq (pichat-jobs--view) 'runs))
       (revert-buffer nil t)
       (pichat-jobs--changed executor)
-      (should-not (assoc oldest tabulated-list-entries))
-      (should (assoc selected tabulated-list-entries))
-      (should (equal (list selected) (pichat-test-jobs-selected-rows)))
+      (should (= (length tabulated-list-entries) 12))
+      (should-not pichat-jobs--flags)
+      (should (seq-set-equal-p (list selected oldest) (pichat-test-jobs-selected-rows)))
       (should (equal (list selected oldest) (pichat-jobs-selected-runs))))))
 
 (ert-deftest pichat-jobs-run-commands-autoload-from-any-buffer ()

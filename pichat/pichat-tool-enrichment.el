@@ -102,12 +102,16 @@ fields are intentionally omitted from presentation metadata."
 
 (defun pichat-tool-enrichment-classify (name)
   "Return the presentation kind for tool NAME.
-Unknown or missing names classify as `other'."
+Exact names in `pichat-tool-enrichment-kind-alist' win.  Names with the
+MCP prefix \"mcp__\" classify as `mcp', so server names such as
+\"plan_review\" are not mistaken for file reads.  Name heuristics classify
+the rest.  Unknown or missing names classify as `other'."
   (if (not (pichat-tool-enrichment--nonempty-string-p name))
       'other
     (let ((normalized (downcase name)))
       (or (cdr (assoc-string normalized
                              pichat-tool-enrichment-kind-alist t))
+          (and (string-prefix-p "mcp__" normalized) 'mcp)
           (pichat-tool-enrichment--name-heuristic normalized)))))
 
 (defun pichat-tool-enrichment-resolve-runtime-path (runtime-path &optional context)

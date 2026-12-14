@@ -290,6 +290,7 @@ is a prebuilt index for this region.  Rendered text is never edited."
     ('edit "edit")
     ('search "search")
     ('fetch "fetch")
+    ('mcp "mcp")
     (_ "tool")))
 
 (defun pichat-chat-tool-ui--exception-label (enrichment status)

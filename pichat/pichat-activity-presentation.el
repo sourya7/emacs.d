@@ -322,6 +322,7 @@ LIVE-P distinguishes transient projection."
                     (pichat-activity-member-content member))
                    ""))))
     (cond
+     ((string-prefix-p "mcp__" name) 'mcp)
      ((string-match-p (regexp-opt '("bash" "shell" "exec" "command")) name)
       'execute)
      ((string-match-p (regexp-opt '("grep" "search" "find" "glob")) name)
@@ -362,6 +363,7 @@ LIVE-P distinguishes transient projection."
     ('edit (if (= count 1) "edited a file" (format "edited %d files" count)))
     ('search (if (= count 1) "searched" (format "searched %d times" count)))
     ('fetch (if (= count 1) "fetched data" (format "fetched data %d times" count)))
+    ('mcp (if (= count 1) "called an MCP tool" (format "called %d MCP tools" count)))
     (_
      (if (= (pichat-activity-group-tool-count group) 1)
          (let* ((member (or (seq-find

@@ -505,4 +505,104 @@
             (should-not (gethash review my/plan--reservations))
             (should (equal review (plist-get (chain review) :current_run)))))))))
 
+(ert-deftest pichat-plan-loop-chat-records-one-history-line-per-step ()
+  (my/with-chat-chain
+    (let ((root (prog1 (chat-start) (facts "DONE"))))
+      (pichat-test-chain-end executor root "completed")
+      (notified)
+      (pichat-plan-loop-test--argv)
+      (let* ((reply (json (pichat-tool/pichat_plan_start_review
+                           (list :worker_run_id root :reason "  Treated reply as scope-done  "))))
+             (review (plist-get reply :run_id))
+             (line (format "Chat-driven review of One after worker run %s (change kkkkkkkkkkkk): Treated reply as scope-done"
+                           root))
+             (argv (pichat-plan-loop-test--argv)))
+        ;; The step records the line once, unchanged next action, then checks.
+        (should (equal line (plist-get reply :history)))
+        (should (equal (cl-subseq (member "next" argv) 0 5)
+                       (list "next" "a" my/plan-review-ready "--note" line)))
+        (should (= 1 (cl-count "next" argv :test #'equal)))
+        (should (equal (cl-subseq (member "check" argv) 0 2) '("check" "a")))
+        (should (< (cl-position "next" argv :test #'equal)
+                   (cl-position "check" argv :test #'equal)))
+        (running review)
+        (verdict review root "CHANGES" ["Fix"])
+        (finish review)
+        (notified)
+        (let ((fix (plist-get (json (pichat-tool/pichat_plan_restart
+                                     (list :reviewer_run_id review :reason "Finding is in scope")))
+                              :run_id)))
+          (should fix)
+          (should (member (format "Chat-driven correction round 2 of One after review run %s: Finding is in scope"
+                                  review)
+                          (pichat-plan-loop-test--argv))))
+        ;; Refused steps and chain inspection write nothing.
+        (refused (lambda () (to-worker review)) "not the latest\\|already")
+        (chain review)
+        (should-not (member "next" (pichat-plan-loop-test--argv)))))))
+
+(ert-deftest pichat-plan-loop-chat-history-failure-stops-the-step ()
+  (dolist (case '(multi-line write check claimed))
+    (ert-info ((format "Case: %s" case))
+      (my/with-chat-chain
+        (let ((root (prog1 (chat-start) (facts "DONE")))
+              (step (symbol-function 'my/plan--step)))
+          (pichat-test-chain-end executor root "completed")
+          (notified)
+          (pichat-plan-loop-test--argv)
+          (pcase case
+            ('multi-line
+             (refused (lambda () (pichat-tool/pichat_plan_start_review
+                                  (list :worker_run_id root :reason "One\nTwo")))
+                      "one-line reason"))
+            ('write
+             (pichat-plan-loop-test--write "next.exit" 1)
+             (refused (lambda () (to-review root)) "next"))
+            ('check
+             (pichat-plan-loop-test--write "check.exit" 1)
+             (refused (lambda () (to-review root)) "check"))
+            ('claimed
+             ;; A worker claims the plan after the step's checks passed.
+             (cl-letf (((symbol-function 'my/plan--step)
+                        (lambda (&rest args)
+                          (prog1 (apply step args)
+                            (facts "DONE" nil (bound :state "claimed"
+                                                     :claim '(:owner "pid:9" :owner_alive t)))))))
+               (refused (lambda () (to-review root)) "still claimed"))))
+          ;; Nothing dispatched; the worker still waits for its review.
+          (should (= 1 (length (pichat-job-records store 'runs))))
+          (should (equal "deferred" (plist-get (plist-get (pichat-job-record store 'runs root) :dispatch)
+                                               :state)))
+          (let ((argv (pichat-plan-loop-test--argv)))
+            (if (eq case 'check)
+                (progn
+                  ;; The line was written: never again for this run.
+                  (should (member "next" argv))
+                  (delete-file "check.exit")
+                  (refused (lambda () (to-review root)) "failed next step")
+                  (should-not (member "next" (pichat-plan-loop-test--argv))))
+              (should (eq (eq case 'write) (and (member "next" argv) t)))
+              (should (= 0 (hash-table-count my/plan--reservations)))
+              (when (file-exists-p "next.exit") (delete-file "next.exit"))
+              (facts "DONE")
+              (should (to-review root)))))))))
+
+(ert-deftest pichat-plan-loop-chat-stop-keeps-the-review-and-cancel-ends-it ()
+  (my/with-chat-chain
+    (let ((root (prog1 (chat-start) (facts "DONE"))))
+      ;; Stop after this task revokes later scopes only.
+      (pichat-tool/pichat_plan_continue (list :action "stop" :run_id root))
+      (should (eq :false (plist-get (chain root) :automatic)))
+      (pichat-test-chain-end executor root "completed")
+      (notified)
+      (should (to-review root))))
+  (my/with-chat-chain
+    ;; A cancelled worker run starts no review and ends the scope's steps.
+    (let ((root (prog1 (chat-start) (facts "DONE"))))
+      (pichat-job-executor-cancel executor root)
+      (pichat-job-executor-notify-changed executor)
+      (when sent (pichat-test-chain-answer (car sent)))
+      (refused (lambda () (to-review root)) "cancelled\\|not notified")
+      (should (= 1 (length (pichat-job-records store 'runs)))))))
+
 (provide 'pichat-plan-control-test)

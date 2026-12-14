@@ -12,7 +12,9 @@
 ;; and starts the review or the correction with `pichat_plan_start_review'
 ;; and `pichat_plan_restart'.  Both check recorded facts (Jobs records,
 ;; the plans helper and the workspace binding), never the reply's words,
-;; and dispatch at most once per predecessor.
+;; and dispatch at most once per predecessor.  Each such step writes one
+;; History line to the plan before its dispatch, which the chat-mode
+;; start approval covers; the chat itself writes none.
 
 ;;; Code:
 
@@ -479,18 +481,50 @@ with CHANGES.  Signal the reason otherwise.  The step is a plist of
       (user-error "Findings exceed the run input limit; ask the user"))
     input))
 
+(defun my/plan--transition-note (step action id reason)
+  "Return (DIRECTORY PLAN NEXT LINE) recording STEP's ACTION after run ID.
+LINE is the History line with REASON; NEXT is the plan's unchanged next
+action.  Read the record and workspace again and signal before anything
+is written when they no longer allow ACTION, including a new claim."
+  (let* ((data (plist-get step :data))
+         (plan (plist-get data :plan))
+         (directory (plist-get (plist-get (plist-get step :run) :spec) :directory))
+         (record (my/plan-loop--helper directory "show" plan))
+         (workspace (my/plan-loop--helper directory "workspace" "show" plan))
+         (change (plist-get (car (last (plist-get (plist-get workspace :binding) :changes)))
+                            :change_id))
+         (next (plist-get record :next_action)))
+    (when-let* ((problem (or (my/plan--record-problem record data action)
+                             (my/plan--workspace-problem workspace data))))
+      (user-error "%s" problem))
+    (unless (and (stringp next) (string-match-p "\\`[^ \n\r]\\(?:[^\n\r]*[^ \n\r]\\)?\\'" next))
+      (user-error "Plan %s records no next action; inspect it" plan))
+    (list directory plan next
+          (if (equal action "review")
+              (format "Chat-driven review of %s after worker run %s (change %s): %s"
+                      (plist-get data :task) id (substring change 0 12) reason)
+            (format "Chat-driven correction round %d of %s after review run %s: %s"
+                    (1+ (plist-get step :round)) (plist-get data :task) id reason)))))
+
 (defun my/plan-transition (action id reason)
   "Start chat-driven ACTION after run ID for REASON; return JSON.
 ACTION is \"review\" or \"restart\"; see `my/plan--step'.  One
 successor per predecessor: the reservation is taken before dispatch, and
-a dispatch that fails is never retried."
-  (unless (and (stringp reason) (not (string-blank-p reason)) (<= (length reason) 500))
-    (user-error "Give a short reason"))
+a dispatch that fails is never retried.  Once reserved, the step is
+recorded as one History line of the plan (intent, not success: Jobs
+records the dispatch); a write or check failure stops it, and a
+failure after the line was written keeps the reservation, so a
+step is never recorded twice."
+  (setq reason (and (stringp reason) (string-trim reason)))
+  (unless (and reason (not (string-empty-p reason)) (<= (length reason) 300)
+               (not (string-match-p "[\n\r]" reason)))
+    (user-error "Give a short one-line reason"))
   (let* ((owner (pichat-jobs-executor t))
          (step (my/plan--step owner id action))
          (chat pichat-tools-calling-session)
          (data (plist-get step :data))
          (dispatching nil)
+         (logged nil)
          (successor nil))
     ;; Helper calls can let another request in; take the reservation
     ;; only if it is still free.
@@ -500,6 +534,13 @@ a dispatch that fails is never retried."
     (unwind-protect
         (condition-case err
             (progn
+              (my/plan--recheck owner step)
+              (pcase-let ((`(,directory ,plan ,next ,line)
+                           (my/plan--transition-note step action id reason)))
+                (my/plan--recheck owner step)
+                (my/plan-loop--helper directory "next" plan next "--note" line)
+                (setq logged line)
+                (my/plan-loop--helper directory "check" plan))
               (my/plan--recheck owner step)
               (setq successor
                     (pcase action
@@ -526,7 +567,7 @@ a dispatch that fails is never retried."
                             (my/plan--recheck owner step)
                             (setq dispatching t))))))))
           (error
-           (if dispatching
+           (if (or dispatching logged)
                (puthash id (list :state "failed" :reason (error-message-string err))
                         my/plan--reservations)
              (remhash id my/plan--reservations))
@@ -538,7 +579,8 @@ a dispatch that fails is never retried."
      (list :run_id successor :action action :predecessor id :reason reason
            :plan_id (plist-get data :plan) :scope (plist-get data :task)
            :round (if (equal action "restart") (1+ (plist-get step :round)) (plist-get step :round))
-           :message "Queued; this chat gets a notice when it settles."))))
+           :history logged
+           :message "Queued and recorded in the plan's History; this chat gets a notice when it settles."))))
 
 (defun my/plan-eligibility (owner chain)
   "Return (:mode :current_run :eligible_action :blocking_reason) for CHAIN."
@@ -575,7 +617,7 @@ a dispatch that fails is never retried."
       (:group "Plans" :mutating once :description "Ask to start a plan task, optionally continuing after ACCEPT."
        :approval-summary (lambda (params)
                            (concat (if (equal "chat" (plist-get params :mode))
-                                       "Chat starts review and corrections · " "")
+                                       "Chat starts review and corrections, one History line each · " "")
                                    (if (eq t (plist-get params :automatic))
                                        "Continue after each ACCEPT · " "One task only · ")
                                    (pichat-job-tools-run-now-summary
@@ -601,7 +643,7 @@ a dispatch that fails is never retried."
       (pichat-tools-json (append (my/plan-status owner chain) (my/plan-eligibility owner chain)))))
   (pichat-define-tool pichat_plan_start_review
       (:group "Plans" :mutating t
-       :description "In a chat-driven plan chain, start the review of a finished worker run after checking its records."
+       :description "In a chat-driven plan chain, start the review of a finished worker run after checking its records; records one History line in the plan."
        :approval-summary (lambda (params)
                            (format "Start review of worker run %s · %s"
                                    (plist-get params :worker_run_id) (plist-get params :reason)))
@@ -614,7 +656,7 @@ a dispatch that fails is never retried."
                         (plist-get params :reason)))
   (pichat-define-tool pichat_plan_restart
       (:group "Plans" :mutating t
-       :description "In a chat-driven plan chain, send a review's recorded findings back to its worker."
+       :description "In a chat-driven plan chain, send a review's recorded findings back to its worker; records one History line in the plan."
        :approval-summary (lambda (params)
                            (format "Restart worker with findings of review %s · %s"
                                    (plist-get params :reviewer_run_id) (plist-get params :reason)))

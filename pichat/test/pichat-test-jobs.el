@@ -2401,6 +2401,72 @@
       (should (= (length tabulated-list-entries) 2))
       (should-not (pichat-session-list)))))
 
+(ert-deftest pichat-jobs-run-list-work-grows-into-spare-width-on-resize ()
+  "Work widens up to 40 cells, leaving Project room; resizing keeps the rest."
+  (pichat-test-with-job-views
+    (let* ((long "Nightly dependency audit of every workspace repository")
+           (jobs (mapcar (lambda (title)
+                           (pichat-job-save
+                            store (plist-put (pichat-test-job-spec project-dir) :title title)))
+                         (list long "Backup" "Changelog")))
+           (runs (mapcar (lambda (job)
+                           (pichat-test-jobs-finish
+                            store (pichat-job-enqueue store nil job) "completed"))
+                         jobs))
+           (nightly (nth 0 runs)) (backup (nth 1 runs)) (changelog (nth 2 runs))
+           (layout (lambda ()
+                     (mapcar (lambda (column) (list (car column) (cadr column)))
+                             (append tabulated-list-format nil))))
+           (shown (lambda ()
+                    (save-excursion
+                      (goto-char (point-min))
+                      (cl-loop until (eobp)
+                               when (tabulated-list-get-id) collect it
+                               do (forward-line 1)))))
+           (resize (lambda (width)
+                     (cl-letf (((symbol-function 'window-body-width)
+                                (lambda (&rest _) width)))
+                       (pichat-jobs--resize (selected-frame))))))
+      (pichat-jobs)
+      (pichat-jobs-toggle)
+      (should (eq pichat-jobs--kind 'runs))
+      (setq tabulated-list-sort-key (cons "Work" nil))
+      (revert-buffer nil t)
+      (pichat-jobs-mark backup)
+      (pichat-jobs--select changelog)
+      (pichat-jobs-flag)
+      (pichat-jobs--select nightly)
+      (should (equal (list backup changelog nightly) (funcall shown)))
+      ;; (WIDTH WORK WHEN RESULT): below 69 columns Work keeps its old
+      ;; size; When and Result never change.
+      (pcase-dolist (`(,width ,work ,when-width ,result)
+                     '((40 10 5 18) (60 15 11 18) (69 24 11 18) (80 28 16 20)
+                       (100 40 16 20) (140 40 20 20)))
+        (funcall resize width)
+        (should (equal (funcall layout)
+                       `(("Work" ,work) ("When" ,when-width) ("Result" ,result)
+                         ("Project" 0))))
+        (when (>= width 69)
+          (should (>= (- width tabulated-list-padding work when-width result 3) 12)))
+        ;; More of the long label shows, whatever the ellipsis.
+        (should (string-match-p (regexp-quote (substring long 0 (- work 3)))
+                                (buffer-string)))
+        (should (equal (list backup changelog nightly) (funcall shown)))
+        (should (equal (cons "Work" nil) tabulated-list-sort-key))
+        (should (equal nightly (tabulated-list-get-id)))
+        (should (equal (list backup) (pichat-test-jobs-selected-rows)))
+        (should (equal (list changelog) (pichat-test-jobs-marked-rows))))
+      ;; At 80 columns, Work is wider than the former 20 cells.
+      (funcall resize 80)
+      (should (> (cadr (aref tabulated-list-format 0)) 20))
+      ;; The saved Jobs view keeps its Job width.
+      (pichat-jobs-toggle-back)
+      (should (eq pichat-jobs--kind 'jobs))
+      (pcase-dolist (`(,width ,job) '((60 15) (80 20) (140 24)))
+        (funcall resize width)
+        (should (equal (funcall layout)
+                       `(("Job" ,job) ("Latest run" 20) ("Project" 0))))))))
+
 (ert-deftest pichat-jobs-declutter-keeps-projects-results-and-schedule-history ()
   (pichat-test-with-job-views
     (let* ((spec (pichat-test-job-spec project-dir))

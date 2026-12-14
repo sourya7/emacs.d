@@ -265,6 +265,9 @@ Chats:
   submissions, extension questions, synchronization and queued messages.
 - `pichat-chat-set-status`, `pichat-chat-clear-status`: a status line of
   your own below the transcript.
+- `pichat-chat-add-notice`: a local notice, which may hold buttons, below
+  the transcript, only while the chat shows the Pi session you name by its
+  source generation. It is never sent to Pi.
 - `pichat-chat-refresh-header` and the draft functions above.
 - `pichat-reference-format-location`, `pichat-reference-format-block`:
   reference lines and the block that lists them, as
@@ -315,6 +318,14 @@ Questions (see [Asking about code](./jobs.md#asking-about-code)):
 - `pichat-subagent-instructions`: the instructions for a question.
 - `pichat-subagent-submit`: ask a question in a new job run and return its
   ID; `pichat-subagent-model` is the model it uses without asking.
+- `pichat-subagent-delegate`: ask a question from a chat, as the
+  Questions tools do; `pichat-subagent-chat-context` and
+  `pichat-subagent-delegation-model` give what it shares and the model
+  it uses, `pichat-subagent-resolve-model` looks a model name up.
+- `pichat-subagent-chat-requests`, `pichat-subagent-chat-request`: the
+  questions a chat asked in the Pi session it shows now;
+  `pichat-subagent-request-run`, `pichat-subagent-answer` and
+  `pichat-subagent-cancel` read or cancel one.
 
 Saved sessions: `pichat-sessions-emacs-file` and
 `pichat-sessions-runtime-file` translate a saved session file's name

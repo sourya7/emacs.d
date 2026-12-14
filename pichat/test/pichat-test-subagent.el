@@ -12,6 +12,8 @@
 (require 'pichat-test-support)
 (require 'pichat-test-job-support)
 (require 'pichat-subagent)
+(require 'pichat-subagent-tools)
+(require 'pichat-tool-bridge)
 
 (defmacro pichat-test-subagent-with-file (spec &rest body)
   "Visit a file of DIRECTORY with CONTENTS as BUFFER, then run BODY.
@@ -239,7 +241,415 @@ Afterwards stop watching asked runs."
           (call-interactively #'pichat-subagent-open-answer))
         (should (equal first opened))))))
 
+;;; Questions from a chat
+
+(defmacro pichat-test-subagent-with-chat (&rest body)
+  "Run BODY with the Questions tools, an inert chat SESSION and its BUFFER.
+Nothing is pumped, so job runs start only when the test claims them.
+Sending anything to Pi fails the test.  Requests and watches are reset."
+  (declare (indent 0) (debug t))
+  `(pichat-test-with-conversation-job
+     (pichat-subagent-tools-register)
+     (setf (pichat-session-emacs-cwd session) project-dir)
+     (let ((pichat-jobs-file (pichat-job-store-file store))
+           (pichat-jobs--executor executor)
+           (pichat-jobs--owned-store nil)
+           (pichat-subagent--requests (make-hash-table :test #'equal))
+           (pichat-subagent--asked nil)
+           (pichat-subagent--watched nil)
+           (project-find-functions
+            (list (lambda (dir)
+                    (when (file-in-directory-p dir project-dir)
+                      (cons 'transient project-dir))))))
+       (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore)
+                 ((symbol-function 'pichat-rpc-send)
+                  (lambda (_session type &rest _)
+                    (ert-fail (format "Sent %s to Pi" type))))
+                 ((symbol-function 'message) #'ignore))
+         (unwind-protect (progn ,@body)
+           (remove-hook 'pichat-job-executor-changed-functions
+                        #'pichat-subagent--check))))))
+
+(defun pichat-test-subagent-tool (name params session)
+  "Call Questions tool NAME with PARAMS from SESSION; return (ERRORP . VALUE).
+VALUE is the decoded result, or the error text."
+  (let* ((result (pichat-tools-call (gethash name pichat-tools-registry) params session))
+         (value (plist-get result :value)))
+    (cons (plist-get result :is-error)
+          (if (plist-get result :is-error) value
+            (json-parse-string value :object-type 'plist :array-type 'list
+                               :null-object nil :false-object :false)))))
+
+(defun pichat-test-subagent-tool-ok (name params session)
+  "Return the decoded successful result of Questions tool NAME."
+  (let ((result (pichat-test-subagent-tool name params session)))
+    (ert-info ((format "%S" (cdr result)))
+      (should-not (car result)))
+    (cdr result)))
+
+(defun pichat-test-subagent-tool-error (name params session pattern)
+  "Assert Questions tool NAME fails for PARAMS from SESSION matching PATTERN."
+  (let ((result (pichat-test-subagent-tool name params session)))
+    (should (car result))
+    (ert-info ((cdr result))
+      (should (string-match-p pattern (cdr result))))))
+
+(defun pichat-test-subagent-end (executor id &optional answer)
+  "End queued question ID of EXECUTOR with ANSWER, or as failed without one."
+  (let* ((store (pichat-job-executor-store executor))
+         (token (plist-get (pichat-job-claim store id) :attempt)))
+    (if (not answer)
+        (pichat-job-advance store id token "finished"
+                            '(:result "failed" :safe-to-release t :reason "Provider failed"))
+      (pichat-job-advance store id token "running" '(:runtime-id "pichat-runtime-gone"))
+      (pichat-job-advance store id token "settling")
+      (pichat-job-advance store id token "finished"
+                          (list :result "completed" :safe-to-release t :synchronized t
+                                :summary "Stored summary"
+                                :evidence (pichat-job-evidence-save
+                                           store (list :version 1 :transcript "" :response answer)))))
+    (pichat-job-executor-notify-changed executor)))
+
+(defun pichat-test-subagent-notices (buffer)
+  "Return the question notices in chat BUFFER's text."
+  (let ((text (pichat-test-buffer-text buffer)) (start 0) found)
+    (while (string-match "^\\[PiChat\\] [^\n]*" text start)
+      (push (match-string 0 text) found)
+      (setq start (match-end 0)))
+    (nreverse found)))
+
+(ert-deftest pichat-subagent-tools-register-a-questions-group ()
+  (pichat-test-with-clean-state
+    (should (equal '("pichat_subagent_ask" "pichat_subagent_status" "pichat_subagent_cancel")
+                   (pichat-subagent-tools-register)))
+    (let ((entries (seq-filter (lambda (entry) (equal "Questions" (plist-get entry :group)))
+                               (pichat-tools-catalogue))))
+      (should (equal '(("pichat_subagent_ask" . t) ("pichat_subagent_cancel" . t)
+                       ("pichat_subagent_status"))
+                     (mapcar (lambda (entry) (cons (plist-get entry :name)
+                                                   (plist-get entry :mutating)))
+                             entries))))
+    ;; Registration exposes nothing to a runtime that did not select them.
+    (should (eq 'none (pichat-tool-bridge-selected-names (pichat-session-make))))))
+
+(ert-deftest pichat-subagent-resolves-model-names-or-names-the-choices ()
+  (let ((models '(("anthropic" . "claude-sonnet-4") ("anthropic" . "claude-opus-4")
+                  ("openai" . "gpt-5") ("azure" . "gpt-5"))))
+    (should (equal "anthropic/claude-opus-4" (pichat-subagent-resolve-model "Opus" models)))
+    (should (equal "openai/gpt-5" (pichat-subagent-resolve-model "OpenAI/GPT-5" models)))
+    (should (equal "anthropic/claude-sonnet-4"
+                   (pichat-subagent-resolve-model "claude-sonnet-4" models)))
+    (dolist (case '(("claude" . "several models; choose one of: anthropic/claude-sonnet-4, anthropic/claude-opus-4\\'")
+                    ("gpt-5" . "several models; choose one of: openai/gpt-5, azure/gpt-5\\'")
+                    ("llama" . "No available model matches llama; available: anthropic/claude-sonnet-4")
+                    (" " . "Give a model name")))
+      (should (string-match-p (cdr case)
+                              (cadr (should-error (pichat-subagent-resolve-model (car case) models)
+                                                  :type 'user-error)))))
+    (let ((pichat-subagent--choice-limit 1))
+      (should (string-match-p "anthropic/claude-sonnet-4 and 3 more\\'"
+                              (cadr (should-error (pichat-subagent-resolve-model "x" models)
+                                                  :type 'user-error)))))))
+
+(ert-deftest pichat-subagent-lists-models-reading-only-the-listing ()
+  (pichat-test-with-temp-dir dir
+    (let ((pi (expand-file-name "pi" dir))
+          (pichat-bridge-extension-file nil)
+          (pichat-pi-extra-args nil)
+          (pichat-targets nil) (pichat-project-target-alist nil)
+          (pichat-path-mappings nil))
+      (with-temp-file pi
+        (insert "#!/bin/sh\n"
+                "[ \"$PICHAT_TEST_FAIL\" ] && exit 1\n"
+                "printf 'provider  model  context\\nanthropic  claude-opus-4  200k\\n'\n"))
+      (set-file-modes pi #o700)
+      (let ((pichat-pi-executable pi))
+        (cl-letf (((symbol-function 'message) #'ignore))
+          (should (equal '(("anthropic" . "claude-opus-4"))
+                         (pichat-subagent--available-models dir)))
+          (let ((process-environment (cons "PICHAT_TEST_FAIL=1" process-environment)))
+            (should-error (pichat-subagent--available-models dir) :type 'user-error))))
+      ;; No listing process or buffer is left behind.
+      (should-not (seq-filter (lambda (process)
+                                (string-prefix-p "pichat-list-models" (process-name process)))
+                              (process-list)))
+      (should-not (seq-filter (lambda (buffer)
+                                (string-match-p "\\` \\*PiChat model list" (buffer-name buffer)))
+                              (buffer-list))))))
+
+(ert-deftest pichat-subagent-chat-asks-in-the-background-with-the-chat-model ()
+  (pichat-test-subagent-with-chat
+    (let* ((result (pichat-test-subagent-tool-ok
+                    "pichat_subagent_ask" '(:question "Find how undo is handled") session))
+           (id (plist-get result :run_id))
+           (run (pichat-job-record store 'runs id))
+           (spec (plist-get run :spec)))
+      (should (equal "queued" (plist-get result :state)))
+      (should (equal "Ask · Find how undo is handled" (plist-get result :label)))
+      (should (string-match-p "do not poll" (plist-get result :message)))
+      (should (equal "pichat-fake/pichat-fake"
+                     (plist-get (plist-get spec :configuration) :model)))
+      (should (equal (file-name-as-directory project-dir) (plist-get spec :directory)))
+      (should (equal "review" (plist-get (plist-get (plist-get spec :configuration) :preset) :name)))
+      (should (string-match-p "\\`Find how undo is handled\n\nAn agent in another chat"
+                              (plist-get spec :instructions)))
+      (should (string-match-p "do not change any files" (plist-get spec :instructions)))
+      ;; It counts toward the runs a chat may start without the user.
+      (should (= 1 (pichat-job-executor-chat-runs executor session)))
+      (let ((pichat-jobs-max-notified-runs 1))
+        (pichat-test-subagent-tool-error "pichat_subagent_ask" '(:question "Again") session
+                                         "pichat-jobs-max-notified-runs"))
+      ;; The status shows it unfinished, without an answer.
+      (let ((status (pichat-test-subagent-tool-ok "pichat_subagent_status" nil session)))
+        (should (equal id (plist-get (plist-get status :question) :run_id)))
+        (should (string-match-p "do not poll" (plist-get (plist-get status :question) :message))))
+      (should (= 1 (length (pichat-job-records store 'runs)))))))
+
+(ert-deftest pichat-subagent-chat-resolves-a-requested-model-before-starting ()
+  (pichat-test-subagent-with-chat
+    (let (listed)
+      (cl-letf (((symbol-function 'pichat-list-models-async)
+                 (lambda (_search callback &optional directory _target)
+                   (setq listed directory)
+                   (funcall callback '(("pichat-fake" . "pichat-fake")
+                                       ("other" . "fake-large") ("other" . "fake-small")))
+                   nil)))
+        (pichat-test-subagent-tool-error "pichat_subagent_ask"
+                                         '(:question "Why?" :model "other/fake") session
+                                         "choose one of: other/fake-large, other/fake-small")
+        (should (equal (file-name-as-directory project-dir) listed))
+        (should (= 0 (length (pichat-job-records store 'runs))))
+        (let* ((id (plist-get (pichat-test-subagent-tool-ok
+                               "pichat_subagent_ask" '(:question "Why?" :model "large") session)
+                              :run_id))
+               (spec (plist-get (pichat-job-record store 'runs id) :spec)))
+          (should (equal "other/fake-large" (plist-get (plist-get spec :configuration) :model))))
+        ;; The chat's own model needs no listing.
+        (setq listed nil)
+        (pichat-test-subagent-tool-ok "pichat_subagent_ask"
+                                      '(:question "Why?" :model "pichat-fake/pichat-fake") session)
+        (should-not listed)))))
+
+(ert-deftest pichat-subagent-chat-question-ends-with-one-local-link ()
+  (pichat-test-subagent-with-chat
+    (let* ((id (plist-get (pichat-test-subagent-tool-ok
+                           "pichat_subagent_ask" '(:question "Find undo") session)
+                          :run_id))
+           (answer (concat (make-string 4100 ?a) "END"))
+           opened)
+      (with-current-buffer buffer
+        (goto-char (point-max))
+        (insert "draft I am typing"))
+      (let ((windows (window-list)) (selected (selected-window)))
+        (pichat-test-subagent-end executor id answer)
+        (should (equal '("[PiChat] Answer ready: Ask · Find undo · Open answer")
+                       (pichat-test-subagent-notices buffer)))
+        ;; Typing, point and windows are untouched; nothing went to Pi.
+        (with-current-buffer buffer
+          (should (looking-back "draft I am typing" nil))
+          (should (= (point) (point-max))))
+        (should (eq selected (selected-window)))
+        (should (equal windows (window-list))))
+      ;; Later changes deliver nothing again.
+      (pichat-job-executor-notify-changed executor)
+      (should (= 1 (length (pichat-test-subagent-notices buffer))))
+      ;; The link is a button that opens the job run, with RET.
+      (with-current-buffer buffer
+        (goto-char (point-min))
+        (search-forward "Open answer")
+        (let ((button (button-at (match-beginning 0))))
+          (should button)
+          (should (eq 'push-button (lookup-key (get-char-property (match-beginning 0) 'keymap)
+                                               (kbd "RET"))))
+          (cl-letf (((symbol-function 'pichat-jobs-open-run) (lambda (run) (setq opened run))))
+            (button-activate button))))
+      (should (equal id opened))
+      ;; The answer is read in bounded parts.
+      (let* ((first (plist-get (pichat-test-subagent-tool-ok "pichat_subagent_status" nil session)
+                               :question))
+             (next (plist-get first :next_offset))
+             (rest (plist-get (pichat-test-subagent-tool-ok
+                               "pichat_subagent_status" (list :run_id id :offset next) session)
+                              :question)))
+        (should (equal "completed" (plist-get first :result)))
+        (should (= 4000 (length (plist-get first :answer))))
+        (should (= 4103 (plist-get first :answer_length)))
+        (should (= 4000 next))
+        (should (equal (concat (make-string 100 ?a) "END") (plist-get rest :answer)))
+        (should-not (plist-get rest :next_offset))))))
+
+(ert-deftest pichat-subagent-chat-questions-stay-with-their-chat-and-source ()
+  (pichat-test-subagent-with-chat
+    (let* ((ask (lambda (question)
+                  (plist-get (pichat-test-subagent-tool-ok
+                              "pichat_subagent_ask" (list :question question) session)
+                             :run_id)))
+           (other (pichat-session-make :cwd project-dir :id "other-chat"))
+           (first (funcall ask "First")))
+      ;; Another chat cannot see, read or cancel it, even with its ID.
+      (should-not (plist-get (pichat-test-subagent-tool-ok "pichat_subagent_status" nil other)
+                             :question))
+      (dolist (tool '("pichat_subagent_status" "pichat_subagent_cancel"))
+        (pichat-test-subagent-tool-error tool (list :run_id first) other "asked no question"))
+      ;; A → B → A: the chat binds the same Pi session again.
+      (with-current-buffer buffer (cl-incf pichat-chat--source-generation))
+      (pichat-test-subagent-tool-error "pichat_subagent_status" (list :run_id first) session
+                                       "asked no question")
+      (pichat-test-subagent-end executor first "Stale")
+      (should-not (pichat-test-subagent-notices buffer))
+      ;; A question from the new source works; a restart ends that too.
+      (let ((second (funcall ask "Second")))
+        (should (equal second (plist-get (plist-get (pichat-test-subagent-tool-ok
+                                                     "pichat_subagent_status" nil session)
+                                                    :question)
+                                         :run_id)))
+        (setf (pichat-session-process-generation session) 2)
+        (pichat-test-subagent-tool-error "pichat_subagent_cancel" (list :run_id second) session
+                                         "asked no question")
+        (pichat-test-subagent-end executor second "After restart")
+        (should-not (pichat-test-subagent-notices buffer))
+        ;; Jobs keeps both runs and their answers.
+        (dolist (id (list first second))
+          (should (equal "completed" (plist-get (pichat-job-record store 'runs id) :result))))))))
+
+(ert-deftest pichat-subagent-closing-the-chat-leaves-its-question-in-jobs ()
+  (pichat-test-subagent-with-chat
+    (let ((id (plist-get (pichat-test-subagent-tool-ok
+                          "pichat_subagent_ask" '(:question "Find undo") session)
+                         :run_id)))
+      (kill-buffer buffer)
+      (should (equal "queued" (plist-get (pichat-job-record store 'runs id) :state)))
+      (pichat-test-subagent-end executor id)
+      (should (equal "failed" (plist-get (pichat-job-record store 'runs id) :result)))
+      (should-not (pichat-test-subagent-watching-p)))))
+
+(ert-deftest pichat-subagent-chat-cancels-its-own-queued-question ()
+  (pichat-test-subagent-with-chat
+    (let* ((id (plist-get (pichat-test-subagent-tool-ok
+                           "pichat_subagent_ask" '(:question "Find undo") session)
+                          :run_id))
+           (summary (pichat-tools-approval-summary
+                     (gethash "pichat_subagent_cancel" pichat-tools-registry)
+                     (list :run_id id) session))
+           (result (pichat-test-subagent-tool-ok "pichat_subagent_cancel" (list :run_id id) session)))
+      (should (equal "Cancel the question “Ask · Find undo”" summary))
+      (should (equal "cancelled" (plist-get result :result)))
+      (should (equal "Cancelled." (plist-get result :message)))
+      (should (equal '("[PiChat] Question cancelled: Ask · Find undo · Open answer")
+                     (pichat-test-subagent-notices buffer)))
+      (pichat-test-subagent-tool-error "pichat_subagent_cancel" (list :run_id id) session
+                                       "not cancellable"))))
+
+(ert-deftest pichat-subagent-keeps-unfinished-questions-when-forgetting ()
+  (pichat-test-subagent-with-chat
+    (let* ((pichat-subagent--request-limit 2)
+           (ask (lambda (question)
+                  (plist-get (pichat-test-subagent-tool-ok
+                              "pichat_subagent_ask" (list :question question) session)
+                             :run_id)))
+           (waiting (funcall ask "Waiting"))
+           (done (funcall ask "Done")))
+      (pichat-test-subagent-end executor done "Answer")
+      (let ((newest (funcall ask "Newest")))
+        (should (equal (list newest waiting)
+                       (mapcar (lambda (request) (plist-get request :id))
+                               (pichat-subagent-chat-requests session))))))))
+
+(ert-deftest pichat-subagent-job-runs-and-closed-chats-cannot-ask ()
+  (pichat-test-with-owned-job
+    (pichat-subagent-tools-register)
+    (let ((pichat-jobs-file (pichat-job-store-file store))
+          (pichat-jobs--executor executor)
+          (pichat-jobs--owned-store nil))
+      (cl-letf (((symbol-function 'pichat-job-conversation-address)
+                 (lambda (_session) (list :session session))))
+        (should (string-match-p "A job run cannot ask"
+                                (cdr (pichat-test-subagent-tool
+                                      "pichat_subagent_ask" '(:question "Nested?") session)))))
+      ;; Without an open chat nothing is asked.
+      (let ((chat (pichat-session-make :cwd project-dir :id "no-chat")))
+        (should (string-match-p "open chat"
+                                (cdr (pichat-test-subagent-tool
+                                      "pichat_subagent_ask" '(:question "Why?") chat)))))
+      (should (= 1 (length (pichat-job-records store 'runs)))))))
+
+(ert-deftest pichat-chat-notice-needs-the-source-it-was-meant-for ()
+  (pichat-test-with-conversation-job
+    (let ((generation (pichat-chat-source-generation buffer))
+          (text (concat "[PiChat] Note · " (make-text-button "Link" nil 'action #'ignore))))
+      (should-not (pichat-chat-add-notice buffer (1+ generation) text))
+      (should (pichat-chat-add-notice buffer generation text))
+      (with-current-buffer buffer
+        (goto-char (point-min))
+        (search-forward "[PiChat] Note · Link")
+        (should (button-at (1- (point))))
+        (should (get-text-property (1- (point)) 'read-only)))
+      ;; After binding the same Pi session again, it is stale.
+      (with-current-buffer buffer
+        (pichat-chat--reset-for-source "conversation-source" nil t))
+      (should-not (pichat-chat-add-notice buffer generation text))
+      (kill-buffer buffer)
+      (should-not (pichat-chat-add-notice buffer generation text)))))
+
 (when pichat-test-include-integration
+  (ert-deftest pichat-integration-subagent-chat-hands-off-research-and-keeps-working ()
+    ;; A real chat asks through the bridge, answers something else, sees
+    ;; one local link when the answer is ready and reads it when asked.
+    (pichat-test-with-job-executor
+        (:script '(:turns [(:text "UNDO_FINDINGS: undo lives in undo.el"
+                            :expectContextIncludes ["Find how undo is handled"
+                                                    "An agent in another chat"]
+                            :expectDeclaredTools ["find" "grep" "ls" "read"])]))
+      (pichat-subagent-tools-register)
+      (let ((pichat-chat-stop-session-on-kill nil)
+            (pichat-approval-policy-file (expand-file-name "approvals.el" agent-dir))
+            (chat-status (expand-file-name "chat-status.json" project-dir))
+            (pichat-subagent--requests (make-hash-table :test #'equal))
+            (pichat-subagent--asked nil)
+            (pichat-subagent--watched nil)
+            chat)
+        (with-temp-file pichat-approval-policy-file
+          (prin1 '(("pichat_subagent_ask" . allow)) (current-buffer)))
+        (cl-letf (((symbol-function 'pichat-jobs-executor) (lambda (&optional _) executor)))
+          (unwind-protect
+              (progn
+                (setq chat (pichat-test-start-bridge-chat
+                            project-dir
+                            '(:turns
+                              [(:expectTool (:name "pichat_subagent_ask")
+                                :toolCall (:id "ask" :name "pichat_subagent_ask"
+                                           :arguments (:question "Find how undo is handled")))
+                               (:expectContextIncludes ["do not poll"] :text "Asked.")
+                               (:text "Unrelated answer")
+                               (:expectTool (:name "pichat_subagent_status")
+                                :toolCall (:id "status" :name "pichat_subagent_status"))
+                               (:expectContextIncludes ["UNDO_FINDINGS: undo lives in undo.el"]
+                                :expectContextExcludes ["[PiChat]"]
+                                :text "Undo lives in undo.el.")])
+                            chat-status '("pichat_subagent_ask" "pichat_subagent_status")))
+                (let ((buffer (pichat-session-buffer chat))
+                      (windows (window-list)))
+                  (pichat-test-prompt-and-wait chat "In the background, find how we handle undo")
+                  (let ((id (car pichat-subagent--asked)))
+                    (should id)
+                    (pichat-test-prompt-and-wait chat "Something unrelated")
+                    (pichat-test-job-wait store id "finished")
+                    (pichat-test-wait-until
+                     (lambda () (pichat-test-subagent-notices buffer)) 5 "the chat notice")
+                    (should (equal (list (concat "[PiChat] Answer ready: Ask · Find how undo is "
+                                                 "handled · Open answer"))
+                                   (pichat-test-subagent-notices buffer)))
+                    (should (equal windows (window-list)))
+                    (pichat-test-prompt-and-wait chat "What did you find?")
+                    (pichat-test-assert-provider-script-consumed chat-status)
+                    (pichat-test-assert-provider-script-consumed status-file)
+                    (should (equal "completed" (plist-get (pichat-job-record store 'runs id)
+                                                          :result))))))
+            (when chat
+              (ignore-errors (pichat-rpc-stop chat))
+              (when-let* ((buffer (pichat-session-buffer chat)))
+                (when (buffer-live-p buffer) (kill-buffer buffer)))))))))
+
   (ert-deftest pichat-integration-subagent-answers-an-unsaved-selection-in-the-background ()
     (pichat-test-with-job-executor
         (:script '(:turns [(:text "SUBAGENT_ANSWER"

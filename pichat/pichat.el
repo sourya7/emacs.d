@@ -36,6 +36,7 @@
 (require 'pichat-bridge-transport)
 (require 'pichat-job-tools)
 (require 'pichat-chat-tools)
+(require 'pichat-subagent-tools)
 
 ;; Preserve direct command entry without loading saved-session adapters.
 (autoload 'pichat-archive-reset "pichat-archive" nil t)
@@ -1080,7 +1081,8 @@ of (PROVIDER . MODEL) strings when it ends.  SEARCH nil lists all.
 TARGET is a target ID or a transport; nil infers it from DIRECTORY.
 Nil DIRECTORY and TARGET mean those of the model choice in progress,
 else `default-directory'.  Report failure, or an empty result, in the
-echo area without calling CALLBACK."
+echo area without calling CALLBACK.  Return the listing process; its
+`pichat-model-list-finished' property is non-nil once it was handled."
   (let* ((directory (or directory pichat--model-list-directory))
          (target (or target pichat--model-list-target))
          (emacs-cwd (file-name-as-directory

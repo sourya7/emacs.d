@@ -2930,6 +2930,32 @@ Return the resulting end position."
 
 (defun pichat-chat--append-extension-notification (type message)
   "Append a buffer-local extension notification of TYPE containing MESSAGE."
+  (pichat-chat--append-notification
+   (pichat-chat--extension-notification-text type message)))
+
+(defun pichat-chat-add-notice (buffer generation text)
+  "Show TEXT as a local notice in chat BUFFER if it still shows GENERATION.
+GENERATION is a value of `pichat-chat-source-generation' taken earlier,
+so a notice meant for one Pi session never appears after the chat bound
+another, even the same one again.  The notice goes below the transcript
+as it is now, is neither sent to Pi nor saved, and is dropped when the
+chat binds another Pi session.  TEXT keeps its text properties, so it
+may hold buttons.  Point, windows and the draft are left alone.  Return
+non-nil if the notice was shown."
+  (when (and (stringp text) (not (string-empty-p text))
+             (eql generation (pichat-chat-source-generation buffer)))
+    (with-current-buffer buffer
+      (when (and (derived-mode-p 'pichat-chat-mode)
+                 pichat-chat--source-bound-p
+                 (not pichat-chat--source-rebinding-p)
+                 (not pichat-chat--restart-staging)
+                 (markerp pichat-chat--canonical-end)
+                 (marker-position pichat-chat--canonical-end))
+        (pichat-chat--append-notification text)
+        t))))
+
+(defun pichat-chat--append-notification (text)
+  "Append buffer-local notification TEXT for the current source."
   (pichat-chat--preserve-view
     (pichat-chat--with-projection-rollback
       (let* ((end (marker-position pichat-chat--canonical-end))
@@ -2937,8 +2963,7 @@ Return the resulting end position."
              (position end)
              (record (list :generation pichat-chat--source-generation
                            :anchor anchor
-                           :text (pichat-chat--extension-notification-text
-                                  type message)))
+                           :text text))
              (text (concat (plist-get record :text) "\n\n"))
              (tracked
               (delq nil

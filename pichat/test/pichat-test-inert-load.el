@@ -18,6 +18,7 @@
 (require 'pichat-jobs)
 (require 'pichat-job-definition-ui)
 (require 'pichat-job-tools)
+(require 'pichat-subagent-tools)
 
 (defconst pichat-test-inert-load--effects
   '(add-hook remove-hook add-to-list setq setf set push cl-pushnew
@@ -93,8 +94,11 @@
                  (pichat-chat-tools-register)))
   (should (equal (mapcar #'pichat-tool-name pichat-job-tools--definitions)
                  (pichat-job-tools-register)))
+  (should (equal (mapcar #'pichat-tool-name pichat-subagent-tools--definitions)
+                 (pichat-subagent-tools-register)))
   (dolist (tool (append pichat-chat-tools--definitions
-                        pichat-job-tools--definitions))
+                        pichat-job-tools--definitions
+                        pichat-subagent-tools--definitions))
     (should (gethash (pichat-tool-name tool) pichat-tools-registry))))
 
 (ert-deftest pichat-chat-mode-owns-its-resize-observers-and-diagnostics ()

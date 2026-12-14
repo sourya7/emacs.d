@@ -1,8 +1,8 @@
 # Emacs-defined tools
 
 PiChat can offer the agent tools written in Emacs Lisp, through its bridge
-extension. PiChat ships two groups, **Jobs** and **Chats**, and you can define
-your own. Terms follow [GLOSSARY.md](../GLOSSARY.md).
+extension. PiChat ships three groups, **Jobs**, **Chats** and **Questions**,
+and you can define your own. Terms follow [GLOSSARY.md](../GLOSSARY.md).
 
 The bridge loads automatically for local runtimes that select an
 Emacs-defined tool (`pichat-bridge-extension-file` overrides its path). SSH
@@ -183,6 +183,43 @@ The **Chats** group is read-only and never changes a chat or runtime.
   each up to 1,000 characters). Messages of a reply in progress are
   marked `settled: false`. Tool calls are named only; thinking and tool
   output are omitted.
+
+## Questions tools
+
+The **Questions** group lets a chat's agent hand off research to a
+background job run and keep working with you, as `M-x pichat-subagent-ask`
+does for you (see [Asking about code](./jobs.md#asking-about-code)). Select
+it in the chat's Tools, then ask, for example, “In the background, find how
+we handle undo in this project.”
+
+| Tool                     | Does                                      |
+|--------------------------|-------------------------------------------|
+| `pichat_subagent_ask`    | ask a question in a background job run    |
+| `pichat_subagent_status` | a question's state and answer             |
+| `pichat_subagent_cancel` | cancel a question that has not finished   |
+
+- `pichat_subagent_ask` returns at once with the job run queued or
+  running. The run gets only the question, shares nothing from the editor,
+  works in the chat's project with `pichat-subagent-preset`, and uses the
+  chat's model. A `model` the agent names is looked up among the models Pi
+  offers first; an unknown or ambiguous name starts nothing and lists the
+  choices. In a remote project, give it as provider/model.
+- Asking and cancelling ask approval. Questions count toward
+  `pichat-jobs-max-notified-runs`. A job run cannot ask.
+- When the run ends, the echo area says so and the chat shows one notice,
+  `[PiChat] Answer ready: Ask · QUESTION · Open answer`. `RET` on
+  **Open answer** opens the report in Jobs, as does
+  `M-x pichat-subagent-open-answer`. Nothing is sent to Pi, no window
+  opens and your draft is untouched.
+- `pichat_subagent_status` without a `run_id` returns the newest question
+  with its answer and lists earlier ones, so “What did you find?” needs no
+  ID. An answer comes in parts of up to 4,000 characters; `offset` reads
+  the rest.
+- Only the chat that asked, while it shows the same Pi session in the same
+  process, sees its questions, reads their answers and cancels them, and
+  only it gets the notice. After you close the chat, restart its runtime
+  or switch it to another Pi session, even back to the same one, the
+  questions stay in Jobs only. Cancel or open them there.
 
 ## Orchestrator jobs
 

@@ -234,6 +234,10 @@ only; the ones meant for other packages are listed in
 - **Questions** (`pichat-subagent.el`): captures the selection and submits
   a one-off job run through public Jobs functions. It owns no store; it
   watches the runs it asked, in memory, only while they are unfinished.
+  Questions a chat asks remember that chat's address in memory; status,
+  cancellation and the end notice (`pichat-chat-add-notice`) require the
+  same chat, process and source generation. `pichat-subagent-tools.el`
+  registers the Questions tools and loads the module on first call.
 - **Optional integrations** (`pichat-evil.el`, `pichat-consult.el`,
   `pichat-artifacts-embark.el`) load only with their dependency and change
   nothing until enabled: `pichat-evil-setup`,

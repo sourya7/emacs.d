@@ -81,6 +81,9 @@ keep editing while it works. No chat or saved job is needed, and none opens.
   In the report, `w` copies the answer and **Actions → Continue in chat**
   continues the conversation.
 
+A chat's agent can ask the same way with the **Questions** tools, while
+you keep talking to it; see [Questions tools](./emacs-tools.md#questions-tools).
+
 To keep a run that you started once, use **Save as job…** in its report.
 Give the job a run input prompt (`u`) if each run should ask for new input.
 

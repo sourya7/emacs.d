@@ -167,12 +167,13 @@ input and `savehist-mode` saves it across sessions: `pichat-model-history`,
 `pichat-job-name-history`, `pichat-job-workspace-history`,
 `pichat-job-input-history`, `pichat-job-input-prompt-history`,
 `pichat-job-note-history`, `pichat-job-age-history`,
-`pichat-session-name-history`, `pichat-session-search-history`,
-`pichat-saved-session-history`, `pichat-command-history`,
-`pichat-command-arguments-history`, `pichat-extension-history` and
-`pichat-extension-input-history`. Launcher options use Transient's history
-instead. Fixed choices (queue modes, thinking levels, timing units,
-approval answers) and confirmations have neither a category nor a history.
+`pichat-subagent-question-history`, `pichat-session-name-history`,
+`pichat-session-search-history`, `pichat-saved-session-history`,
+`pichat-command-history`, `pichat-command-arguments-history`,
+`pichat-extension-history` and `pichat-extension-input-history`. Launcher
+options use Transient's history instead. Fixed choices (queue modes,
+thinking levels, timing units, approval answers) and confirmations have
+neither a category nor a history.
 
 ## Hooks
 
@@ -265,6 +266,9 @@ Chats:
 - `pichat-chat-set-status`, `pichat-chat-clear-status`: a status line of
   your own below the transcript.
 - `pichat-chat-refresh-header` and the draft functions above.
+- `pichat-reference-format-location`, `pichat-reference-format-block`:
+  reference lines and the block that lists them, as
+  `pichat-add-reference` inserts them.
 
 The object at point, for commands, menus and Embark targets:
 
@@ -302,6 +306,15 @@ Jobs:
   job by completion and return its ID.
 - `pichat-jobs-run-answer`: a job run's captured answer, or nil;
   `pichat-jobs-copy-answers` copies several to the kill ring.
+
+Questions (see [Asking about code](./jobs.md#asking-about-code)):
+
+- `pichat-subagent-capture-context`: what a question about the current
+  buffer shares; `pichat-subagent-context-description` says it in a few
+  words.
+- `pichat-subagent-instructions`: the instructions for a question.
+- `pichat-subagent-submit`: ask a question in a new job run and return its
+  ID; `pichat-subagent-model` is the model it uses without asking.
 
 Saved sessions: `pichat-sessions-emacs-file` and
 `pichat-sessions-runtime-file` translate a saved session file's name

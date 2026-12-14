@@ -145,20 +145,27 @@ selected implicitly.  Otherwise use the source project scope."
 
 (defun pichat-reference--format-location (path &optional start-line end-line symbol note)
   "Return a prompt reference for PATH and optional START-LINE/END-LINE/SYMBOL/NOTE."
-  (let ((loc (pichat-reference--runtime-path path)))
-    (concat
-     "- `" loc "`"
-     (cond
-      ((and start-line end-line (/= start-line end-line))
-       (format ":%d-%d" start-line end-line))
-      (start-line (format ":%d" start-line))
-      (t ""))
-     (if (and symbol (not (string-empty-p symbol)))
-         (format " — `%s`" symbol)
-       "")
-     (if (and note (not (string-empty-p note)))
-         (format " — %s" note)
-       ""))))
+  (pichat-reference-format-location (pichat-reference--runtime-path path)
+                                    start-line end-line symbol note))
+
+(defun pichat-reference-format-location (location &optional start-line end-line symbol note)
+  "Return one reference line for LOCATION, a path as Pi sees it.
+START-LINE and END-LINE give the 1-based line range, SYMBOL the symbol
+there and NOTE a short remark.  Put the lines of one prompt in a block
+with `pichat-reference-format-block'."
+  (concat
+   "- `" location "`"
+   (cond
+    ((and start-line end-line (/= start-line end-line))
+     (format ":%d-%d" start-line end-line))
+    (start-line (format ":%d" start-line))
+    (t ""))
+   (if (and symbol (not (string-empty-p symbol)))
+       (format " — `%s`" symbol)
+     "")
+   (if (and note (not (string-empty-p note)))
+       (format " — %s" note)
+     "")))
 
 (defconst pichat-reference--block-heading
   "References:"
@@ -166,6 +173,11 @@ selected implicitly.  Otherwise use the source project scope."
 
 (defun pichat-reference--format-reference-block (lines)
   "Return reference block for LINES."
+  (pichat-reference-format-block lines))
+
+(defun pichat-reference-format-block (lines)
+  "Return the prompt reference block that lists LINES.
+Each line comes from `pichat-reference-format-location'."
   (concat pichat-reference--block-heading "\n"
           (mapconcat #'identity lines "\n")
           "\n\n"))

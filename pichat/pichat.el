@@ -2579,6 +2579,8 @@ or a changed runtime ignores the result."
 (autoload 'pichat-job-definitions "pichat-job-definition-ui" "Discover authored job files without execution." t)
 (autoload 'pichat-jobs "pichat-jobs" "Inspect jobs and attempts." t)
 (autoload 'pichat-job-new "pichat-jobs" "Compose a manual job without launching." t)
+(autoload 'pichat-subagent-ask "pichat-subagent" "Ask about the selection in a job run." t)
+(autoload 'pichat-subagent-open-answer "pichat-subagent" "Open the latest question's report." t)
 
 ;;;###autoload
 (defun pichat (&optional launch-menu)

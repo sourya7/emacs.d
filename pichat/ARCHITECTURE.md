@@ -231,6 +231,9 @@ only; the ones meant for other packages are listed in
     `pichat-job-import.el` prepares and commits against a caller-supplied
     store without starting an executor. `pichat-job-definition-ui.el`
     owns the import review; discovery and inspection never save or run.
+- **Questions** (`pichat-subagent.el`): captures the selection and submits
+  a one-off job run through public Jobs functions. It owns no store; it
+  watches the runs it asked, in memory, only while they are unfinished.
 - **Optional integrations** (`pichat-evil.el`, `pichat-consult.el`,
   `pichat-artifacts-embark.el`) load only with their dependency and change
   nothing until enabled: `pichat-evil-setup`,

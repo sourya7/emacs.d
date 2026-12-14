@@ -56,6 +56,9 @@
 (defvar pichat-job-age-history nil
   "Minibuffer history of ages, in days, used to mark old job runs.")
 
+(defvar pichat-subagent-question-history nil
+  "Minibuffer history of questions asked with `pichat-subagent-ask'.")
+
 (defvar pichat-session-name-history nil
   "Minibuffer history of Pi session names.")
 

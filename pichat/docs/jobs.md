@@ -54,6 +54,33 @@ reopening the menu.
 
 Starting a job from a chat does not use that chat's runtime, draft or images.
 
+## Asking about code
+
+`M-x pichat-subagent-ask` asks a question in a one-off job run, so you can
+keep editing while it works. No chat or saved job is needed, and none opens.
+
+- With an active region, the question includes the selected text as the
+  buffer shows it, unsaved edits included, with its file and lines. Without
+  one, the question is about the project and includes nothing from the
+  buffer. The prompt says which, as in `Ask about lines 12-30 of src/a.el,
+  unsaved:`.
+- The text is copied when you ask, so later edits do not change the
+  question. A selection longer than `pichat-subagent-max-selection` is
+  refused.
+- The run works in the buffer's project with the tools and prompt of
+  `pichat-subagent-preset`. That preset may offer only the built-in `read`,
+  `grep`, `find` and `ls` tools. Any other tool is refused before anything
+  starts, and the message names it: `edit`, `write`, `bash`, Pi's default
+  tools, and extension, Emacs-defined or MCP tools, which PiChat cannot
+  prove read-only. The run uses the preset's model, else
+  `pichat-default-model`, and asks for a model only when neither is set.
+- Runs lists it as **Ask · QUESTION**. When it ends, the echo area says
+  whether the answer is ready, failed or needs inspection.
+  `M-x pichat-subagent-open-answer` opens the report of the latest
+  question; with `C-u`, choose among the questions of this Emacs session.
+  In the report, `w` copies the answer and **Actions → Continue in chat**
+  continues the conversation.
+
 To keep a run that you started once, use **Save as job…** in its report.
 Give the job a run input prompt (`u`) if each run should ask for new input.
 

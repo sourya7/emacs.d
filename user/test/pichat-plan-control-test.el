@@ -236,4 +236,273 @@
       (setq answer nil)
       (should-error (my/plan-review-accept "work")))))
 
+;;; Chat-driven chains
+
+(defmacro my/with-chat-chain (&rest body)
+  "Run BODY in `my/with-plan-chat' with chat mode on and one job slot."
+  (declare (indent 0))
+  `(my/with-plan-chat
+     (let ((my/plan-chat-mode-enabled t)
+           (my/plan--reservations (make-hash-table :test #'equal))
+           (pichat-jobs-max-concurrency 1)
+           (change (make-string 32 ?k)))
+       (cl-labels
+           ((json (text) (json-parse-string text :object-type 'plist :array-type 'list
+                                            :null-object :null :false-object :false))
+            (bound (&rest changes)
+              (apply #'pichat-plan-loop-test--workspace
+                     :plan_id "a" :local (list :workspace_path w1)
+                     :binding (list :binding_id "binding-1"
+                                    :changes (vector (list :change_id change :scope "One")))
+                     changes))
+            (facts (state &optional next workspace)
+              (pichat-plan-loop-test--write "show.json"
+                (pichat-plan-loop-test--plan :id "a" :next_action (or next my/plan-review-ready)
+                                             :tasks (vector (list :title "One" :state state :depth 2))))
+              (pichat-plan-loop-test--write "workspace-show.json" (or workspace (bound))))
+            (chat-start (&optional mode)
+              (plist-get (json (pichat-tool/pichat_plan_start
+                                (list :job_id worker :input "plan: a; scope: One" :automatic t
+                                      :mode (or mode "chat"))))
+                         :run_id))
+            (chain (id) (json (pichat-tool/pichat_plan_chain (list :run_id id))))
+            (to-review (id) (plist-get (json (pichat-tool/pichat_plan_start_review
+                                              (list :worker_run_id id :reason "Record agrees")))
+                                       :run_id))
+            (to-worker (id) (plist-get (json (pichat-tool/pichat_plan_restart
+                                              (list :reviewer_run_id id :reason "Findings are clear")))
+                                       :run_id))
+            (refused (thunk pattern)
+              (let ((err (should-error (funcall thunk))))
+                (ert-info ((format "%S" err))
+                  (should (string-match-p pattern (error-message-string err))))))
+            (notified () (pichat-test-chain-answer (car sent)))
+            (running (id)
+              (pichat-job-advance store id (plist-get (pichat-job-claim store id 1) :attempt) "running"))
+            (verdict (id worker verdict &optional findings round)
+              (cl-letf (((symbol-function 'my/plan-review-accept) #'ignore)
+                        ((symbol-function 'pichat-job-executor-session-run)
+                         (lambda (_owner _session) id)))
+                (pichat-tool/pichat_job_report_verdict
+                 (append (list :worker_run_id worker :plan_id "a" :scope "One"
+                               :round (or round 1) :verdict verdict)
+                         (and findings (list :findings findings)))))))
+         ,@body))))
+
+(ert-deftest pichat-plan-loop-chat-drives-review-and-corrections ()
+  (my/with-chat-chain
+    (let ((my/plan-chat-mode-enabled nil))
+      (refused #'chat-start "not enabled"))
+    (let* ((root (chat-start))
+           (entry (pichat-job-executor-chain-entry executor root)))
+      (should (equal "chat" (plist-get entry :plan-mode)))
+      (should (equal "deferred" (plist-get (pichat-job-record store 'runs root) :followup)))
+      (should (equal "chat" (plist-get (chain root) :mode)))
+      (refused (lambda () (to-review root)) "is queued")
+      (facts "DONE")
+      (pichat-test-chain-end executor root "completed")
+      ;; One bounded notice for the settled run, not the chain finish message.
+      (should (= 1 (length sent)))
+      (should (string-match-p "A run of a plan chain started from this chat settled"
+                              (format "%S" (car sent))))
+      (refused (lambda () (to-review root)) "not notified")
+      (notified)
+      ;; Records decide, not the reply.
+      (dolist (case (list (list "TODO" nil nil "not DONE")
+                          (list "DONE" "finish One" nil "next action")
+                          (list "DONE" nil (bound :state "claimed" :claim '(:owner "pid:9" :owner_alive t))
+                                "still claimed")
+                          (list "DONE" nil (bound :binding '(:binding_id "binding-2")) "binding changed")))
+        (apply #'facts (butlast case))
+        (should (string-match-p (car (last case)) (plist-get (chain root) :blocking_reason)))
+        (refused (lambda () (to-review root)) (car (last case))))
+      (facts "DONE")
+      (should (equal "review" (plist-get (chain root) :eligible_action)))
+      (let ((review (to-review root)))
+        (should (equal review (plist-get (plist-get (pichat-job-record store 'runs root) :dispatch) :run-id)))
+        (refused (lambda () (to-review root)) "not the latest\\|already")
+        (should (= 2 (pichat-job-executor-chat-runs executor session)))
+        ;; One slot: the review is admitted.
+        (should (eq t (plist-get (pichat-job-admission store review 1) :ready)))
+        (running review)
+        (refused (lambda () (to-worker review)) "is running")
+        (should-error (verdict review root "CHANGES"))
+        (verdict review root "CHANGES" ["Fix the parser at a.el:3" "Add a test"])
+        (finish review)
+        (notified)
+        (should (equal "restart" (plist-get (chain review) :eligible_action)))
+        (let* ((fix (to-worker review))
+               (run (pichat-job-record store 'runs fix)))
+          (should (equal review (plist-get (plist-get run :trigger) :requested-by)))
+          (should (equal "deferred" (plist-get run :followup)))
+          (should (equal (concat "plan: a; scope: One\nfindings (round 1):\n"
+                                 "1. Fix the parser at a.el:3\n2. Add a test")
+                         (plist-get run :input)))
+          (refused (lambda () (to-worker review)) "not the latest\\|already")
+          ;; A changed workspace stops the queued correction at its start.
+          (facts "DONE" nil (bound :binding '(:binding_id "binding-2")))
+          (should (pichat-job-task-recheck run))
+          (facts "DONE")
+          (should-not (pichat-job-task-recheck run))
+          (pichat-test-chain-end executor fix "completed")
+          (notified)
+          (let ((second (to-review fix)))
+            (running second)
+            (verdict second fix "ACCEPT" nil 2)
+            (finish second)
+            (notified)
+            (let ((status (chain second)))
+              (should (equal "ACCEPT" (plist-get status :verdict)))
+              (should (eq t (plist-get status :automatic)))
+              (should (eq t (plist-get status :can_advance)))
+              (should (eq :null (plist-get status :eligible_action)))
+              (should (string-match-p "reported ACCEPT" (plist-get status :blocking_reason))))
+            (should (= 4 (length (pichat-job-records store 'runs))))
+            ;; One notice per settled run.
+            (should (= 4 (length sent)))))))))
+
+(ert-deftest pichat-plan-loop-chat-steps-refuse-what-the-chat-may-not-drive ()
+  (dolist (case '(unattended missed rebound closed uncertain failed cancelled foreign rounds))
+    (ert-info ((format "Case: %s" case))
+      (my/with-chat-chain
+        (let ((root (chat-start (and (eq case 'unattended) "unattended"))))
+          (facts "DONE")
+          (pcase case
+            ('uncertain (pichat-test-chain-end executor root "uncertain"))
+            ('failed (pichat-test-chain-end executor root "failed"))
+            (_ (pichat-test-chain-end executor root "completed")))
+          (unless (eq case 'unattended)
+            (pichat-test-chain-answer (car sent) nil (and (eq case 'missed) "gone")))
+          (pcase case
+            ('rebound (cl-incf (pichat-session-process-generation session)))
+            ('closed (kill-buffer buffer)))
+          (pcase case
+            ('unattended (refused (lambda () (to-review root)) "unattended"))
+            ('missed (refused (lambda () (to-review root)) "not notified"))
+            ((or 'rebound 'closed) (refused (lambda () (to-review root)) "starting chat"))
+            ('uncertain (refused (lambda () (to-review root)) "uncertain"))
+            ('failed (refused (lambda () (to-review root)) "ended as failed"))
+            ('cancelled
+             (let ((review (to-review root)))
+               (pichat-job-executor-cancel executor review)
+               (pichat-test-chain-answer (car sent))
+               (refused (lambda () (to-worker review)) "ended as cancelled")
+               (refused (lambda () (to-review root)) "not the latest")))
+            ('foreign
+             (let ((pichat-tools-calling-session nil))
+               (refused (lambda () (to-review root)) "starting chat"))
+             (let ((review (to-review root)))
+               (refused (lambda () (to-worker root)) "not the latest")
+               (running review)
+               (verdict review root "STOP")
+               (finish review)
+               (pichat-test-chain-answer (car sent))
+               (refused (lambda () (to-worker review)) "no review that reported CHANGES")))
+            ('rounds
+             (let ((my/plan-max-round 1) (review (to-review root)))
+               (running review)
+               (verdict review root "CHANGES" ["Fix"])
+               (finish review)
+               (pichat-test-chain-answer (car sent))
+               (refused (lambda () (to-worker review)) "was the last"))))
+          ;; Refusals start nothing and keep no reservation behind.
+          (unless (memq case '(cancelled foreign rounds))
+            (should (= (if (eq case 'unattended) 2 1) (length (pichat-job-records store 'runs))))
+            (should (= 0 (hash-table-count my/plan--reservations)))))))))
+
+(ert-deftest pichat-plan-loop-chat-dispatches-once-and-never-retries ()
+  (my/with-chat-chain
+    ;; Two requests at once: the one that loses sees the changed chain.
+    (let* ((root (prog1 (chat-start) (facts "DONE"))) (nested nil)
+           (helper (symbol-function 'my/plan-loop--helper)))
+      (pichat-test-chain-end executor root "completed")
+      (notified)
+      (cl-letf (((symbol-function 'my/plan-loop--helper)
+                 (lambda (&rest args)
+                   (unless nested
+                     (setq nested 'running
+                           nested (list (to-review root))))
+                   (apply helper args))))
+        (refused (lambda () (to-review root)) "already has a next step"))
+      (progn
+        (should (= 2 (length (pichat-job-records store 'runs))))
+        (should (equal (car nested)
+                       (plist-get (plist-get (pichat-job-record store 'runs root) :dispatch) :run-id)))
+        (let ((review (car nested)))
+          (running review)
+          (verdict review root "CHANGES" ["Fix"])
+          (finish review)
+          (notified)
+          ;; A request during the correction's preparation is refused.
+          (let (inner)
+            (cl-letf (((symbol-function 'my/plan-loop--helper)
+                       (lambda (&rest args)
+                         (when (and (gethash review my/plan--reservations) (not inner))
+                           (setq inner (should-error (to-worker review))))
+                         (apply helper args))))
+              (to-worker review))
+            (should (string-match-p "pending" (error-message-string inner))))
+          (should (= 3 (length (pichat-job-records store 'runs)))))))))
+
+(ert-deftest pichat-plan-loop-chat-failed-dispatch-is-not-retried ()
+  (my/with-chat-chain
+    (let ((root (prog1 (chat-start) (facts "DONE"))))
+      (pichat-test-chain-end executor root "completed")
+      (notified)
+      (cl-letf (((symbol-function 'pichat-job--commit)
+                 (lambda (&rest _) (error "Disk full"))))
+        (refused (lambda () (to-review root)) "Disk full"))
+      ;; Also after the cause is gone: inspect, then start again with approval.
+      (refused (lambda () (to-review root)) "failed next step")
+      (should (string-match-p "failed next step" (plist-get (chain root) :blocking_reason)))
+      (should (= 1 (length (pichat-job-records store 'runs))))
+      (should (equal "deferred" (plist-get (plist-get (pichat-job-record store 'runs root) :dispatch)
+                                           :state))))))
+
+(ert-deftest pichat-plan-loop-chat-rechecks-the-chat-run-limit-at-dispatch ()
+  (my/with-chat-chain
+    (let* ((root (prog1 (chat-start) (facts "DONE")))
+           (helper (symbol-function 'my/plan-loop--helper))
+           (other nil))
+      (pichat-test-chain-end executor root "completed")
+      (notified)
+      (cl-labels
+          ((other-run-during (thunk)
+             ;; Another run started by this chat during a helper call
+             ;; brings it to the limit after the first check passed.
+             (setq other nil)
+             (cl-letf (((symbol-function 'my/plan-loop--helper)
+                        (lambda (&rest args)
+                          (unless other
+                            (setq other t)
+                            (should (< (pichat-job-executor-chat-runs executor session)
+                                       pichat-jobs-max-notified-runs))
+                            (setq pichat-jobs-max-notified-runs
+                                  (1+ (pichat-job-executor-chat-runs executor session)))
+                            (pichat-job-executor-chat-run-started executor session))
+                          (apply helper args))))
+               (funcall thunk))))
+        (let ((runs (length (pichat-job-records store 'runs))))
+          (other-run-during (lambda () (refused (lambda () (to-review root)) "limit")))
+          (should other)
+          ;; Refused: nothing started, no reservation kept, worker still deferred.
+          (should (= runs (length (pichat-job-records store 'runs))))
+          (should (= 0 (hash-table-count my/plan--reservations)))
+          (should (equal "deferred" (plist-get (plist-get (pichat-job-record store 'runs root) :dispatch)
+                                               :state))))
+        (setq pichat-jobs-max-notified-runs 10)
+        (let ((review (to-review root)))
+          (running review)
+          (verdict review root "CHANGES" ["Fix"])
+          (finish review)
+          (notified)
+          (let ((runs (length (pichat-job-records store 'runs))))
+            (other-run-during (lambda () (refused (lambda () (to-worker review)) "limit")))
+            (should other)
+            (should (= runs (length (pichat-job-records store 'runs))))
+            ;; Only the earlier review dispatch keeps its reservation.
+            (should (= 1 (hash-table-count my/plan--reservations)))
+            (should-not (gethash review my/plan--reservations))
+            (should (equal review (plist-get (chain review) :current_run)))))))))
+
 (provide 'pichat-plan-control-test)

@@ -3386,5 +3386,110 @@ two active runs share a workspace.  Return the run IDs in start order."
           (should (equal "STOP" (verdict review-b)))
           (should-not (pichat-job-verdict (pichat-job-record store 'runs review-b))))))))
 
+(defun pichat-test-job--complete (store id)
+  "Claim queued ID in STORE and finish it as completed; return its token."
+  (let ((token (plist-get (pichat-job-claim store id 9) :attempt)))
+    (pichat-job-advance store id token "running")
+    (pichat-job-advance store id token "settling")
+    (pichat-job-advance store id token "finished"
+                        '(:result "completed" :safe-to-release t :synchronized t))
+    token))
+
+(ert-deftest pichat-job-task-deferred-follow-up-waits-for-one-explicit-dispatch ()
+  (pichat-test-job--with-tasks
+    (cl-flet ((refused (thunk pattern)
+                (let* ((before (pichat-job-store-data store))
+                       (err (should-error (funcall thunk) :type 'pichat-job-error)))
+                  (should (string-match-p pattern (cadr err)))
+                  (should (equal before (pichat-job-store-data store)))))
+              (run (id) (pichat-job-record store 'runs id)))
+      ;; Only known settings, and only on a run with an after-run job.
+      (refused (lambda () (pichat-test-job--on-task store worker "A t1" (task "A t1")
+                                                    :followup "later"))
+               "Unknown follow-up")
+      (refused (lambda () (pichat-job-enqueue-options store (list :job-id formatter
+                                                                  :followup "deferred")))
+               "after-run job can defer")
+      (refused (lambda () (pichat-test-job--on-task store worker "A t1" (task "A t1") :settled t))
+               "correction request")
+      (let ((a1 (pichat-test-job--on-task store worker "A t1" (task "A t1") :followup "deferred")))
+        ;; Nothing to dispatch before the stop.
+        (refused (lambda () (pichat-job-dispatch-deferred store a1)) "no follow-up waiting")
+        (pichat-test-job--complete store a1)
+        ;; The stop records the envelope but starts nothing.
+        (should (equal '(:state "deferred") (plist-get (run a1) :dispatch)))
+        (should (equal a1 (plist-get (plist-get (run a1) :stop-event) :run-id)))
+        (should (= 1 (length (pichat-job-records store 'runs))))
+        ;; With a single slot, the review is admitted once the worker is gone.
+        (let ((review (pichat-job-dispatch-deferred store a1)))
+          (should (equal (list :state "queued" :run-id review) (plist-get (run a1) :dispatch)))
+          (should (equal (plist-get (run a1) :stop-event) (plist-get (run review) :event)))
+          (should (equal "after-run" (plist-get (plist-get (run review) :task) :role)))
+          (should (eq t (plist-get (pichat-job-admission store review 1) :ready)))
+          ;; Dispatched once.
+          (refused (lambda () (pichat-job-dispatch-deferred store a1)) "no follow-up waiting")
+          (let ((token (plist-get (pichat-job-claim store review 9) :attempt)))
+            (pichat-job-advance store review token "running")
+            ;; The review may not request its own correction in such a chain.
+            (refused (lambda () (pichat-test-job--on-task store worker "A t1" (task "A t1")
+                                                          :requested-by review))
+                     "started from its chat")
+            ;; CHANGES carries bounded findings instead of a request.
+            (refused (lambda () (pichat-job-report-verdict store review a1 1 "CHANGES"))
+                     "does not match")
+            (refused (lambda () (pichat-job-report-verdict store review a1 1 "CHANGES" []))
+                     "does not match")
+            (refused (lambda () (pichat-job-report-verdict store review a1 1 "ACCEPT" ["x"]))
+                     "does not match")
+            (refused (lambda () (pichat-job-report-verdict store review a1 1 "CHANGES"
+                                                           (make-vector 21 "x")))
+                     "does not match")
+            ;; A settled request needs a settled review.
+            (refused (lambda () (pichat-test-job--on-task store worker "A t1" (task "A t1")
+                                                          :requested-by review :settled t))
+                     "finished review")
+            (pichat-job-report-verdict store review a1 1 "CHANGES" ["Fix the parser"])
+            (should (equal ["Fix the parser"] (plist-get (run review) :findings)))
+            (pichat-job-advance store review token "settling")
+            (pichat-job-advance store review token "finished"
+                                '(:result "completed" :safe-to-release t :synchronized t)))
+          ;; The correction is requested once, for the finished review.
+          (let ((a2 (pichat-test-job--on-task store worker "A t1" (task "A t1")
+                                              :requested-by review :settled t
+                                              :followup "deferred")))
+            (should (equal review (plist-get (plist-get (run a2) :trigger) :requested-by)))
+            (should (= 2 (plist-get (pichat-job-chain store a2) :round)))
+            (should (equal "deferred" (plist-get (run a2) :followup)))
+            (refused (lambda () (pichat-test-job--on-task store worker "A t1" (task "A t1")
+                                                          :requested-by review :settled t))
+                     "")
+            ;; Records survive a reload.
+            (should (pichat-job-store-open file))
+            ;; An uncertain worker keeps its reservation; nothing dispatches.
+            (let ((token (plist-get (pichat-job-claim store a2 9) :attempt)))
+              (pichat-job-advance store a2 token "running")
+              (pichat-job-advance store a2 token "uncertain" '(:reason "Lost")))
+            (refused (lambda () (pichat-job-dispatch-deferred store a2)) "did not complete")
+            (should (equal "deferred" (plist-get (plist-get (run a2) :dispatch) :state))))))
+      ;; Repeat work keeps the setting and never dispatches later.
+      (let ((b1 (pichat-test-job--on-task store worker "B t1" (task "B t1") :followup "deferred")))
+        (pichat-test-job--complete store b1)
+        (let ((again (pichat-job-enqueue-options store (list :repeat-of b1 :task (task "B t1")))))
+          (should (equal "deferred" (plist-get (run again) :followup)))
+          (pichat-test-job--complete store again)
+          (refused (lambda () (pichat-job-dispatch-deferred store again)) "original work run")))
+      ;; A review of an unattended chain cannot be answered later.
+      (let ((c1 (pichat-test-job--on-task store worker "C t1" (task "C t1"))))
+        (pichat-test-job--complete store c1)
+        (let ((review (pichat-test-job--after-run store c1)))
+          (pichat-test-job--complete store review)
+          (refused (lambda () (pichat-test-job--on-task store worker "C t1" (task "C t1")
+                                                        :requested-by review :settled t))
+                   "finished review")))
+      ;; Forged records do not load.
+      (let ((data (pichat-job--copy (pichat-job-store-data store))))
+        (setf (plist-get (aref (plist-get data :runs) 0) :findings) ["x"])
+        (should-error (pichat-job--validate data) :type 'pichat-job-error)))))
+
 (provide 'pichat-test-job-core)
 ;;; pichat-test-job-core.el ends here

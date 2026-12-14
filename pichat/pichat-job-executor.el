@@ -191,7 +191,9 @@ not-notified) and :reason; it lasts only while Emacs runs."
   "Report each remembered chain of EXECUTOR that finished since its last report.
 A chain is finished when every member is finished or uncertain.  An after-run
 job is queued in the same transaction as its predecessor's stop, so a chain
-never looks finished between two of its runs.  A finish is identified by its
+never looks finished between two of its runs, unless the run deferred it
+(see `pichat-job-dispatch-deferred'): then each settled run is a finish.
+A finish is identified by its
 member runs: releasing an uncertain run does not report again, a Repeat or
 Continue added to the chain does.  Entries whose root was deleted are
 forgotten, and a chat that is gone is dropped, keeping why."
@@ -1278,7 +1280,8 @@ Continue work, using the run input.  Callers never supply the task."
              (not (equal (plist-get (plist-get origin :task) :role) "after-run")))
         (append (list :task (pichat-job-resolve-task
                              store job (or (plist-get options :input) (plist-get origin :input))
-                             origin (plist-get options :requested-by)))
+                             origin (plist-get options :requested-by)
+                             (plist-get options :settled)))
                 options)
       options)))
 
@@ -1297,6 +1300,15 @@ right before enqueue, after any adapter calls."
     (pichat-job-executor-notify-changed executor)
     (pichat-job-executor-pump executor)
     id))
+
+(defun pichat-job-executor-dispatch-deferred (executor id)
+  "Queue the deferred after-run job of finished run ID in EXECUTOR.
+See `pichat-job-dispatch-deferred'.  Return the new run's ID."
+  (let ((successor (pichat-job-dispatch-deferred (pichat-job-executor-store executor) id
+                                                 pichat-jobs-queue-limit)))
+    (pichat-job-executor-notify-changed executor)
+    (pichat-job-executor-pump executor)
+    successor))
 
 (defun pichat-job-executor-delete-run (executor id)
   "Delete finished run ID from EXECUTOR without dispatching any work."

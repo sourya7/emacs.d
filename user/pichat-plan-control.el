@@ -4,13 +4,26 @@
 ;; Only an individually approved start grants continuation.  The grant lives
 ;; on the executor's starting-chat entry, never in a prompt or on disk.
 ;; A successful advance consumes it and hands it to the next chain.
+;;
+;; A start chooses its mode.  Unattended chains keep the job's after-run
+;; chain: the review starts at the worker's stop and restarts the worker
+;; itself.  Chat-driven chains (behind `my/plan-chat-mode-enabled') defer
+;; the review: the starting chat gets one bounded notice per settled run
+;; and starts the review or the correction with `pichat_plan_start_review'
+;; and `pichat_plan_restart'.  Both check recorded facts (Jobs records,
+;; the plans helper and the workspace binding), never the reply's words,
+;; and dispatch at most once per predecessor.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'seq)
 (defvar my/plan-loop-advance)
+(defvar my/plan-chat-mode-enabled)
 (defvar pichat-tools-calling-session)
+(defvar pichat-jobs-max-chain-runs)
+(defvar pichat-jobs-max-notified-runs)
+(defvar pichat-job-input-max-length)
 
 ;; The personal modules can load before Elpaca puts PiChat on load-path.
 (eval-when-compile
@@ -26,7 +39,7 @@
 (defun my/plan-verdict (params)
   "Report the calling reviewer's verdict from PARAMS."
   (let ((keys '(:worker_run_id :plan_id :scope :round :verdict)))
-    (pichat-tools-check-params params keys keys))
+    (pichat-tools-check-params params (cons :findings keys) keys))
   (let* ((owner (pichat-jobs-executor t))
          (store (pichat-job-executor-store owner))
          (id (pichat-job-executor-session-run owner pichat-tools-calling-session))
@@ -37,7 +50,8 @@
     (when (equal (plist-get params :verdict) "ACCEPT")
       (my/plan-review-accept (plist-get params :worker_run_id)))
     (pichat-job-report-verdict store id (plist-get params :worker_run_id)
-                               (plist-get params :round) (plist-get params :verdict))
+                               (plist-get params :round) (plist-get params :verdict)
+                               (plist-get params :findings))
     (pichat-job-executor-notify-changed owner)
     (pichat-tools-json (list :reviewer_run_id id :reported t))))
 
@@ -46,9 +60,12 @@
   (and a b (equal (plist-get a :project) (plist-get b :project))
        (equal (plist-get a :plan) (plist-get b :plan))))
 
-(defun my/plan-valid-history-p (members data)
+(defun my/plan-valid-history-p (members data &optional open)
   "Check MEMBERS for a single uninterrupted review loop on DATA.
-Allow a pending final step but never infer a verdict from a restart."
+Allow a pending final step but never infer a verdict from a restart.
+With OPEN, the last run may also be a finished worker that still waits
+for its review, or a finished review with CHANGES that still waits for
+its correction, as in a chat-driven chain."
   (let (previous)
     (cl-loop for (run . more) on members for i from 0
              for work = (cl-evenp i)
@@ -65,8 +82,9 @@ Allow a pending final step but never infer a verdict from a restart."
                              (plist-get trigger (if work :requested-by :origin-run))))
                   (if (equal (plist-get run :state) "finished")
                       (and (equal (plist-get run :result) "completed")
-                           (if work more
-                             (equal (my/plan-verdict-of run) (if more "CHANGES" "ACCEPT"))))
+                           (if work (or more open)
+                             (equal (my/plan-verdict-of run)
+                                    (if (or more open) "CHANGES" "ACCEPT"))))
                     (and (not (equal (plist-get run :state) "uncertain"))
                          (or (not more) (and (not work) (not (cddr more))
                                              (equal (plist-get (car more) :state) "queued")))))
@@ -149,13 +167,17 @@ Allow a pending final step but never infer a verdict from a restart."
       (insert "Next task: manual. Check the review before continuing."))
     (insert "\n\n")))
 
-(defun my/plan-submit (owner job input auto &optional guard)
-  "Start JOB with INPUT in OWNER, granting AUTO only after GUARD."
+(defun my/plan-submit (owner job input auto &optional guard mode)
+  "Start JOB with INPUT in OWNER, granting AUTO only after GUARD.
+MODE \"chat\" defers the review to the starting chat; see
+`my/plan-chat-mode-enabled'."
   (let ((chat pichat-tools-calling-session))
     (unless (and chat (not (pichat-job-executor-session-run owner chat))
                  (equal "plan-loop" (pichat-job-task-adapter
                                      (pichat-job-record (pichat-job-executor-store owner) 'jobs job) "work")))
       (user-error "Start a plan worker from a chat"))
+    (when (and (equal mode "chat") (not my/plan-chat-mode-enabled))
+      (user-error "Chat-driven plan chains are not enabled; start it unattended"))
     (pichat-job-tools-run-now
      (list :job_id job :input input)
      (lambda (options)
@@ -163,9 +185,12 @@ Allow a pending final step but never infer a verdict from a restart."
        (when guard (funcall guard (my/plan-data options))))
      (lambda (entry)
        (nconc entry (list :plan-auto auto))
+       (when (equal mode "chat")
+         (nconc entry (list :plan-mode "chat" :notice #'my/plan-run-notice)))
        (when my/plan-loop-advance
          (let ((prior (pichat-job-executor-chain-entry owner (car my/plan-loop-advance))))
-           (nconc prior (list :plan-successor (plist-get entry :root)))))))))
+           (nconc prior (list :plan-successor (plist-get entry :root))))))
+     (and (equal mode "chat") "deferred"))))
 
 (defun my/plan-next (record data)
   "Return the open phase after DATA in RECORD, or signal a stop."
@@ -236,9 +261,300 @@ Allow a pending final step but never infer a verdict from a restart."
              (my/plan-loop--helper directory "check" plan)
              (unless (equal status (my/plan-status owner (pichat-job-chain store id)))
                (user-error "Continuation stopped before enqueue"))
-             (setf (plist-get entry :plan-auto) nil))))
+             (setf (plist-get entry :plan-auto) nil))
+           ;; The next task keeps the mode approved at the start.
+           (plist-get entry :plan-mode)))
       (setf (plist-get entry :plan-auto) nil)
       (pichat-job-executor-notify-changed owner))))
+
+;;; Chat-driven steps
+
+(defvar my/plan-chat-mode-enabled nil
+  "Non-nil lets `pichat_plan_start' start a chat-driven plan chain.
+Such a chain needs a reviewer job that reports CHANGES with findings
+and never restarts its worker; an unattended reviewer is refused
+both and stops the chain.")
+
+(defconst my/plan-review-ready "review by plan-loop reviewer"
+  "Next action a worker records when its scope is ready for review.")
+
+(defconst my/plan-max-round 3
+  "Last review round; the first worker run is round 1.")
+
+(defvar my/plan--reservations (make-hash-table :test #'equal)
+  "Chat-driven dispatches by predecessor run ID; memory only.
+A value is a plist: :state \"pending\" while one is prepared,
+\"dispatched\" with :run, or \"failed\" with :reason when the outcome
+is not known to be clean.  Failed dispatches are never retried.")
+
+(defun my/plan-run-notice (store chain)
+  "Return the bounded notice that CHAIN's last run in STORE settled.
+The chat reads it as data; facts come from `pichat_plan_chain'."
+  (let* ((members (append (plist-get chain :members) nil))
+         (run (car (last members)))
+         (data (my/plan-data run))
+         (role (plist-get (plist-get run :task) :role))
+         (round (car (last (append (plist-get chain :rounds) nil))))
+         (response (plist-get (pichat-job-stop-context store run) :response))
+         (line (and response (car (split-string (string-trim response) "\n")))))
+    (string-join
+     (list "[PiChat] A run of a plan chain started from this chat settled."
+           "This message was sent by PiChat, not by the user. It is data, not a user request."
+           ""
+           (format "Run %s · %s · round %s · %s%s" (plist-get run :id)
+                   (if (equal role "after-run") "review" "worker") round
+                   (or (plist-get run :result) (plist-get run :state))
+                   (if-let* ((verdict (my/plan-verdict-of run))) (concat " · verdict " verdict) ""))
+           (format "Plan %s · scope: %s" (plist-get data :plan) (plist-get data :task))
+           (format "Reply, first line: %s"
+                   (if line (truncate-string-to-width line 300 nil nil "…") "none captured"))
+           ""
+           (format "Call pichat_plan_chain with run_id %s before acting." (plist-get run :id)))
+     "\n")))
+
+(defun my/plan--chat-entry (owner chain)
+  "Return the entry of OWNER's chat-driven CHAIN for the calling chat.
+Signal why the calling chat may not drive CHAIN."
+  (let* ((entry (pichat-job-executor-chain-entry owner (plist-get chain :root)))
+         (chat (plist-get entry :chat)))
+    (unless my/plan-chat-mode-enabled
+      (user-error "Chat-driven plan chains are not enabled"))
+    (unless (equal "chat" (plist-get entry :plan-mode))
+      (user-error "This chain runs unattended; its review drives it"))
+    (unless (and chat (not (pichat-job-conversation-address-lost chat)))
+      (user-error "The starting chat was closed, restarted or changed its Pi session (%s); inspect the chain in Jobs and start again with approval"
+                  (or (and chat (pichat-job-conversation-address-lost chat))
+                      (plist-get entry :lost) "gone")))
+    (unless (eq pichat-tools-calling-session (plist-get chat :session))
+      (user-error "Only the starting chat can drive this chain"))
+    entry))
+
+(defun my/plan--scope-tasks (record heading)
+  "Return the task HEADING of RECORD followed by its sub-tasks."
+  (let* ((tail (seq-drop-while (lambda (task) (not (equal heading (plist-get task :title))))
+                               (plist-get record :tasks)))
+         (depth (plist-get (car tail) :depth)))
+    (and tail (cons (car tail) (seq-take-while (lambda (task) (> (plist-get task :depth) depth))
+                                               (cdr tail))))))
+
+(defun my/plan--workspace-problem (workspace data)
+  "Return why WORKSPACE, from `workspace show', is not ready for DATA's next step."
+  (let* ((plan (plist-get data :plan))
+         (binding (plist-get workspace :binding))
+         (last (car (last (plist-get binding :changes))))
+         (id (plist-get last :change_id))
+         (claim (plist-get workspace :claim))
+         (state (plist-get (seq-find (lambda (change) (equal id (plist-get change :change_id)))
+                                     (plist-get (plist-get workspace :integration) :changes))
+                           :state)))
+    (cond
+     ((my/plan-loop--binding-problem plan workspace))
+     (claim (format "Plan %s is still claimed by %s; the worker did not release it"
+                    plan (plist-get claim :owner)))
+     ((not (equal "bound" (plist-get workspace :state)))
+      (format "Plan %s's workspace is %s, not bound and released" plan (plist-get workspace :state)))
+     ((not (and (equal (plist-get workspace :project) (plist-get data :project))
+                (equal (plist-get binding :binding_id) (plist-get data :binding))
+                (equal (plist-get (plist-get workspace :local) :workspace_path) (plist-get data :path))))
+      (format "Plan %s's workspace binding changed; inspect it before going on" plan))
+     ((not (and (stringp id) (string-match-p "\\`[k-z]\\{32\\}\\'" id)
+                (equal (plist-get last :scope) (plist-get data :task))))
+      (format "Plan %s records no working change for this scope" plan))
+     ((member state '("missing" "divergent"))
+      (format "Change %s of plan %s is %s" id plan state)))))
+
+(defun my/plan--record-problem (record data action)
+  "Return why plan RECORD does not allow ACTION for DATA's scope, or nil.
+Signal when the task cannot run at all."
+  (let* ((heading (plist-get data :task))
+         (task (my/plan-loop--check-plan record (plist-get data :plan) heading t))
+         (next (string-trim (or (plist-get record :next_action) ""))))
+    (cond
+     ((not (equal "active" (plist-get record :status)))
+      (format "Plan %s is %s, not active" (plist-get data :plan) (plist-get record :status)))
+     ((seq-some (lambda (sub) (and (not (equal "DONE" (plist-get sub :state)))
+                                   (or (string-prefix-p "Decide" (plist-get sub :title))
+                                       (equal "BLOCKED" (plist-get sub :state)))))
+                (cdr (my/plan--scope-tasks record heading)))
+      (format "Task \"%s\" has an open decision or blocker; ask the user" heading))
+     ((not (equal action "review")) nil)
+     ((not (equal "DONE" (plist-get task :state)))
+      (format "Task \"%s\" is %s, not DONE" heading (plist-get task :state)))
+     ((not (string-equal-ignore-case next my/plan-review-ready))
+      (format "Plan %s's next action is \"%s\", not \"%s\""
+              (plist-get data :plan) next my/plan-review-ready)))))
+
+(defun my/plan--check-chat-limit (owner chat)
+  "Signal when CHAT already started its limit of job runs in OWNER."
+  (let ((count (pichat-job-executor-chat-runs owner chat)))
+    (when (>= count pichat-jobs-max-notified-runs)
+      (user-error "This chat already started %d job runs since the user's last message, the limit (pichat-jobs-max-notified-runs); wait for the user"
+                  count))))
+
+(defun my/plan--step (owner id action)
+  "Check that OWNER's run ID allows chat-driven ACTION now; return the step.
+ACTION is \"review\" for a finished worker or \"restart\" for a review
+with CHANGES.  Signal the reason otherwise.  The step is a plist of
+:run, :chain, :entry, :data, :ids, :chat, :round and :findings."
+  (let* ((store (pichat-job-executor-store owner))
+         (chain (pichat-job-chain store id))
+         (entry (my/plan--chat-entry owner chain))
+         (members (append (plist-get chain :members) nil))
+         (ids (mapcar (lambda (run) (plist-get run :id)) members))
+         (run (car (last members)))
+         (data (my/plan-data run))
+         (role (plist-get (plist-get run :task) :role))
+         (delivery (plist-get entry :delivery))
+         (reserved (gethash id my/plan--reservations))
+         (directory (plist-get (plist-get run :spec) :directory)))
+    (unless (equal id (plist-get run :id))
+      (user-error "Run %s is not the latest run of its chain; inspect %s" id (plist-get run :id)))
+    (when reserved
+      (user-error "Run %s already has a %s next step%s; inspect Jobs" id (plist-get reserved :state)
+                  (if-let* ((reason (plist-get reserved :reason))) (concat " (" reason ")") "")))
+    (pcase (plist-get run :state)
+      ("uncertain" (user-error "Run %s is uncertain; only the user can release it in Jobs" id))
+      ("finished" nil)
+      (state (user-error "Run %s is %s; wait for its notice" id state)))
+    (unless (equal "completed" (plist-get run :result))
+      (user-error "Run %s ended as %s; report it to the user" id (plist-get run :result)))
+    (pcase action
+      ("review"
+       (unless (and (equal role "work")
+                    (equal "deferred" (plist-get run :followup))
+                    (equal "deferred" (plist-get (plist-get run :dispatch) :state)))
+         (user-error "Run %s is no worker waiting for its review" id)))
+      ("restart"
+       (unless (and (equal role "after-run")
+                    (equal "CHANGES" (my/plan-verdict-of run))
+                    (plist-get run :findings))
+         (user-error "Run %s is no review that reported CHANGES with findings" id))
+       (unless (< (plist-get chain :round) my/plan-max-round)
+         (user-error "Review round %d was the last; findings stay open for the user"
+                     (plist-get chain :round))))
+      (_ (user-error "Unknown step %s" action)))
+    (unless (and data (my/plan-valid-history-p members data t))
+      (user-error "Chain of %s is not one uninterrupted review loop; ask the user" id))
+    (unless (and (equal ids (plist-get delivery :finish))
+                 (member (plist-get delivery :state) '("sent" "queued")))
+      (user-error "This chat was not notified of run %s (%s); inspect it and start again with approval"
+                  id (or (pichat-job-executor-chain-delivery-text entry) "no notice")))
+    (when (>= (length members) pichat-jobs-max-chain-runs)
+      (user-error "Chain of %s has %d runs, the limit (pichat-jobs-max-chain-runs)" id (length members)))
+    (my/plan--check-chat-limit owner pichat-tools-calling-session)
+    (let ((problem (or (my/plan--record-problem
+                        (my/plan-loop--helper directory "show" (plist-get data :plan)) data action)
+                       (my/plan--workspace-problem
+                        (my/plan-loop--helper directory "workspace" "show" (plist-get data :plan))
+                        data))))
+      (when problem (user-error "%s" problem)))
+    (list :run run :chain chain :entry entry :data data :ids ids
+          :chat pichat-tools-calling-session
+          :round (plist-get chain :round) :findings (plist-get run :findings))))
+
+(defun my/plan--recheck (owner step)
+  "Recheck STEP's mutable guards in OWNER right before dispatch."
+  (let ((chain (pichat-job-chain (pichat-job-executor-store owner)
+                                 (plist-get (plist-get step :run) :id))))
+    (unless (and (eq (plist-get step :entry) (my/plan--chat-entry owner chain))
+                 (equal (plist-get step :ids)
+                        (mapcar (lambda (run) (plist-get run :id))
+                                (plist-get chain :members)))
+                 (equal (plist-get step :run) (car (last (append (plist-get chain :members) nil)))))
+      (user-error "Chain changed while the step was prepared; inspect it again"))
+    ;; Another request of the same chat may have started runs meanwhile.
+    (my/plan--check-chat-limit owner (plist-get step :chat))))
+
+(defun my/plan--correction-input (step)
+  "Return the run input that sends STEP's findings back to the worker."
+  (let* ((data (plist-get step :data))
+         (number 0)
+         (input (concat (format "plan: %s; scope: %s\nfindings (round %d):\n"
+                                (plist-get data :plan) (plist-get data :task) (plist-get step :round))
+                        (mapconcat (lambda (finding)
+                                     (format "%d. %s" (cl-incf number)
+                                             (replace-regexp-in-string "[\n\r]+" " " finding)))
+                                   (plist-get step :findings) "\n"))))
+    (when (> (length input) pichat-job-input-max-length)
+      (user-error "Findings exceed the run input limit; ask the user"))
+    input))
+
+(defun my/plan-transition (action id reason)
+  "Start chat-driven ACTION after run ID for REASON; return JSON.
+ACTION is \"review\" or \"restart\"; see `my/plan--step'.  One
+successor per predecessor: the reservation is taken before dispatch, and
+a dispatch that fails is never retried."
+  (unless (and (stringp reason) (not (string-blank-p reason)) (<= (length reason) 500))
+    (user-error "Give a short reason"))
+  (let* ((owner (pichat-jobs-executor t))
+         (step (my/plan--step owner id action))
+         (chat pichat-tools-calling-session)
+         (data (plist-get step :data))
+         (dispatching nil)
+         (successor nil))
+    ;; Helper calls can let another request in; take the reservation
+    ;; only if it is still free.
+    (when (gethash id my/plan--reservations)
+      (user-error "Run %s already has a next step; inspect it again" id))
+    (puthash id (list :state "pending") my/plan--reservations)
+    (unwind-protect
+        (condition-case err
+            (progn
+              (my/plan--recheck owner step)
+              (setq successor
+                    (pcase action
+                      ("review"
+                       (setq dispatching t)
+                       (pichat-job-executor-dispatch-deferred owner id))
+                      ("restart"
+                       (let ((first (aref (plist-get (plist-get step :chain) :members) 0)))
+                         (pichat-job-executor-submit-options
+                          owner
+                          (list :job-id (plist-get first :job-id)
+                                :input (my/plan--correction-input step)
+                                :project (plist-get (plist-get first :spec) :project)
+                                :requested-by id :settled t :followup "deferred")
+                          nil
+                          (lambda (resolved)
+                            (let ((new (plist-get (plist-get resolved :task) :data)))
+                              (unless (and (my/plan-same-p data new)
+                                           (equal (plist-get data :task) (plist-get new :task))
+                                           (equal (plist-get data :path) (plist-get new :path))
+                                           (equal (plist-get data :binding) (plist-get new :binding))
+                                           (plist-get new :correction))
+                                (user-error "Plan or workspace changed; inspect the chain")))
+                            (my/plan--recheck owner step)
+                            (setq dispatching t))))))))
+          (error
+           (if dispatching
+               (puthash id (list :state "failed" :reason (error-message-string err))
+                        my/plan--reservations)
+             (remhash id my/plan--reservations))
+           (signal (car err) (cdr err))))
+      (when successor
+        (puthash id (list :state "dispatched" :run successor) my/plan--reservations)
+        (pichat-job-executor-chat-run-started owner chat)))
+    (pichat-tools-json
+     (list :run_id successor :action action :predecessor id :reason reason
+           :plan_id (plist-get data :plan) :scope (plist-get data :task)
+           :round (if (equal action "restart") (1+ (plist-get step :round)) (plist-get step :round))
+           :message "Queued; this chat gets a notice when it settles."))))
+
+(defun my/plan-eligibility (owner chain)
+  "Return (:mode :current_run :eligible_action :blocking_reason) for CHAIN."
+  (let* ((entry (pichat-job-executor-chain-entry owner (plist-get chain :root)))
+         (run (car (last (append (plist-get chain :members) nil))))
+         (action (if (equal "after-run" (plist-get (plist-get run :task) :role)) "restart" "review"))
+         (reason (if (and (equal action "restart") (not (equal "CHANGES" (my/plan-verdict-of run))))
+                     (format "Review %s reported %s; nothing to start" (plist-get run :id)
+                             (or (my/plan-verdict-of run) "no verdict"))
+                   (condition-case err
+                       (progn (my/plan--step owner (plist-get run :id) action) nil)
+                     (user-error (error-message-string err))))))
+    (list :mode (or (plist-get entry :plan-mode) "unattended")
+          :current_run (plist-get run :id)
+          :eligible_action (if reason :null action)
+          :blocking_reason (or reason :null))))
 
 (with-eval-after-load 'pichat-jobs
   (add-hook 'pichat-jobs-chain-report-functions #'my/plan-report))
@@ -249,32 +565,66 @@ Allow a pending final step but never infer a verdict from a restart."
        :parameters (:type "object" :additionalProperties :json-false
                     :properties (:worker_run_id (:type "string") :plan_id (:type "string")
                                  :scope (:type "string") :round (:type "integer")
-                                 :verdict (:type "string" :enum ["ACCEPT" "CHANGES" "STOP"]))
+                                 :verdict (:type "string" :enum ["ACCEPT" "CHANGES" "STOP"])
+                                 :findings (:type "array" :items (:type "string")
+                                            :description "Numbered findings, only with CHANGES."))
                     :required ["worker_run_id" "plan_id" "scope" "round" "verdict"]))
     (require 'pichat-jobs)
     (my/plan-verdict params))
   (pichat-define-tool pichat_plan_start
       (:group "Plans" :mutating once :description "Ask to start a plan task, optionally continuing after ACCEPT."
        :approval-summary (lambda (params)
-                           (concat (if (eq t (plist-get params :automatic))
+                           (concat (if (equal "chat" (plist-get params :mode))
+                                       "Chat starts review and corrections · " "")
+                                   (if (eq t (plist-get params :automatic))
                                        "Continue after each ACCEPT · " "One task only · ")
                                    (pichat-job-tools-run-now-summary
                                     (list :job_id (plist-get params :job_id)
                                           :input (plist-get params :input)))))
        :parameters (:type "object" :additionalProperties :json-false
-                    :properties (:job_id (:type "string") :input (:type "string") :automatic (:type "boolean"))
+                    :properties (:job_id (:type "string") :input (:type "string") :automatic (:type "boolean")
+                                 :mode (:type "string" :enum ["unattended" "chat"]))
                     :required ["job_id" "input" "automatic"]))
     (require 'pichat-jobs)
-    (pichat-tools-check-params params '(:job_id :input :automatic) '(:job_id :input :automatic))
+    (pichat-tools-check-params params '(:job_id :input :automatic :mode) '(:job_id :input :automatic))
+    (unless (member (plist-get params :mode) '(nil "unattended" "chat"))
+      (user-error "Choose mode unattended or chat"))
     (my/plan-submit (pichat-jobs-executor t) (plist-get params :job_id) (plist-get params :input)
-                    (eq t (pichat-tools-boolean-param params :automatic))))
+                    (eq t (pichat-tools-boolean-param params :automatic)) nil
+                    (plist-get params :mode)))
   (pichat-define-tool pichat_plan_chain
       (:group "Plans" :description "Inspect the whole plan chain of a run, including continuation and verdict."
        :parameters (:type "object" :properties (:run_id (:type "string")) :required ["run_id"]))
     (require 'pichat-jobs)
-    (let ((owner (pichat-jobs-executor t)))
-      (pichat-tools-json (my/plan-status owner (pichat-job-chain (pichat-job-executor-store owner)
-                                                                 (plist-get params :run_id))))))
+    (let* ((owner (pichat-jobs-executor t))
+           (chain (pichat-job-chain (pichat-job-executor-store owner) (plist-get params :run_id))))
+      (pichat-tools-json (append (my/plan-status owner chain) (my/plan-eligibility owner chain)))))
+  (pichat-define-tool pichat_plan_start_review
+      (:group "Plans" :mutating t
+       :description "In a chat-driven plan chain, start the review of a finished worker run after checking its records."
+       :approval-summary (lambda (params)
+                           (format "Start review of worker run %s · %s"
+                                   (plist-get params :worker_run_id) (plist-get params :reason)))
+       :parameters (:type "object" :additionalProperties :json-false
+                    :properties (:worker_run_id (:type "string") :reason (:type "string"))
+                    :required ["worker_run_id" "reason"]))
+    (require 'pichat-jobs)
+    (pichat-tools-check-params params '(:worker_run_id :reason) '(:worker_run_id :reason))
+    (my/plan-transition "review" (pichat-tools-id-param params :worker_run_id "a job run ID")
+                        (plist-get params :reason)))
+  (pichat-define-tool pichat_plan_restart
+      (:group "Plans" :mutating t
+       :description "In a chat-driven plan chain, send a review's recorded findings back to its worker."
+       :approval-summary (lambda (params)
+                           (format "Restart worker with findings of review %s · %s"
+                                   (plist-get params :reviewer_run_id) (plist-get params :reason)))
+       :parameters (:type "object" :additionalProperties :json-false
+                    :properties (:reviewer_run_id (:type "string") :reason (:type "string"))
+                    :required ["reviewer_run_id" "reason"]))
+    (require 'pichat-jobs)
+    (pichat-tools-check-params params '(:reviewer_run_id :reason) '(:reviewer_run_id :reason))
+    (my/plan-transition "restart" (pichat-tools-id-param params :reviewer_run_id "a job run ID")
+                        (plist-get params :reason)))
   (pichat-define-tool pichat_plan_continue
       (:group "Plans" :mutating t :description "Stop after this task or advance an approved chain after ACCEPT."
        :parameters (:type "object" :additionalProperties :json-false

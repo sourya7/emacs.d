@@ -43,6 +43,10 @@
   "Maximum characters of a job run's task label.")
 (defconst pichat-job-concurrency-values '("job" "workspace" "parallel")
   "Settings of which runs may overlap; see `pichat-job-concurrency'.")
+(defconst pichat-job-findings-max-count 20
+  "Maximum findings a reviewer may report with a CHANGES verdict.")
+(defconst pichat-job-finding-max-length 2000
+  "Maximum characters of one reported finding.")
 
 (defun pichat-job--fail (format-string &rest arguments)
   "Signal a job error using FORMAT-STRING and ARGUMENTS."
@@ -345,11 +349,21 @@ Include filesystem identity so a replacement checkout cannot inherit work."
                  (not (plist-get run :dispatch))
                  (not (plist-get (plist-get run :spec) :after-job-id)))
       (pichat-job--fail "Follow-up context requires lifecycle provenance")))
+  ;; Added without a version bump: a deferred follow-up waits for an
+  ;; explicit `pichat-job-dispatch-deferred' instead of starting at the stop.
+  (when (plist-member run :followup)
+    (unless (and (equal (plist-get run :followup) "deferred")
+                 (plist-get run :after-job)
+                 (not (plist-get run :event)))
+      (pichat-job--fail "Invalid deferred follow-up in run %s" (plist-get run :id))))
   (when-let* ((dispatch (plist-get run :dispatch)))
-    (unless (and (member (plist-get dispatch :state) '("queued" "not-dispatched" "interrupted"))
-                 (if (equal (plist-get dispatch :state) "queued")
-                     (pichat-job--text-p (plist-get dispatch :run-id))
-                   (pichat-job--text-p (plist-get dispatch :reason))))
+    (unless (and (member (plist-get dispatch :state)
+                         '("queued" "not-dispatched" "interrupted" "deferred"))
+                 (pcase (plist-get dispatch :state)
+                   ("queued" (pichat-job--text-p (plist-get dispatch :run-id)))
+                   ("deferred" (and (equal (plist-get run :followup) "deferred")
+                                   (not (plist-get dispatch :run-id))))
+                   (_ (pichat-job--text-p (plist-get dispatch :reason)))))
       (pichat-job--fail "Invalid follow-up dispatch disposition")))
   (when (equal (plist-get (plist-get run :trigger) :kind) "lifecycle")
     (let ((trigger (plist-get run :trigger)) (event (plist-get run :event)))
@@ -503,6 +517,10 @@ Include filesystem identity so a replacement checkout cannot inherit work."
                          (plist-get (plist-get record :trigger) :origin-run)
                          (member (plist-get record :verdict) '("ACCEPT" "CHANGES" "STOP")))
               (pichat-job--fail "Invalid task verdict")))
+          (when (plist-member record :findings)
+            (unless (and (equal "CHANGES" (plist-get record :verdict))
+                         (pichat-job--findings-p (plist-get record :findings)))
+              (pichat-job--fail "Invalid review findings")))
           (let ((workspace (plist-get record :workspace))
                 (per-workspace (member (pichat-job-run-concurrency record)
                                        '("workspace" "task"))))
@@ -1231,13 +1249,23 @@ A saved job with a task adapter never runs without its task."
           (and job (pichat-job-task-adapter job "work")))
       (pichat-job--fail "This job works on a task; check the task again and start it from Jobs or a job tool")))))
 
-(defun pichat-job--duplicate (data task requested-by)
+(defun pichat-job--deferred-p (data review)
+  "Return non-nil if REVIEW's origin run in DATA defers its follow-up.
+Such a chain is driven by its starting chat: see `pichat-job-dispatch-deferred'."
+  (when-let* ((origin (plist-get (plist-get review :event) :run-id)))
+    (equal "deferred" (plist-get (pichat-job--find data :runs origin) :followup))))
+
+(defun pichat-job--duplicate (data task requested-by &optional settled)
   "Signal `pichat-job-duplicate' if TASK already has an unfinished run in DATA.
 TASK is a new work run's task.  An after-run run on the task (for
 example a review) that asks for corrections as REQUESTED-BY is no
 duplicate, unless another work run on the task is already queued or
 active.  The error data are the message and the ID of
 the matching run, its newest unfinished work run if any.
+A running review requests corrections itself.  With SETTLED, the
+request comes for a finished review that reported CHANGES with findings
+for a deferred origin (see `pichat-job--deferred-p'); that review gets
+at most one correction, and only this way.
 Return the requesting review for a correction, nil for fresh work."
   (let* ((matches (seq-filter
                    (lambda (run)
@@ -1255,8 +1283,26 @@ Return the requesting review for a correction, nil for fresh work."
                                 (and (equal (plist-get (plist-get run :task) :role) "work")
                                      (not (equal (plist-get run :state) "uncertain"))))
                               matches)))
-    (when (and review (not (member (plist-get review :state) '("starting" "running"))))
-      (pichat-job--fail "Only a running review can request corrections"))
+    (when (and settled (not review))
+      (pichat-job--fail "Only a review of this task can request corrections"))
+    (cond
+     ((not review))
+     (settled
+      (unless (and (pichat-job--deferred-p data review)
+                   (equal "finished" (plist-get review :state))
+                   (equal "completed" (plist-get review :result))
+                   (equal "CHANGES" (plist-get review :verdict))
+                   (pichat-job--findings-p (plist-get review :findings)))
+        (pichat-job--fail "Only a finished review with CHANGES and findings of a chat-driven chain can request corrections later"))
+      (when (seq-some (lambda (run)
+                        (equal (plist-get review :id)
+                               (plist-get (plist-get run :trigger) :requested-by)))
+                      (plist-get data :runs))
+        (pichat-job--fail "Review %s already requested its correction" (plist-get review :id))))
+     ((pichat-job--deferred-p data review)
+      (pichat-job--fail "Corrections of this run chain are started from its chat, not by its review"))
+     ((not (member (plist-get review :state) '("starting" "running")))
+      (pichat-job--fail "Only a running review can request corrections")))
     (when (and matches (not (and review (null pending))))
       (let ((run (car (last (or (seq-filter (lambda (run)
                                               (equal (plist-get (plist-get run :task) :role)
@@ -1270,9 +1316,10 @@ Return the requesting review for a correction, nil for fresh work."
                       (plist-get run :id)))))
     review))
 
-(defun pichat-job-resolve-task (store job input origin requested-by)
+(defun pichat-job-resolve-task (store job input origin requested-by &optional settled)
   "Resolve JOB's INPUT against STORE before preparing a workspace.
-ORIGIN is a run being retried and REQUESTED-BY a requesting run ID."
+ORIGIN is a run being retried and REQUESTED-BY a requesting run ID.
+SETTLED is as for `pichat-job--duplicate'."
   (let* ((adapter (pichat-job-task-adapter job "work"))
          (lookup
           (lambda (key)
@@ -1282,7 +1329,8 @@ ORIGIN is a run being retried and REQUESTED-BY a requesting run ID."
                                    (equal key (plist-get (plist-get origin :task) :key)))))
                 (pichat-job--fail "Retry the original task or start a new run"))
               (or (pichat-job--copy
-                   (pichat-job--duplicate (pichat-job-store-data store) task requested-by))
+                   (pichat-job--duplicate (pichat-job-store-data store) task requested-by
+                                          settled))
                   origin)))))
     (pichat-job-task-resolve job input lookup)))
 
@@ -1356,8 +1404,12 @@ its verified workspace as :workspace.
 task adapter (see `pichat-job-task-define'): the run records it and
 reserves its workspace.  Another unfinished run on the same task makes
 this signal `pichat-job-duplicate' with that run's ID, unless a review
-of the task asks for corrections (see `pichat-job--duplicate').  An
+of the task asks for corrections (see `pichat-job--duplicate'; :settled
+non-nil for a finished review's request).  An
 after-run job continues its origin's task when the adapter names it.
+:followup \"deferred\" keeps a run's after-run job from starting at its
+stop; `pichat-job-dispatch-deferred' starts it later.  Repeat and
+Continue work keep the earlier run's setting.
 Legacy manual submission delegates here; lifecycle dispatch uses the same data
 constructor inside its originating transition's atomic transaction."
   (when (or (plist-get options :destination) (plist-get options :scheduled))
@@ -1378,6 +1430,8 @@ constructor inside its originating transition's atomic transaction."
          (repeat-of (plist-get options :repeat-of))
          (continue-of (plist-get options :continue-of))
          (requested-by (plist-get options :requested-by))
+         (settled (plist-get options :settled))
+         (followup (plist-get options :followup))
          (guidance (plist-get options :guidance))
          (capture (plist-get options :capture))
          (event (plist-get options :event))
@@ -1408,6 +1462,10 @@ constructor inside its originating transition's atomic transaction."
                    (not (or repeat-of continue-of event (plist-get options :schedule-trigger)))
                    (pichat-job--find data :runs requested-by))
         (pichat-job--fail "Only a saved-job run can be requested by another job run")))
+    (when (and settled (not requested-by))
+      (pichat-job--fail "Only a correction request can come from a finished review"))
+    (unless (member followup '(nil "deferred"))
+      (pichat-job--fail "Unknown follow-up setting"))
     (when (or repeat-of continue-of)
       (when job-id (pichat-job--fail "Choose a saved job or historical attempt"))
       (setq origin (pichat-job--find data :runs (or repeat-of continue-of)))
@@ -1416,8 +1474,10 @@ constructor inside its originating transition's atomic transaction."
           (pichat-job--fail "Existing-conversation attempts require fresh chat authorization"))
         (unless (equal (plist-get origin :state) "finished")
           (pichat-job--fail "Previous run must stop and uncertainty must be resolved first"))
+        (when followup (pichat-job--fail "Repeat and Continue work keep the follow-up setting"))
         (setq job-id (plist-get origin :job-id)
               spec (or spec original)
+              followup (plist-get origin :followup)
               inherited (plist-get origin :event)
               label (or label (plist-get origin :label)))
         (when-let* ((project (plist-get original :project)))
@@ -1460,13 +1520,15 @@ constructor inside its originating transition's atomic transaction."
       (unless (equal binding (plist-get (plist-get parent :spec) :project))
         (pichat-job--fail "The originating run belongs to another project")))
     (setq task (pichat-job--task-of data options job-id spec origin event))
+    (when (and settled (not (equal "work" (plist-get (car task) :role))))
+      (pichat-job--fail "Only work on a task can be requested by a finished review"))
     (when task
       (setq workspace (nth 1 task) label (or label (nth 2 task)))
       (when (plist-get options :directory)
         (pichat-job--fail "A run on a task works in the task's workspace; it cannot choose another"))
       ;; Atomic with the commit: two requests for one task never both queue.
       (when (equal (plist-get (car task) :role) "work")
-        (let ((review (pichat-job--duplicate data (car task) requested-by)))
+        (let ((review (pichat-job--duplicate data (car task) requested-by settled)))
           (when-let* ((previous (or review origin)))
             (unless (and (equal workspace (plist-get previous :workspace))
                          (equal (plist-get (car task) :key)
@@ -1549,6 +1611,10 @@ constructor inside its originating transition's atomic transaction."
                                         (pichat-job-project (plist-get spec :directory)))))))
           (setf (plist-get run :after-job)
                 (list :job-id id :spec (pichat-job-followup-spec (plist-get handler :spec))))))
+      (when followup
+        (unless (plist-get run :after-job)
+          (pichat-job--fail "Only a run with an after-run job can defer it"))
+        (setf (plist-get run :followup) followup))
       (when continue-of
         (unless (or (null guidance) (stringp guidance))
           (pichat-job--fail "Additional instructions must be text"))
@@ -1693,10 +1759,22 @@ Members are detached copies."
        (equal (plist-get run :result) "completed")
        (plist-get run :verdict)))
 
-(defun pichat-job-report-verdict (store id origin round verdict)
+(defun pichat-job--findings-p (findings)
+  "Return non-nil if FINDINGS is a bounded, nonempty vector of texts."
+  (and (vectorp findings) (< 0 (length findings) (1+ pichat-job-findings-max-count))
+       (seq-every-p (lambda (finding)
+                      (and (pichat-job--text-p finding)
+                           (<= (length finding) pichat-job-finding-max-length)))
+                    findings)))
+
+(defun pichat-job-report-verdict (store id origin round verdict &optional findings)
   "Record VERDICT once for running task reviewer ID in STORE.
 ORIGIN and ROUND must identify its direct work run.  The caller must
-check the reporting runtime and the adapter's task identity."
+check the reporting runtime and the adapter's task identity.
+FINDINGS, a vector of texts, go only with CHANGES.  A review of a
+run that defers its follow-up (a chat-driven chain) reports CHANGES with
+FINDINGS and without requesting the correction itself; otherwise CHANGES
+needs the one correction the review requested."
   (let* ((data (pichat-job--copy (pichat-job-store-data store)))
          (run (pichat-job--find data :runs id))
          (work (pichat-job--find data :runs origin))
@@ -1722,15 +1800,21 @@ check the reporting runtime and the adapter's task identity."
                  (equal origin (plist-get (plist-get run :event) :run-id))
                  (eql round (plist-get chain :round))
                  (eql round (plist-get (plist-get run :event) :round))
+                 (or (null findings)
+                     (and (equal verdict "CHANGES") (pichat-job--findings-p findings)))
                  (pcase verdict
                    ("STOP" t)
                    ("ACCEPT" (not requests))
-                   ("CHANGES" (and (= 1 (length requests))
-                                   (equal "queued" (plist-get (car requests) :state))
-                                   (equal (plist-get task :key)
-                                          (plist-get (plist-get (car requests) :task) :key))))))
+                   ("CHANGES"
+                    (if (equal "deferred" (plist-get work :followup))
+                        (and (not requests) findings)
+                      (and (= 1 (length requests))
+                           (equal "queued" (plist-get (car requests) :state))
+                           (equal (plist-get task :key)
+                                  (plist-get (plist-get (car requests) :task) :key)))))))
       (pichat-job--fail "Verdict does not match an unreported review and its requests"))
     (pichat-job--stamp run :verdict verdict)
+    (when findings (pichat-job--stamp run :findings (pichat-job--copy findings)))
     (pichat-job--commit store data)))
 
 (defun pichat-job-chain-delete (store id expected)
@@ -1758,9 +1842,48 @@ references stay consistent.  Evidence and saved session files are retained."
     (pichat-job--commit store data)
     ids))
 
+(defun pichat-job-dispatch-deferred (store id &optional queue-limit)
+  "Queue the deferred after-run job of finished run ID in STORE; return its ID.
+The successor is built from the captured after-run job and the stop
+envelope recorded at ID's stop, as automatic dispatch would, and
+linked in the same transaction, so a run is dispatched at most once.
+Only a completed work run that deferred its follow-up qualifies; an
+uncertain run keeps its reservation and Repeat or Continue work is
+refused.  QUEUE-LIMIT caps the queue.  Nothing is retried."
+  (let* ((data (pichat-job--copy (pichat-job-store-data store)))
+         (run (pichat-job--find data :runs id))
+         (trigger (plist-get run :trigger))
+         (snapshot (plist-get run :after-job))
+         (limit (or queue-limit 20)))
+    (unless (and (equal "deferred" (plist-get run :followup))
+                 (equal "deferred" (plist-get (plist-get run :dispatch) :state)))
+      (pichat-job--fail "Run %s has no follow-up waiting to be dispatched" id))
+    (unless (and (equal "finished" (plist-get run :state))
+                 (equal "completed" (plist-get run :result)))
+      (pichat-job--fail "Run %s did not complete; inspect it instead" id))
+    (unless (and (equal "manual" (plist-get trigger :kind))
+                 (not (plist-get trigger :repeat-of))
+                 (not (plist-get trigger :continue-of))
+                 (equal "work" (plist-get (plist-get run :task) :role)))
+      (pichat-job--fail "Only an original work run can dispatch its follow-up later"))
+    (when (>= (seq-count (lambda (item) (equal (plist-get item :state) "queued"))
+                         (plist-get data :runs))
+              limit)
+      (pichat-job--fail "Job queue is full"))
+    (let ((successor (pichat-job--enqueue-data
+                      store data (list :spec (plist-get snapshot :spec)
+                                       :job-id (plist-get snapshot :job-id)
+                                       :event (plist-get run :stop-event)
+                                       :queue-limit limit))))
+      (pichat-job--stamp run :dispatch (list :state "queued" :run-id successor))
+      (pichat-job--commit store data)
+      successor)))
+
 (defun pichat-job--observe-stop (store data run queue-limit)
   "Record RUN's first stop and any after-run dispatch together in DATA.
 DATA is the pending transaction in STORE.  QUEUE-LIMIT caps dispatch.
+A run that defers its follow-up records the stop envelope and waits
+for `pichat-job-dispatch-deferred'.
 Later resolution of an uncertain job run does not count as another stop."
   (when (and (or (plist-get run :after-job)
                  (plist-get (plist-get run :spec) :after-job-id))
@@ -1775,6 +1898,8 @@ Later resolution of an uncertain job run does not count as another stop."
                                (plist-get data :runs)) limit))
            (dispatch
             (cond
+             ((equal "deferred" (plist-get run :followup))
+              (list :state "deferred"))
              ((not snapshot)
               (list :state "not-dispatched" :reason "Captured after-run job unavailable"))
              (full (list :state "not-dispatched" :reason "Job queue is full"))

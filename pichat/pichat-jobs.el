@@ -2341,6 +2341,10 @@ Actions' Navigate group opens the after-run run."
                     (run (pichat-jobs--status owner run))
                     ((equal (plist-get dispatch :state) "not-dispatched")
                      (concat "Not dispatched — " (plist-get dispatch :reason)))
+                    ((equal (plist-get dispatch :state) "deferred")
+                     "Not started — waits for its starting chat")
+                    ((equal (plist-get record :followup) "deferred")
+                     "Started only from its starting chat, after this run stops")
                     (t "Waiting for this run to stop"))))))
 
 (defun pichat-jobs--run-link (owner id &optional text)

@@ -383,10 +383,12 @@ Every check runs before the first store change, so an error changes nothing."
           (user-error "Start this job from a local project chat"))
         (pichat-job-project root)))))
 
-(defun pichat-job-tools-run-now (params &optional guard remember)
+(defun pichat-job-tools-run-now (params &optional guard remember followup)
   "Start the saved job in PARAMS as in Jobs and return JSON.
 GUARD checks resolved options just before enqueue.  REMEMBER receives
-the starting chat's chain entry after commit, before launch.
+the starting chat's chain entry after commit, before launch.  FOLLOWUP
+\"deferred\" keeps the run's after-run job from starting at its stop
+(see `pichat-job-dispatch-deferred'); only a chat may ask for that.
 Timing is unchanged.  As in Jobs, a job with the default concurrency has at
 most one unfinished run, so such a job run can never start its own saved
 job; see `pichat-job-conflicting-run'.  The run uses the job's own
@@ -429,13 +431,16 @@ unfinished run, nothing starts and the result names that run with
                                   pichat-jobs-max-notified-runs))
                 (user-error "This chat already started %d job runs since the user's last message, the limit (pichat-jobs-max-notified-runs); stop, report to the user and wait for their reply"
                             (pichat-job-executor-chat-runs owner chat))))
+           (_ (when (and followup (not chat))
+                (user-error "Only a chat can defer a run's after-run job")))
            (duplicate nil)
            (run-id (condition-case err
                        (pichat-job-executor-submit-options
                         owner (append (list :job-id id :input input :label label)
                                       (when-let* ((project (pichat-job-tools--project owner job)))
                                         (list :project project))
-                                      (when caller (list :requested-by caller)))
+                                      (when caller (list :requested-by caller))
+                                      (when followup (list :followup followup)))
                         ;; A chat caller starts a new chain: remember the chat
                         ;; before anything can finish the run.
                         (when chat
@@ -1067,15 +1072,26 @@ non-nil when the state was settled synchronously."
   "Send a chain finish notification to the chat that started CHAIN.
 EXECUTOR owns the run chain and ENTRY records the delivery outcome.
 Pi queues the notice as a follow-up message if the chat is busy.
-A failed delivery is recorded, not retried."
+A failed delivery is recorded, not retried.  ENTRY's :notice, when set
+by whoever remembered the chain, is a function of the store and CHAIN
+that returns the message instead of `pichat-job-tools-chain-notice';
+its text is cut to `pichat-job-tools-notice-limit'."
   (when-let* ((previous (plist-get entry :delivery)))
     (pichat-job-tools--chain-unwait previous))
   (let ((delivery (list :state "sending" :reason nil :finish (plist-get entry :finished)
-                        :handlers nil)))
+                        :handlers nil))
+        (store (pichat-job-executor-store executor)))
     (setf (plist-get entry :delivery) delivery)
-    (pichat-job-tools--chain-send
-     executor entry delivery
-     (pichat-job-tools-chain-notice (pichat-job-executor-store executor) chain))))
+    (condition-case err
+        (pichat-job-tools--chain-send
+         executor entry delivery
+         (if-let* ((notice (plist-get entry :notice)))
+             (pichat-tools-truncate (funcall notice store chain) pichat-job-tools-notice-limit)
+           (pichat-job-tools-chain-notice store chain)))
+      (error (pichat-job-tools--chain-settle
+              executor entry delivery "not-notified"
+              (concat "Could not prepare the message: "
+                      (pichat-tools-display-text (error-message-string err) 160)))))))
 
 (defun pichat-job-tools--deliver-chain-finishes ()
   "Deliver chain finishes from now on, as the first chat-started chain needs.

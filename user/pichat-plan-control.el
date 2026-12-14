@@ -5,12 +5,14 @@
 ;; on the executor's starting-chat entry, never in a prompt or on disk.
 ;; A successful advance consumes it and hands it to the next chain.
 ;;
-;; A start chooses its mode.  Unattended chains keep the job's after-run
-;; chain: the review starts at the worker's stop and restarts the worker
-;; itself.  Chat-driven chains (behind `my/plan-chat-mode-enabled') defer
-;; the review: the starting chat gets one bounded notice per settled run
-;; and starts the review or the correction with `pichat_plan_start_review'
-;; and `pichat_plan_restart'.  Both check recorded facts (Jobs records,
+;; A start chooses its mode, and each mode has its own job pair (see
+;; `my/plan-loop-pairs').  Unattended chains (plan-worker) keep the job's
+;; after-run chain: the review starts at the worker's stop and restarts the
+;; worker itself.  Chat-driven chains (plan-worker-chat, behind
+;; `my/plan-chat-mode-enabled') defer the review: the starting chat gets
+;; one bounded notice per settled run and starts the review or the
+;; correction with `pichat_plan_start_review' and `pichat_plan_restart'.
+;; Both check recorded facts (Jobs records,
 ;; the plans helper and the workspace binding), never the reply's words,
 ;; and dispatch at most once per predecessor.  Each such step writes one
 ;; History line to the plan before its dispatch, which the chat-mode
@@ -21,6 +23,7 @@
 (require 'cl-lib)
 (require 'seq)
 (defvar my/plan-loop-advance)
+(defvar my/plan-loop-mode)
 (defvar my/plan-chat-mode-enabled)
 (defvar pichat-tools-calling-session)
 (defvar pichat-jobs-max-chain-runs)
@@ -32,6 +35,8 @@
   (when (bound-and-true-p byte-compile-current-file)
     (require 'pichat-job-tools)
     (require 'pichat-jobs)))
+
+(declare-function my/plan-loop-job-mode "pichat-plan-loop" (job))
 
 (defun my/plan-data (run)
   "Return RUN's plan-loop task data, if any."
@@ -172,14 +177,17 @@ its correction, as in a chat-driven chain."
 (defun my/plan-submit (owner job input auto &optional guard mode)
   "Start JOB with INPUT in OWNER, granting AUTO only after GUARD.
 MODE \"chat\" defers the review to the starting chat; see
-`my/plan-chat-mode-enabled'."
-  (let ((chat pichat-tools-calling-session))
+`my/plan-chat-mode-enabled'.  Without MODE, use JOB's own mode.  The
+adapter refuses a worker of the other mode (see `my/plan-loop-validate')."
+  (let* ((chat pichat-tools-calling-session)
+         (record (pichat-job-record (pichat-job-executor-store owner) 'jobs job))
+         (mode (or mode (my/plan-loop-job-mode record) "unattended"))
+         (my/plan-loop-mode mode))
     (unless (and chat (not (pichat-job-executor-session-run owner chat))
-                 (equal "plan-loop" (pichat-job-task-adapter
-                                     (pichat-job-record (pichat-job-executor-store owner) 'jobs job) "work")))
+                 (equal "plan-loop" (pichat-job-task-adapter record "work")))
       (user-error "Start a plan worker from a chat"))
     (when (and (equal mode "chat") (not my/plan-chat-mode-enabled))
-      (user-error "Chat-driven plan chains are not enabled; start it unattended"))
+      (user-error "Chat-driven plan chains are not enabled; start plan-worker unattended"))
     (pichat-job-tools-run-now
      (list :job_id job :input input)
      (lambda (options)
@@ -271,11 +279,12 @@ MODE \"chat\" defers the review to the starting chat; see
 
 ;;; Chat-driven steps
 
-(defvar my/plan-chat-mode-enabled nil
+(defvar my/plan-chat-mode-enabled t
   "Non-nil lets `pichat_plan_start' start a chat-driven plan chain.
-Such a chain needs a reviewer job that reports CHANGES with findings
-and never restarts its worker; an unattended reviewer is refused
-both and stops the chain.")
+Such a chain runs the global plan-worker-chat job, whose reviewer
+plan-reviewer-chat reports CHANGES with findings and never restarts
+its worker.  Changing it affects new starts only: started chains keep
+their mode, also when they advance to the next task.")
 
 (defconst my/plan-review-ready "review by plan-loop reviewer"
   "Next action a worker records when its scope is ready for review.")
@@ -548,7 +557,8 @@ step is never recorded twice."
                        (setq dispatching t)
                        (pichat-job-executor-dispatch-deferred owner id))
                       ("restart"
-                       (let ((first (aref (plist-get (plist-get step :chain) :members) 0)))
+                       (let ((first (aref (plist-get (plist-get step :chain) :members) 0))
+                             (my/plan-loop-mode "chat"))
                          (pichat-job-executor-submit-options
                           owner
                           (list :job-id (plist-get first :job-id)
@@ -598,6 +608,15 @@ step is never recorded twice."
           :eligible_action (if reason :null action)
           :blocking_reason (or reason :null))))
 
+(defun my/plan--start-mode (params)
+  "Return the mode a `pichat_plan_start' call with PARAMS asks for."
+  (or (plist-get params :mode)
+      (ignore-errors
+        (my/plan-loop-job-mode
+         (pichat-job-record (pichat-job-executor-store (pichat-jobs-executor t)) 'jobs
+                            (plist-get params :job_id))))
+      "unattended"))
+
 (with-eval-after-load 'pichat-jobs
   (add-hook 'pichat-jobs-chain-report-functions #'my/plan-report))
 
@@ -616,8 +635,9 @@ step is never recorded twice."
   (pichat-define-tool pichat_plan_start
       (:group "Plans" :mutating once :description "Ask to start a plan task, optionally continuing after ACCEPT."
        :approval-summary (lambda (params)
-                           (concat (if (equal "chat" (plist-get params :mode))
-                                       "Chat starts review and corrections, one History line each · " "")
+                           (concat (if (equal "chat" (my/plan--start-mode params))
+                                       "Chat starts review and corrections, one History line each · "
+                                     "Unattended review · ")
                                    (if (eq t (plist-get params :automatic))
                                        "Continue after each ACCEPT · " "One task only · ")
                                    (pichat-job-tools-run-now-summary
@@ -625,7 +645,8 @@ step is never recorded twice."
                                           :input (plist-get params :input)))))
        :parameters (:type "object" :additionalProperties :json-false
                     :properties (:job_id (:type "string") :input (:type "string") :automatic (:type "boolean")
-                                 :mode (:type "string" :enum ["unattended" "chat"]))
+                                 :mode (:type "string" :enum ["unattended" "chat"]
+                                        :description "Defaults to the job's mode: chat for plan-worker-chat."))
                     :required ["job_id" "input" "automatic"]))
     (require 'pichat-jobs)
     (pichat-tools-check-params params '(:job_id :input :automatic :mode) '(:job_id :input :automatic))

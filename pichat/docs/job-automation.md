@@ -247,15 +247,59 @@ workspace links, the reviewer run and whether the next task is automatic.
   answer and plan, then request a fresh start if appropriate. Jobs does not
   replay a missed notification or restore permission after restart.
 
-Only the reviewer run started by the worker's stop can report a verdict
-for that worker. **Repeat** and **Continue work** keep the envelope but
-create a different run. Neither can replace a missing verdict. If the
-review failed, inspect the worker's changes and the plan first. Fix the
-cause of the failure, then request a fresh worker run for the same task
-if it is still appropriate. The new worker can change files again. Its
-stop starts a new reviewer; it does not repair the earlier chain.
+### Chat-driven or unattended review
 
-Import the global `plan-reviewer` before `plan-worker`. Use current
+The `plan-orchestrator` configuration starts each task in one of two modes.
+Each mode has its own pair of global job files:
+
+- **Chat** (`plan-worker-chat` with `plan-reviewer-chat`), the default while
+  `my/plan-chat-mode-enabled` is non-nil. The worker's stop starts nothing.
+  The starting chat gets one notice per settled run and decides the next
+  step itself. It starts the review with `pichat_plan_start_review` only when
+  the worker's answer, the plan record and the workspace agree that the task
+  is done and ready for review; the first word of the answer does not
+  matter. After a review that reports **CHANGES** with numbered findings,
+  `pichat_plan_restart` sends those findings back to the worker, up to the
+  last round. When the answer and the record disagree, or a finding needs a
+  decision, the chat asks you instead.
+- **Unattended** (`plan-worker` with `plan-reviewer`). The reviewer starts
+  at the worker's stop, requires the worker's `scope-done` and requests
+  corrections itself. Ask the orchestrator for an unattended run, or run
+  `plan-worker` from Jobs.
+
+The `pichat_plan_start` approval names the mode. In chat mode it covers the
+review and the corrections of that one task. PiChat records each of those
+steps as one History line in the plan, with the chat's reason. Acceptance
+stays yours: an **ACCEPT** advances only as described above, and an advanced
+chain keeps its mode. Changing `my/plan-chat-mode-enabled` affects new
+starts only.
+
+PiChat refuses a worker in the other mode, and a worker whose after-run job
+is not its own reviewer, naming the job files to reimport. A chat worker
+therefore does not run from Jobs, Repeat or Continue work.
+
+Run notices are data, like chain finish notifications. A missed notice
+(**Not notified**), a closed or restarted chat, a cancelled, failed or
+uncertain run, or a refused step ends the chat-driven steps for that task.
+Nothing is replayed or retried, and the chat does not switch to unattended.
+`pichat_plan_chain` reports the blocking reason. Inspect the chain, the
+worker's change and the plan. To run the task again, reopen it in the plan
+and ask for a fresh run.
+
+### Verdicts and evidence
+
+Only the reviewer run started by the worker's stop, or in chat mode by
+`pichat_plan_start_review`, can report a verdict for that worker.
+**Repeat** and **Continue work** keep the envelope but create a different
+run. Neither can replace a missing verdict. If the review failed, inspect
+the worker's changes and the plan first. Fix the cause of the failure, then
+request a fresh worker run for the same task if it is still appropriate.
+The new worker can change files again. It gets a new review; it does not
+repair the earlier chain.
+
+Import each global reviewer before its worker: `plan-reviewer` and
+`plan-reviewer-chat`, then `plan-worker` and `plan-worker-chat`. The
+plan-loop skill's `references/install.md` lists what to check. Use current
 settings when reimporting after a preset change. For unattended reviews
 and advances, check the approval rules for the verdict, correction and
 continuation tools first.

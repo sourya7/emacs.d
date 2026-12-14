@@ -201,7 +201,12 @@ only; the ones meant for other packages are listed in
     task's workspace for its run chain: its after-run step and the
     corrections that step requests go before other waiting runs, and a
     second request for an unfinished task is refused with that task's run
-    in the same transaction that would have queued it.
+    in the same transaction that would have queued it. A run started from
+    a chat may defer its after-run job: its stop records the envelope and
+    queues nothing, and `pichat-job-dispatch-deferred` queues the captured
+    job at most once, in one transaction. Jobs decides only whether a run
+    may be dispatched; when to dispatch is the caller's policy (for plans,
+    user configuration).
   - `pichat-job-task.el`: the task adapter registry. Adapters (in user
     configuration, for example plans) are named by authored job ID and
     resolve run input to a task key, label and workspace; Jobs stores the

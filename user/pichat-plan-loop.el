@@ -2,8 +2,11 @@
 
 ;;; Commentary:
 
-;; A PiChat Jobs task adapter for the plan-loop jobs (job files
-;; "plan-worker" and its after-run job "plan-reviewer", in any project).
+;; A PiChat Jobs task adapter for the plan-loop jobs, in any project: the
+;; unattended pair (job files "plan-worker" and its after-run job
+;; "plan-reviewer") and the chat pair ("plan-worker-chat" and
+;; "plan-reviewer-chat").  A chat worker runs only in a chat-driven chain
+;; (see `pichat-plan-control'), an unattended worker only outside one.
 ;; Each worker run works on one plan task, named in its run input as
 ;; "plan: <plan-id>; scope: <exact task heading>", in the plan's own jj
 ;; workspace.  The adapter checks the plan, the task and the workspace
@@ -246,15 +249,37 @@ Return the run input \"plan: <plan-id>; scope: <task heading>\"."
                                      nil t nil nil default))))
     (format "plan: %s; scope: %s" plan heading)))
 
+(defconst my/plan-loop-pairs
+  '(("plan-worker" "plan-reviewer" "unattended")
+    ("plan-worker-chat" "plan-reviewer-chat" "chat"))
+  "Plan-loop job file IDs: (WORKER REVIEWER MODE).")
+
+(defvar my/plan-loop-mode nil
+  "Mode of the plan-loop start being submitted: \"chat\" or \"unattended\".
+Bound by `pichat-plan-control' around `pichat_plan_start', automatic
+advances and chat-driven corrections.  Any other start (Jobs, Repeat,
+Continue work, a reviewer's correction request) is unattended.")
+
+(defun my/plan-loop-job-mode (job)
+  "Return the mode of saved plan-loop worker JOB, or nil for another job."
+  (let ((identity (plist-get (plist-get job :source) :identity)))
+    (and (vectorp identity) (= (length identity) 3)
+         (nth 2 (assoc (aref identity 2) my/plan-loop-pairs)))))
+
 (defun my/plan-loop-validate (worker reviewer)
-  "Reject an incompatible WORKER and REVIEWER before preparing a workspace."
-  (let* ((source (plist-get worker :source))
-         (identity (plist-get source :identity))
+  "Reject an incompatible WORKER and REVIEWER before preparing a workspace.
+The worker must be one of `my/plan-loop-pairs', imported globally, with
+its own reviewer as after-run job, and run in its mode (see
+`my/plan-loop-mode')."
+  (let* ((identity (plist-get (plist-get worker :source) :identity))
+         (pair (and (vectorp identity) (= (length identity) 3)
+                    (assoc (aref identity 2) my/plan-loop-pairs)))
+         (mode (or my/plan-loop-mode "unattended"))
          (config (plist-get (plist-get reviewer :spec) :configuration))
          (tools (plist-get config :tools)))
-    (unless (and identity (equal "global" (aref identity 0))
+    (unless (and pair (equal "global" (aref identity 0))
                  (equal (plist-get (plist-get reviewer :source) :identity)
-                        (vector "global" (aref identity 1) "plan-reviewer"))
+                        (vector "global" (aref identity 1) (nth 1 pair)))
                  (plist-get config :portable)
                  (equal (plist-get (plist-get config :preset) :name) "plan-reviewer")
                  (equal (plist-get tools :builtins) ["read"])
@@ -262,11 +287,19 @@ Return the run input \"plan: <plan-id>; scope: <task heading>\"."
                  (seq-empty-p (plist-get tools :extensions))
                  (seq-contains-p (plist-get tools :emacs) "pichat_plan_review" #'equal)
                  (seq-contains-p (plist-get tools :emacs) "pichat_job_report_verdict" #'equal))
-      (user-error "Reimport the global plan-reviewer and then plan-worker with current settings"))))
+      (user-error "Reimport the global %s and then %s with current settings (plan-loop skill, references/install.md)"
+                  (or (nth 1 pair) "plan-reviewer") (or (car pair) "plan-worker")))
+    (unless (equal mode (nth 2 pair))
+      (if (equal mode "chat")
+          (user-error "Chat mode needs the global plan-worker-chat job, not %s; import plan-reviewer-chat and plan-worker-chat (plan-loop skill, references/install.md) and start that"
+                      (car pair))
+        (user-error "%s runs only in chat mode: start it from the orchestrator chat with pichat_plan_start and mode chat, or use plan-worker"
+                    (car pair))))))
 
 (with-eval-after-load 'pichat-job-task
   (pichat-job-task-define
-   "plan-loop" :jobs '("plan-worker") :after-run '("plan-reviewer")
+   "plan-loop" :jobs (mapcar #'car my/plan-loop-pairs)
+   :after-run (mapcar #'cadr my/plan-loop-pairs)
    :validate #'my/plan-loop-validate
    :lookup t :resolve #'my/plan-loop-resolve :recheck #'my/plan-loop-recheck :read #'my/plan-loop-read))
 

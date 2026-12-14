@@ -242,10 +242,18 @@
   "Run BODY in `my/with-plan-chat' with chat mode on and one job slot."
   (declare (indent 0))
   `(my/with-plan-chat
-     (let ((my/plan-chat-mode-enabled t)
-           (my/plan--reservations (make-hash-table :test #'equal))
-           (pichat-jobs-max-concurrency 1)
-           (change (make-string 32 ?k)))
+     (let* ((my/plan-chat-mode-enabled t)
+            (my/plan--reservations (make-hash-table :test #'equal))
+            (pichat-jobs-max-concurrency 1)
+            (change (make-string 32 ?k))
+            (chat-reviewer (pichat-test-job--import
+                            store (pichat-test-job--define "global" agent-dir "plan-reviewer-chat"
+                                                           :preset "plan-reviewer")))
+            (chat-worker (pichat-test-job--import
+                          store (pichat-test-job--define
+                                 "global" agent-dir "plan-worker-chat" :input "Task"
+                                 :after_job '(:scope "global" :id "plan-reviewer-chat")))))
+       (ignore chat-reviewer)
        (cl-labels
            ((json (text) (json-parse-string text :object-type 'plist :array-type 'list
                                             :null-object :null :false-object :false))
@@ -260,9 +268,10 @@
                 (pichat-plan-loop-test--plan :id "a" :next_action (or next my/plan-review-ready)
                                              :tasks (vector (list :title "One" :state state :depth 2))))
               (pichat-plan-loop-test--write "workspace-show.json" (or workspace (bound))))
-            (chat-start (&optional mode)
+            (chat-start (&optional mode job)
               (plist-get (json (pichat-tool/pichat_plan_start
-                                (list :job_id worker :input "plan: a; scope: One" :automatic t
+                                (list :job_id (or job (if (equal mode "unattended") worker chat-worker))
+                                      :input "plan: a; scope: One" :automatic t
                                       :mode (or mode "chat"))))
                          :run_id))
             (chain (id) (json (pichat-tool/pichat_plan_chain (list :run_id id))))
@@ -359,7 +368,47 @@
               (should (string-match-p "reported ACCEPT" (plist-get status :blocking_reason))))
             (should (= 4 (length (pichat-job-records store 'runs))))
             ;; One notice per settled run.
-            (should (= 4 (length sent)))))))))
+            (should (= 4 (length sent)))
+            ;; The approved advance keeps the chain's mode and job.
+            (pichat-plan-loop-test--write "show.json"
+              (pichat-plan-loop-test--plan :id "a" :tasks [(:title "One" :state "DONE" :depth 2)
+                                                           (:title "Two" :state "TODO" :depth 2)]))
+            (let* ((next (plist-get (json (my/plan-advance executor second)) :run_id))
+                   (run (pichat-job-record store 'runs next)))
+              (should (equal chat-worker (plist-get run :job-id)))
+              (should (equal "deferred" (plist-get run :followup)))
+              (should (equal "chat" (plist-get (pichat-job-executor-chain-entry executor next)
+                                               :plan-mode))))))))))
+
+(ert-deftest pichat-plan-loop-chat-and-unattended-each-need-their-own-jobs ()
+  (my/with-chat-chain
+    (cl-labels ((runs () (length (pichat-job-records store 'runs))))
+      ;; Chat mode refuses the unattended worker and the other way round.
+      (refused (lambda () (chat-start "chat" worker)) "needs the global plan-worker-chat")
+      (refused (lambda () (chat-start "unattended" chat-worker)) "runs only in chat mode")
+      ;; A chat worker never starts outside a chat-driven chain (Jobs, Repeat).
+      (refused (lambda ()
+                 (pichat-job-executor-submit-options
+                  executor (list :job-id chat-worker :input "plan: a; scope: One"
+                                 :project (pichat-job-project repo))))
+               "runs only in chat mode")
+      (let ((my/plan-chat-mode-enabled nil))
+        (refused (lambda () (chat-start nil chat-worker)) "not enabled"))
+      (should (= 0 (runs)))
+      ;; Without a mode the job decides; the approval names the mode.
+      (let ((summary (lambda (job)
+                       (pichat-tools-approval-summary
+                        my/test-start-tool
+                        (list :job_id job :input "plan: a; scope: One" :automatic :false)
+                        session))))
+        (should (string-prefix-p "Chat starts review" (funcall summary chat-worker)))
+        (should (string-prefix-p "Unattended review" (funcall summary worker))))
+      (let ((root (plist-get (json (pichat-tool/pichat_plan_start
+                                    (list :job_id chat-worker :input "plan: a; scope: One"
+                                          :automatic :false)))
+                             :run_id)))
+        (should (equal "chat" (plist-get (pichat-job-executor-chain-entry executor root) :plan-mode)))
+        (should (equal "deferred" (plist-get (pichat-job-record store 'runs root) :followup)))))))
 
 (ert-deftest pichat-plan-loop-chat-steps-refuse-what-the-chat-may-not-drive ()
   (dolist (case '(unattended missed rebound closed uncertain failed cancelled foreign rounds))

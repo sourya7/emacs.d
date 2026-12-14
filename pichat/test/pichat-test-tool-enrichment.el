@@ -18,6 +18,36 @@
     (should (eq 'other (pichat-tool-enrichment-classify "frobnicate")))
     (should (eq 'other (pichat-tool-enrichment-classify nil)))))
 
+(ert-deftest pichat-tool-enrichment-classifies-mcp-after-exact-names-before-heuristics ()
+  (let ((pichat-tool-enrichment-kind-alist
+         '(("mcp__files__read_file" . read)
+           ("read" . read)
+           ("bash" . execute))))
+    ;; MCP server names such as plan_review must not read as file views.
+    (dolist (name '("mcp__plan_review__pichat_plan_review"
+                    "mcp__plan_review__pichat_job_run_now"
+                    "MCP__plan_review__pichat_job_report_verdict"
+                    "mcp__web__fetch_url"))
+      (should (eq 'mcp (pichat-tool-enrichment-classify name))))
+    (should (eq 'read
+                (pichat-tool-enrichment-classify "mcp__files__read_file")))
+    (should (eq 'read (pichat-tool-enrichment-classify "read")))
+    (should (eq 'execute (pichat-tool-enrichment-classify "bash")))
+    (should (eq 'read (pichat-tool-enrichment-classify "view_file")))
+    (should (eq 'read (pichat-tool-enrichment-classify "plan_review")))
+    (should (eq 'search (pichat-tool-enrichment-classify "web_search")))
+    (should (eq 'other (pichat-tool-enrichment-classify "my_mcp__tool")))))
+
+(ert-deftest pichat-tool-enrichment-mcp-records-keep-full-tool-name ()
+  (let ((record (pichat-tool-enrichment-build
+                 "mcp-1" "mcp__plan_review__pichat_plan_review"
+                 '(:path "plan.org"))))
+    (should (eq 'mcp (plist-get record :kind)))
+    (should (string-prefix-p "mcp__plan_review__pichat_plan_review"
+                             (plist-get record :title)))
+    (should-not (plist-get record :runtime-path))
+    (should-not (plist-get record :host-path))))
+
 (ert-deftest pichat-tool-enrichment-normalizes-argument-variants-table ()
   (should
    (equal '(:path "a.el" :line 7 :column 3 :command "echo hi"

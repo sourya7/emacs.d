@@ -690,5 +690,17 @@
     (should (string-match-p
              (regexp-quote "✗ run    make test · exit 2") text))))
 
+(ert-deftest pichat-chat-tool-ui-mcp-rows-show-mcp-label-and-full-tool-name ()
+  (dolist (name '("mcp__plan_review__pichat_plan_review"
+                  "mcp__plan_review__pichat_job_run_now"
+                  "mcp__plan_review__pichat_job_report_verdict"))
+    (let* ((raw (list :toolCallId (concat "id-" name)
+                      :toolName name :args '(:value "opaque")))
+           (text (pichat-chat-tool-ui-text
+                  raw "done" "output" 'summary 300 4000
+                  pichat-chat-tool-truncation-notice-format))
+           (header (car (split-string text "\n"))))
+      (should (equal (concat "✓ mcp    " name) header)))))
+
 (provide 'pichat-test-chat-tools)
 ;;; pichat-test-chat-tools.el ends here

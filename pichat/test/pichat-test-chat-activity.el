@@ -713,5 +713,79 @@ STOP-REASON, when non-nil, is attached to the assistant message."
                       (buffer-string)))))
         (when (buffer-live-p buffer) (kill-buffer buffer))))))
 
+(defconst pichat-test-chat-activity--mcp-tools
+  '(("mixed-read" . "read")
+    ("mixed-mcp-1" . "mcp__plan_review__pichat_plan_review")
+    ("mixed-mcp-2" . "mcp__plan_review__pichat_job_run_now")
+    ("mixed-mcp-3" . "mcp__plan_review__pichat_job_report_verdict"))
+  "Tool call IDs and names of a read followed by three MCP calls.")
+
+(defun pichat-test-chat-activity--mcp-entries ()
+  "Return saved entries in which one turn reads a file and calls MCP tools."
+  (let ((parent "mixed-user")
+        (entries (list (list :type "message" :id "mixed-user" :parentId nil
+                             :message (list :role "user"
+                                            :content (list (list :type "text"
+                                                                 :text "Review.")))))))
+    (pcase-dolist (`(,id . ,name) pichat-test-chat-activity--mcp-tools)
+      (let ((call (concat "call-" id))
+            (result (concat "result-" id)))
+        (push (list :type "message" :id call :parentId parent
+                    :message (list :role "assistant"
+                                   :content (list (list :type "toolCall" :id id
+                                                        :name name
+                                                        :arguments '(:path "plan.org")))
+                                   :stopReason "toolUse"))
+              entries)
+        (push (list :type "message" :id result :parentId call
+                    :message (list :role "toolResult" :toolCallId id
+                                   :toolName name :isError :json-false
+                                   :content (list (list :type "text" :text "ok"))))
+              entries)
+        (setq parent result)))
+    (nreverse entries)))
+
+(defun pichat-test-chat-activity--header-line (tool-id)
+  "Return the start and header line of the activity group holding TOOL-ID."
+  (let ((block (pichat-test-chat-activity--block-with-tool tool-id)))
+    (should block)
+    (save-excursion
+      (goto-char (marker-position (plist-get block :start)))
+      (cons (point)
+            (buffer-substring-no-properties
+             (line-beginning-position) (line-end-position))))))
+
+(ert-deftest pichat-chat-activity-mcp-summary-agrees-live-and-settled ()
+  (pichat-test-with-unit-session (session proc)
+    (let* ((entries (pichat-test-chat-activity--mcp-entries))
+           (data (list :entries entries
+                       :leafId (plist-get (car (last entries)) :id)))
+           (summary "Read a file and called 3 MCP tools")
+           live settled)
+      (setf (pichat-session-id session) "mixed-session"
+            (pichat-session-state session) 'idle)
+      (pichat-test-with-chat-buffer (buffer session)
+        (pcase-dolist (`(,id . ,name) pichat-test-chat-activity--mcp-tools)
+          (pichat-test-chat-activity--apply
+           pichat-chat--live-draft
+           (pichat-test-chat-activity--tool-event
+            id name '(:path "plan.org") "toolUse")
+           (pichat-test-chat-activity--finish-event id name "ok")))
+        (setq live (cdr (pichat-test-chat-activity--header-line "mixed-read")))
+        (cl-letf (((symbol-function 'pichat-rpc-get-entries)
+                   (lambda (_session &optional since callback _error)
+                     (funcall (pichat-test--rpc-get-entries-callback
+                               since callback)
+                              (list :data data) session))))
+          (pichat-chat-repaint))
+        (pcase-let ((`(,start . ,line)
+                     (pichat-test-chat-activity--header-line "mixed-read")))
+          (should (<= pichat-chat--canonical-start start))
+          (should (< start pichat-chat--canonical-end))
+          (setq settled line))
+        (should (string-match-p (regexp-quote summary) live))
+        (should (equal live settled))
+        (should-not (string-match-p "[0-9]+ files" settled))))))
+
 (provide 'pichat-test-chat-activity)
 ;;; pichat-test-chat-activity.el ends here

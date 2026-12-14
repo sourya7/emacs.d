@@ -8,6 +8,7 @@
 
 (require 'pichat-test-support)
 (require 'pichat-activity-presentation)
+(require 'pichat-tool-enrichment)
 
 (defun pichat-test-activity--content (kind index &rest properties)
   "Return normalized KIND content at INDEX with PROPERTIES."
@@ -395,6 +396,39 @@
     (should-not (string-match-p "must-not-serialize" summary))
     (should (eq before-args (pichat-transcript-content-arguments tool)))
     (should (<= (string-width summary) 160))))
+
+(defun pichat-test-activity--mcp-group (&rest names)
+  "Return the single complete activity group of tools NAMES."
+  (let ((index -1))
+    (car (pichat-activity-groups
+          (pichat-activity-build-presentation
+           (pichat-test-activity--transcript
+            (pichat-test-activity--assistant
+             "mcp"
+             (mapcar (lambda (name)
+                       (pichat-test-activity--tool
+                        (cl-incf index) (format "id-%d" index) name 'done))
+                     names)))
+           '(tool) t)))))
+
+(ert-deftest pichat-activity-summary-counts-mcp-calls-apart-from-file-reads ()
+  (let ((mixed (pichat-test-activity--mcp-group
+                "read"
+                "mcp__plan_review__pichat_plan_review"
+                "mcp__plan_review__pichat_job_run_now"
+                "mcp__plan_review__pichat_job_report_verdict"))
+        (single (pichat-test-activity--mcp-group
+                 "mcp__plan_review__pichat_plan_review"))
+        (enriched (lambda (member)
+                    (pichat-tool-enrichment-classify
+                     (pichat-transcript-content-name
+                      (pichat-activity-member-content member))))))
+    ;; The dependency-free fallback and enrichment kinds must agree.
+    (dolist (kind-function (list nil enriched))
+      (should (equal "Read a file and called 3 MCP tools · 4/4 complete"
+                     (pichat-activity-format-summary mixed kind-function)))
+      (should (equal "Called an MCP tool"
+                     (pichat-activity-format-summary single kind-function))))))
 
 (provide 'pichat-test-activity-presentation)
 ;;; pichat-test-activity-presentation.el ends here

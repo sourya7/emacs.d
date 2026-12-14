@@ -238,6 +238,14 @@ workspace links, the reviewer run and whether the next task is automatic.
   answer and plan, then request a fresh start if appropriate. Jobs does not
   replay a missed notification or restore permission after restart.
 
+Only the reviewer run started by the worker's stop can report a verdict
+for that worker. **Repeat** and **Continue work** keep the envelope but
+create a different run. Neither can replace a missing verdict. If the
+review failed, inspect the worker's changes and the plan first. Fix the
+cause of the failure, then request a fresh worker run for the same task
+if it is still appropriate. The new worker can change files again. Its
+stop starts a new reviewer; it does not repair the earlier chain.
+
 Use the `plan-reviewer` preset for the reviewer. Re-import the saved job
 when its preset changes. For unattended reviews and advances, check the
 approval rules for the verdict, correction and continuation tools first.

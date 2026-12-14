@@ -1610,6 +1610,13 @@ check the reporting runtime and the adapter's task identity."
                     (lambda (child)
                       (equal id (plist-get (plist-get child :trigger) :requested-by)))
                     (append (plist-get chain :members) nil))))
+    (when (and (equal origin (plist-get (plist-get run :event) :run-id))
+               (not (equal id (plist-get (plist-get work :dispatch) :run-id))))
+      (pichat-job--fail
+       (concat "Only the reviewer dispatched by worker %s can report its verdict. "
+               "Repeat and Continue work cannot replace it. "
+               "Check the work before starting a fresh worker run")
+       origin))
     (unless (and (equal "running" (plist-get run :state))
                  (not (plist-get run :verdict))
                  (equal "work" (plist-get task :role))

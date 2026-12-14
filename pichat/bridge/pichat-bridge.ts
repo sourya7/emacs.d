@@ -3,7 +3,6 @@ import { Type, type TSchema } from "typebox";
 
 type PiChatToolDef = { name: string; label?: string; description?: string; instructions?: string; parameters?: unknown; mutating?: boolean };
 type PiChatToolsResponse = { protocolVersion?: number; tools?: PiChatToolDef[] };
-type SystemPromptOptions = { selectedTools: string[] };
 
 const PROTOCOL_VERSION = 1;
 const STATUS_KEY = "pichat-bridge";
@@ -58,7 +57,7 @@ export default function (pi: ExtensionAPI) {
 		return typeof result === "string" ? result : JSON.stringify(result);
 	}
 
-	async function syncTools(ctx: any, systemPromptOptions?: SystemPromptOptions) {
+	async function syncTools(ctx: any) {
 		// Only PiChat loads this bridge, so ask for definitions directly; the
 		// reply's protocolVersion is the compatibility check.  Without a UI
 		// (print mode) nobody could answer.
@@ -127,10 +126,10 @@ export default function (pi: ExtensionAPI) {
 		}
 		const nonPichatActiveTools = pi.getActiveTools().filter((name) => !registeredTools.has(name));
 		const activeTools = [...new Set([...nonPichatActiveTools, ...nextNames])];
+		// Pi uses the final active set after before_agent_start unless a handler
+		// edits selectedTools. Copying this snapshot there can discard tools
+		// registered by later handlers (notably Pi's direct MCP startup wait).
 		pi.setActiveTools(activeTools);
-		// The prompt options can already hold a tool snapshot at this point.
-		// Update it when present so this turn advertises the executable tools.
-		if (systemPromptOptions) systemPromptOptions.selectedTools = activeTools;
 		ctx.ui.setStatus(STATUS_KEY, `synchronized:${tools.length}`);
 	}
 
@@ -150,8 +149,8 @@ export default function (pi: ExtensionAPI) {
 			});
 		}, 0);
 	});
-	pi.on("before_agent_start", async (event, ctx) => {
-		await syncTools(ctx, event.systemPromptOptions);
+	pi.on("before_agent_start", async (_event, ctx) => {
+		await syncTools(ctx);
 		return undefined;
 	});
 }

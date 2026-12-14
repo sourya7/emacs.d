@@ -128,7 +128,12 @@ An explicit-tool preset can select MCP tools and pin a model:
 ```
 
 Before a new runtime starts, its MCP choices are checked against the target;
-an unavailable one cancels the launch. A preset's model is used when you
+an unavailable one cancels the launch. PiChat also waits for the selected
+MCP tools to register in the runtime before sending the first prompt.
+If registration times out, check `pi mcp list` in the runtime directory
+on the target, project trust and whether the server starts there.
+
+A preset's model is used when you
 choose the preset with `p`; `m` overrides it for one launch.
 
 ### Extension tools

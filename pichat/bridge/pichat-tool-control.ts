@@ -43,6 +43,23 @@ function boundedSourceInfo(info: unknown) {
 	return result;
 }
 
+// Pi connects MCP servers asynchronously. There is no tool-registration
+// event; check immediately, then yield to registration only while missing.
+// Match Pi's direct-server startup budget, but fail closed on expiry.
+async function waitForMcp(pi: ExtensionAPI, names: string[]) {
+	const deadline = performance.now() + 10_000;
+	for (;;) {
+		const registered = new Set(pi.getAllTools().map((tool) => tool.name));
+		const missing = names.filter((name) => !registered.has(name));
+		if (!missing.length) return;
+		const remaining = deadline - performance.now();
+		if (remaining <= 0) {
+			throw new Error(`Timed out waiting for MCP registration: ${missing.join(", ")}. Check pi mcp list in the runtime directory and project trust.`);
+		}
+		await new Promise((resolve) => setTimeout(resolve, Math.min(50, remaining)));
+	}
+}
+
 export default function (pi: ExtensionAPI) {
 	pi.registerCommand(COMMAND, {
 		description: "PiChat internal tool catalogue and startup control (protocol 1)",
@@ -60,6 +77,17 @@ export default function (pi: ExtensionAPI) {
 				}
 				requestId = request.requestId;
 				if (!ctx.isIdle()) throw new Error("Tool control requires an idle runtime");
+				if (request.operation === "enable" && request.mcp !== undefined) {
+					if (!Array.isArray(request.mcp) || request.mcp.length > 4096
+						|| !request.mcp.every((name: unknown) => typeof name === "string"
+							&& name.startsWith("mcp__") && name.length <= 256 && NAME.test(name))) {
+						throw new Error("Invalid MCP selection");
+					}
+					if (request.mcp.length) {
+						await waitForMcp(pi, request.mcp);
+						if (!ctx.isIdle()) throw new Error("Runtime became busy during MCP startup");
+					}
+				}
 				const all = pi.getAllTools();
 				if (all.length > 4096) throw new Error("Too many registered tools");
 				if (request.operation === "enable") {

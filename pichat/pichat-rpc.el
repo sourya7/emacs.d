@@ -504,12 +504,16 @@ A local startup failure retains a diagnostic."
               (message "PiChat: %s" note)))
           ;; Added extensions also use the startup barrier: it holds input
           ;; until Pi's stderr shows they loaded (see `pichat-tool-runtime').
-          (when (or tool-names extensions
+          (when (or tool-names extensions (plist-get tool-selection :mcp)
                     (eq (pichat-transport-kind transport) 'ssh))
             (require 'pichat-tool-runtime)
             (let ((path (if skill
                             (pichat-tool-runtime-prepare session tool-names skill)
                           (pichat-tool-runtime-prepare session tool-names))))
+              ;; Indirect MCP tools must register, not be enabled as direct tools.
+              (when-let* ((mcp (plist-get tool-selection :names)))
+                (setf (plist-get (pichat-session-rpc-startup-control session) :mcp)
+                      (copy-sequence mcp)))
               ;; Stop or restart cancellation can run while TRAMP acquires
               ;; the assets.  A retired attempt must not spawn a writer.
               (when (and acquiring
@@ -1179,7 +1183,7 @@ failure, each with the reply plist and SESSION."
              (not (plist-get (pichat-session-rpc-startup-control session) :verified))
              (not pichat-rpc-internal-request)
              (member type '("prompt" "steer" "follow_up")))
-    (user-error "PiChat is still enabling the selected extension tools"))
+    (user-error "PiChat is still verifying the selected tools"))
   (let* ((id (pichat-rpc--next-id session))
          (command (append (list :id id :type type) payload))
          (line (concat (pichat-rpc--json-encode command) "\n"))

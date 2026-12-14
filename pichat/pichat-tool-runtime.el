@@ -69,6 +69,24 @@ requests; read what is already pending before deciding."
      (with-current-buffer buffer (buffer-substring-no-properties (point-min) (point-max)))
      extensions)))
 
+(defun pichat-tool-runtime--check-mcp (names tools)
+  "Check selected MCP NAMES against the runtime's TOOLS and active routes."
+  (dolist (name names)
+    (let ((tool (seq-find (lambda (item) (equal name (plist-get item :name))) tools)))
+      (unless (equal (plist-get (plist-get tool :source) :path) "builtin:mcp")
+        (error "MCP tool %s missing or not supplied by Pi's MCP extension" name))
+      (pcase (plist-get tool :exposure)
+        ("direct"
+         (unless (plist-get tool :active)
+           (error "Selected MCP tool %s is inactive" name)))
+        ((or "codemode" "deferred")
+         (unless (seq-some (lambda (route)
+                             (and (member (plist-get route :name) '("codemode" "tool_search"))
+                                  (plist-get route :active) (plist-get route :reaches-tools)))
+                           tools)
+           (error "No active codemode or tool_search route for MCP tool %s" name)))
+        (_ (error "Selected MCP tool %s is not available" name))))))
+
 (defun pichat-tool-runtime-begin (session &optional callback)
   "Enable and verify SESSION's selections, then call CALLBACK (SUCCESS REASON).
 The startup barrier also runs without CALLBACK.  It fails, stopping the
@@ -82,6 +100,7 @@ and extension activation changes do not trigger it automatically."
          (restart-token (plist-get (pichat-session-restart-operation session) :token))
          (request-id (format "pichat-enable-%s" (gensym)))
          (names (plist-get control :names))
+         (mcp (plist-get control :mcp))
          payload handled finished extension-failed)
     (unless control (error "No captured extension tool policy"))
     (setf (plist-get control :verified) nil
@@ -111,7 +130,7 @@ and extension activation changes do not trigger it automatically."
                (let ((reason (truncate-string-to-width (or reason "Tool verification failed") 600 nil nil "…")))
                  (let ((diagnostic (pichat-chat-diagnostics-record
                                     session :origin 'tool-control :message reason
-                                    :category (and extension-failed 'extension-failed))))
+                                    :category (if extension-failed 'extension-failed 'tool-startup-failed))))
                    (pichat-emit session 'error :message (plist-get diagnostic :summary) :diagnostic diagnostic))
                  ;; Stop before notifying any waiter; no selected-but-unverified
                  ;; runtime can remain usable after a failure.
@@ -156,6 +175,7 @@ and extension activation changes do not trigger it automatically."
                               (when (and previous (not (equal previous identity)))
                                 (error "Actual Pi process identity changed")))
                             (process-put process 'pichat-lifetime identity))
+                          (pichat-tool-runtime--check-mcp mcp tools)
                           (pichat-tool-selection-check-extensions (list :extensions names) tools)
                           (dolist (name names)
                             (unless (plist-get (cl-find name tools :key (lambda (tool) (plist-get tool :name))
@@ -172,7 +192,11 @@ and extension activation changes do not trigger it automatically."
       (setf (plist-get control :handler) #'event
             (plist-get control :timer)
             (run-at-time pichat-tool-discovery-timeout nil
-                         (lambda () (finish nil "Timed out enabling selected extension tools"))))
+                         (lambda ()
+                           (finish nil (if mcp
+                                           (format "Timed out verifying MCP tools: %s; check pi mcp list"
+                                                   (string-join mcp ", "))
+                                         "Timed out enabling selected extension tools")))))
       (condition-case err
           (send "get_state" nil
                 (lambda (_state)
@@ -191,7 +215,8 @@ and extension activation changes do not trigger it automatically."
                                 (list :message
                                       (concat "/" pichat-tool-discovery--command " "
                                               (json-serialize (list :protocolVersion 1 :requestId request-id
-                                                                    :operation "enable" :names (vconcat names)))))
+                                                                    :operation "enable" :names (vconcat names)
+                                                                    :mcp (vconcat mcp)))))
                                 (lambda (data)
                                   (unless (equal (plist-get data :disposition) "handled")
                                     (error "Pi did not handle the internal tool-control command"))

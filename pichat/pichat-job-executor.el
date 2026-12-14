@@ -514,13 +514,14 @@ inspection."
                              (pichat-job-executor--failed execution reason)
                            (pichat-job-executor--uncertain execution reason)))))))
 
-(defun pichat-job-executor--extension-failure (session)
-  "Return SESSION's refusal of an extension it loads with -e, or nil.
+(defun pichat-job-executor--startup-failure (session)
+  "Return SESSION's tool or extension startup failure, or nil.
 The startup checks record it before the runtime stops; the run reports
 it instead of the generic process exit or ended runtime."
   (when-let* (((pichat-session-p session))
               (record (seq-find (lambda (record)
-                                  (eq (plist-get record :category) 'extension-failed))
+                                  (memq (plist-get record :category)
+                                        '(extension-failed tool-startup-failed)))
                                 (pichat-session-diagnostics session)))
               ((eql (car (plist-get record :notice-context))
                     (pichat-session-process-generation session))))
@@ -528,7 +529,7 @@ it instead of the generic process exit or ended runtime."
 
 (defun pichat-job-executor--failed (execution reason)
   "Handle a control failure in EXECUTION with REASON.
-Before submission, a refused extension replaces REASON."
+Before submission, a tool or extension startup failure replaces REASON."
   (when (pichat-job-executor--owned-p execution)
     (cond
      ((pichat-job-execution-submitted execution)
@@ -538,7 +539,7 @@ Before submission, a refused extension replaces REASON."
        (pichat-job-execution-executor execution) (pichat-job-execution-id execution) reason))
      (t (pichat-job-executor--stop-before-prompt
          execution "failed"
-         (or (pichat-job-executor--extension-failure
+         (or (pichat-job-executor--startup-failure
               (pichat-job-execution-session execution))
              reason))))))
 

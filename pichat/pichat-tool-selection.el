@@ -138,7 +138,8 @@ selected tool is unavailable or cannot be selected."
              (exposure (plist-get tool :exposure)))
         (unless (and (plist-get tool :eligible)
                      (pichat-tool-selection-mcp-exposure-p exposure))
-          (user-error "MCP tool %s/%s is not available for selection" (car pair) (cdr pair)))
+          (user-error "MCP tool %s/%s is not available for selection; check pi mcp list on the target"
+                      (car pair) (cdr pair)))
         (when (member exposure pichat-tool-selection--indirect-mcp-exposures)
           (setq indirect t))))
     indirect))

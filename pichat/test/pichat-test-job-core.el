@@ -3314,6 +3314,23 @@ two active runs share a workspace.  Return the run IDs in start order."
                      'utf-8)))
           (should (pichat-job-store-open copy)))))))
 
+(ert-deftest pichat-job-task-repeated-review-cannot-replace-the-dispatched-review ()
+  (pichat-test-job--with-tasks
+    (let* ((work (pichat-test-job--on-task store worker "A t1" (task "A t1")))
+           (_ (pichat-job-claim store work 9))
+           (_ (pichat-test-job--stop store work))
+           (review (pichat-test-job--after-run store work))
+           (_ (pichat-job-claim store review 9))
+           (_ (pichat-test-job--stop store review "failed"))
+           (repeat (pichat-job-enqueue-options store (list :repeat-of review)))
+           (token (plist-get (pichat-job-claim store repeat 9) :attempt)))
+      (pichat-job-advance store repeat token "running")
+      (let* ((before (pichat-job-store-data store))
+             (err (should-error (pichat-job-report-verdict store repeat work 1 "ACCEPT")
+                                :type 'pichat-job-error)))
+        (should (string-match-p "Repeat.*fresh worker" (cadr err)))
+        (should (equal before (pichat-job-store-data store)))))))
+
 (ert-deftest pichat-job-task-verdict-is-reported-once-by-the-running-direct-review ()
   (pichat-test-job--with-tasks
     (let* ((a1 (pichat-test-job--on-task store worker "A t1" (task "A t1")))

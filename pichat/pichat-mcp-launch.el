@@ -77,7 +77,9 @@ of the launch argv; never write it back to the explicit Tools snapshot."
                     (condition-case err
                         (progn
                           (unless servers
-                            (user-error "MCP discovery failed: %s" (or errors "no MCP servers")))
+                            (user-error "MCP discovery failed for %s: %s"
+                                        (string-join (plist-get snapshot :names) ", ")
+                                        (or errors "no MCP servers; check project trust and pi mcp list")))
                           (pcase-let ((`(,allowlist . ,probe) (pichat-mcp-launch--arguments args snapshot)))
                             (if (pichat-tool-selection-mcp-indirect-p snapshot servers)
                                 (setq cancel

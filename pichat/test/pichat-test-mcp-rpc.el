@@ -2,11 +2,12 @@
 
 ;;; Commentary:
 
-;; Test Pi's installed CLI independently of PiChat's picker and launch policy.
+;; Test Pi's installed CLI and PiChat's runtime startup barrier.
 
 ;;; Code:
 
 (require 'pichat-test-support)
+(require 'pichat-test-job-support)
 
 (defconst pichat-test-mcp-rpc--fixtures
   (expand-file-name "fixtures" (file-name-directory (or load-file-name buffer-file-name))))
@@ -44,7 +45,108 @@
                        (mapconcat (lambda (item) (or (plist-get item :text) ""))
                                   (plist-get msg :content) "\n")))))
 
+(defun pichat-test-mcp-rpc--direct (agent-dir gate)
+  "Configure a direct MCP server under AGENT-DIR with optional runtime GATE."
+  (let ((server (expand-file-name "mcp-server.py" pichat-test-mcp-rpc--fixtures)))
+    (with-temp-file (expand-file-name "mcp.json" agent-dir)
+      (insert (json-serialize
+               `(:mcpServers
+                 (:probe (:command ,(or (executable-find "python3") (ert-fail "Missing python3"))
+                          :args ,(vconcat (list server) (when gate (list "--gate" gate))
+                                          '("other" "one" "two"))
+                          :exposure "direct"))))))))
+
 (when pichat-test-include-integration
+  (ert-deftest pichat-integration-mcp-bridge-keeps-late-direct-registration ()
+    ;; Raw RPC bypasses PiChat's selection barrier. Make the first turn add
+    ;; an Emacs tool before Pi's own direct-server wait finishes.
+    (pichat-test-with-integration-session
+        (session :no-session t :tools "read,probe_emacs,mcp__probe__one"
+                 :extensions (list pichat-test-bridge-extension "builtin:mcp")
+                 :before-start
+                 (let ((gate (expand-file-name "gate" agent-dir)))
+                   (with-temp-file gate (insert "discovered"))
+                   (pichat-test-mcp-rpc--direct agent-dir gate))
+                 :script '(:turns [(:expectDeclaredTools ["read" "probe_emacs" "mcp__probe__one"]
+                                    :text "done")]))
+      (let ((pichat-chat-stop-session-on-kill nil)
+            (buffer (pichat-chat-open session))
+            (gate (expand-file-name "gate" agent-dir))
+            (definitions (symbol-function 'pichat-tool-bridge-definitions-json)))
+        (unwind-protect
+            (progn
+              (pichat-test-rpc-call session "prompt" '(:message "/pichat-sync-tools"))
+              (pichat-test-wait-until
+               (lambda ()
+                 (and (equal "waiting" (with-temp-buffer (insert-file-contents gate) (buffer-string)))
+                      (with-current-buffer buffer
+                        (equal "synchronized:0" (gethash "pichat-bridge" pichat-chat--extension-statuses)))))
+               5 "bridge startup and pending MCP registration")
+              (pichat-define-tool probe_emacs () "unused")
+              (pichat-test-select-emacs-tools session "probe_emacs")
+              (cl-letf (((symbol-function 'pichat-tool-bridge-definitions-json)
+                         (lambda (owner)
+                           (prog1 (funcall definitions owner)
+                             (with-temp-file gate (insert "ready"))))))
+                (pichat-test-prompt-and-wait session "Check the fixture tools"))
+              (should-not (plist-get (pichat-test-provider-status status-file) :error)))
+          (when (buffer-live-p buffer) (kill-buffer buffer))))))
+
+  (ert-deftest pichat-integration-job-mcp-first-request ()
+    (dolist (mode '(delayed immediate missing unavailable none))
+      (ert-info ((format "Runtime MCP registration: %s" mode))
+        (pichat-test-with-job-executor
+            (:script (list :turns
+                           (vector (list :expectDeclaredTools
+                                         (if (eq mode 'none) ["read" "pichat_job_run_inspect"]
+                                           ["read" "pichat_job_run_inspect"
+                                            "mcp__probe__one" "mcp__probe__two"])
+                                         :text "done"))))
+          (pichat-job-tools-register)
+          (let* ((pichat-presets (copy-tree pichat-presets))
+                 (pichat-bridge-extension-file pichat-test-bridge-extension)
+                 (pichat-pi-extra-args (append pichat-pi-extra-args '("-e" "builtin:mcp")))
+                 (pichat-tool-discovery-timeout 3)
+                 (gate (when (memq mode '(delayed missing)) (expand-file-name "gate" agent-dir))))
+            (unless (eq mode 'unavailable)
+              (pichat-test-mcp-rpc--direct agent-dir gate))
+            (pichat-make-preset 'job-probe :tools '("read")
+              :mcp (unless (eq mode 'none) '(("probe" . "one") ("probe" . "two")))
+              :emacs-tools '("pichat_job_run_inspect"))
+            (let* ((spec (pichat-job-launch-capture
+                          "Probe" "Check tools" project-dir
+                          '(:preset job-probe :model "pichat-fake/pichat-fake" :target local)))
+                   (id (pichat-job-executor-submit executor spec))
+                   (execution (gethash id (pichat-job-executor-contexts executor))))
+              (when gate
+                (pichat-test-wait-until
+                 (lambda ()
+                   (and (file-exists-p gate)
+                        (equal "waiting" (with-temp-buffer (insert-file-contents gate) (buffer-string)))
+                        (let ((session (pichat-job-execution-session execution)))
+                          (when-let* ((buffer (and session (pichat-session-buffer session))))
+                            (with-current-buffer buffer
+                              (equal "synchronized:1" (gethash "pichat-bridge"
+                                                              pichat-chat--extension-statuses)))))))
+                 5 "runtime MCP server and bridge sync")
+                (should-not (pichat-job-execution-submitted execution))
+                (with-temp-file gate (insert (symbol-name mode))))
+              (when (eq mode 'none)
+                (should-not (pichat-session-rpc-startup-control
+                             (pichat-job-execution-session execution))))
+              (pichat-test-job-wait store id "finished")
+              (let ((run (pichat-job-record store 'runs id))
+                    (status (pichat-test-provider-status status-file)))
+                (if (memq mode '(missing unavailable))
+                    (progn
+                      (should (equal "failed" (plist-get run :result)))
+                      (should (string-match-p "mcp__probe__two" (plist-get run :reason)))
+                      (should-not (pichat-job-execution-submitted execution))
+                      (should (zerop (or (plist-get status :turnIndex) 0))))
+                  (should-not (plist-get status :error))
+                  (should (equal "completed" (plist-get run :result)))
+                  (pichat-test-assert-provider-script-consumed status-file)))))))))
+
   (ert-deftest pichat-integration-mcp-runtime-derives-route-without-declaring-indirect-tools ()
     (pichat-test-with-presets
       (pichat-make-preset 'indirect :tools '("read") :mcp '(("probe" . "deferred")))

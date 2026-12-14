@@ -131,7 +131,7 @@
                       "--no-context-files" "--no-skills" "--no-prompt-templates"
                       "--no-themes" "--no-extensions"))
                    (pichat-pi-extra-args
-                    (list "-e" pichat-test-fake-provider-extension
+                    (list "-e" pichat-test-fake-provider-extension "-e" "builtin:mcp"
                           "--model" "pichat-fake/pichat-fake")))
               (with-temp-file (expand-file-name "mcp.json" agent-dir)
                 (insert (json-serialize
@@ -172,6 +172,7 @@
                           (pichat-test-rpc-call session "set_auto_compaction"
                                                 (list :enabled :json-false))
                           (pichat-test-prompt-and-wait session (format "case %s" label))
+                          (should-not (plist-get (pichat-test-provider-status status) :error))
                           (pichat-test-assert-provider-script-consumed status))
                       (when session (pichat-rpc-stop session))))))))))))
 
@@ -215,7 +216,7 @@ clears MCP stays empty; an ineligible baseline or missing model starts nothing."
                       "--no-context-files" "--no-skills" "--no-prompt-templates"
                       "--no-themes" "--no-extensions"))
                    (pichat-pi-extra-args
-                    (list "-e" pichat-test-fake-provider-extension))
+                    (list "-e" pichat-test-fake-provider-extension "-e" "builtin:mcp"))
                    (scope (list (concat "project:" project-dir) project-dir "preset@test"))
                    (messages nil))
               (with-temp-file (expand-file-name "mcp.json" agent-dir)
@@ -271,13 +272,14 @@ clears MCP stays empty; an ineligible baseline or missing model starts nothing."
                                30 "verified preset model runtime")
                               (should (equal "pichat-fake/pichat-fake"
                                              (pichat-session-startup-model session)))
-                              (should (equal (list "--model" "pichat-fake/pichat-fake")
-                                             (last (pichat-session-rpc-command session) 2)))
+                              (should (equal "pichat-fake/pichat-fake"
+                                             (cadr (member "--model" (pichat-session-rpc-command session)))))
                               (pichat-test-rpc-call session "set_auto_retry"
                                                     (list :enabled :json-false))
                               (pichat-test-rpc-call session "set_auto_compaction"
                                                     (list :enabled :json-false))
                               (pichat-test-prompt-and-wait session "preset case")
+                              (should-not (plist-get (pichat-test-provider-status status) :error))
                               (pichat-test-assert-provider-script-consumed status))
                           (when session (pichat-rpc-stop session))))))))))))))
 

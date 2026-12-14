@@ -295,7 +295,7 @@ See `pichat-job-concurrency' for the values."
 
 (defun pichat-jobs--context (spec)
   "Return a compact workspace/target label from captured SPEC."
-  (let* ((directory (plist-get spec :directory))
+  (let* ((directory (or (plist-get spec :directory) "Selected project"))
          (transport (plist-get (plist-get spec :configuration) :transport))
          (label (plist-get transport :label)))
     (propertize
@@ -1467,7 +1467,8 @@ Preserve the caller's directory for project-aware commands in the view."
 
 (defun pichat-jobs-run (&optional target)
   "Run TARGET or the selected saved job without changing its schedule.
-Ask for run input when the job declares a prompt.  A job with one run
+Choose a local project for a global job.  Ask for run input when the
+job declares a prompt.  A job with one run
 per workspace asks which jj workspace of its repository to use."
   (interactive (list (pichat-jobs--menu-target)))
   (if target (pichat-jobs--action target 'run)
@@ -1504,26 +1505,42 @@ before anything is queued; the store checks it again."
                     pichat-job-input-max-length))
       input)))
 
-(defun pichat-jobs--run-saved (owner id)
-  "Queue saved job ID in OWNER and return the run ID.
+;;;###autoload
+(defun pichat-jobs-run-in-project ()
+  "Choose a saved global job to run in this buffer's local project."
+  (interactive)
+  (let* ((root (and (not (file-remote-p default-directory)) (pichat-project-root)))
+         (project (pichat-job-project root))
+         (owner (pichat-jobs-executor t))
+         (id (pichat-jobs-read-job
+              "Global job: "
+              (lambda (job) (plist-get (plist-get (plist-get job :spec) :configuration) :portable)))))
+    (pichat-jobs--run-saved owner id project)))
+
+(defun pichat-jobs--run-saved (owner id &optional binding)
+  "Queue saved job ID in OWNER with optional project BINDING and return its run ID.
 Ask for run input only when the job declares a prompt, and for the
 workspace when it allows one run per workspace.  A job with a task
 adapter asks its adapter for the task instead, when it has a reader;
 another unfinished run on that task signals `pichat-job-duplicate'."
   (let* ((store (pichat-job-executor-store owner))
-         (job (pichat-job-record store 'jobs id))
+         (saved (pichat-job-record store 'jobs id))
+         (project (when (plist-get (plist-get (plist-get saved :spec) :configuration) :portable)
+                    (or binding (pichat-job-project (project-prompt-project-dir)))))
+         (job (pichat-job-bind saved project))
          (spec (plist-get job :spec))
          (task (pichat-job-task-adapter job "work"))
          ;; Refuse before asking anything when the job cannot run now.
          (_ (when-let* ((pending (pichat-job-conflicting-run store id nil task)))
               (user-error "This job already has an unfinished run (%s); wait for it or cancel it"
                           (pichat-jobs--status owner pending))))
-         (directory (when (and (not task) (equal (pichat-job-concurrency spec) "workspace"))
+         (directory (when (and (not task) (not project) (equal (pichat-job-concurrency spec) "workspace"))
                       (pichat-jobs--read-workspace owner spec)))
          (input (or (and task (pichat-job-task-read job))
                     (pichat-jobs--read-input spec))))
     (pichat-job-executor-submit-options
      owner (append (list :job-id id :input input)
+                   (when project (list :project project))
                    (when directory (list :directory directory))))))
 
 (defun pichat-jobs--workspace-roots (identity)
@@ -3406,7 +3423,7 @@ are folded below it."
       (insert (propertize "Saved edits differ from last import; reimport requires replacement confirmation.\n"
                           'face 'warning)))
     (insert (format "Workspace: %s · %s%s\n\n"
-                    (propertize (abbreviate-file-name (plist-get spec :directory))
+                    (propertize (abbreviate-file-name (or (plist-get spec :directory) "Selected project"))
                                 'help-echo (plist-get spec :directory))
                     (plist-get (plist-get (plist-get spec :configuration) :transport) :label)
                     (if (equal (pichat-job-concurrency spec) "job") ""
@@ -4647,6 +4664,8 @@ nothing: cancel the choice and keep the draft unchanged."
                         (null pichat-jobs--section))))
     (user-error "Job view changed; reopen Edit"))
   (let ((job (pichat-job-record (pichat-jobs--store) 'jobs id)))
+    (when (plist-get (plist-get (plist-get job :spec) :configuration) :portable)
+      (user-error "Edit the global definition and reimport it"))
     (pichat-job--settings-start
      (pichat-job--composer-create
       :origin (current-buffer) :owner owner :job job

@@ -213,7 +213,11 @@ only; the ones meant for other packages are listed in
     local files only, with file name handlers disabled, runs no process
     and owns no store.
   - `pichat-job-executor.el`: runtime orchestration and timer wakeups.
-  - `pichat-job-launch.el`: launch settings capture.
+  - `pichat-job-launch.el`: launch settings capture and dispatch checks.
+    Global jobs retain a local project policy. Core binds a copy to the
+    selected project's identity before admission; the executor uses the
+    same binding before calling task adapters. The run and its after-run
+    snapshot own the concrete settings, not the current buffer.
   - `pichat-job-followup.el`: pure follow-up policy; requires no store,
     executor or UI. Follow-up dispatch joins the originating store
     transaction.

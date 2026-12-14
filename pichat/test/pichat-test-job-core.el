@@ -1446,7 +1446,7 @@ tool result.  Return the run ID and its attempt token as a cons."
           (should (equal (plist-get before :identity) (plist-get after :identity)))
           (should (equal (plist-get after :file) b)))))))
 
-(ert-deftest pichat-job-definition-global-cwd-must-be-explicit-and-absolute ()
+(ert-deftest pichat-job-definition-global-rejects-fixed-directory ()
   (pichat-test-job-definition--require)
   (pichat-test-job--with-store
     (let* ((root (expand-file-name "jobs/" directory))

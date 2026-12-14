@@ -129,7 +129,14 @@ that restarts the worker therefore needs:
                  "pichat_job_run_inspect" "pichat_job_run_evidence"))
 ```
 
+A global after-run job uses the originating project. Repeat and Continue
+work retain the run's project even if you have switched buffers.
+
 ## Schedules
+
+When saving timing for a global job, choose the local project to run in.
+The schedule keeps that project until you replace the timing. A chat can
+set timing only for its own project.
 
 In a saved job's report, open **Actions** and choose **Set schedule…**
 (**Change…** if the job already has timing):
@@ -248,9 +255,24 @@ cause of the failure, then request a fresh worker run for the same task
 if it is still appropriate. The new worker can change files again. Its
 stop starts a new reviewer; it does not repair the earlier chain.
 
-Use the `plan-reviewer` preset for the reviewer. Re-import the saved job
-when its preset changes. For unattended reviews and advances, check the
-approval rules for the verdict, correction and continuation tools first.
+Import the global `plan-reviewer` before `plan-worker`. Use current
+settings when reimporting after a preset change. For unattended reviews
+and advances, check the approval rules for the verdict, correction and
+continuation tools first.
+
+In this configuration the reviewer uses `pichat_plan_review` to read the
+assigned plan, workspace, change log, diff and worker verification. No
+repository MCP server is needed. The worker records one line in its answer:
+
+```text
+Verification: {"commit":"FULL_JJ_COMMIT_ID","checks":[{"name":"CHECK","passed":true,"result":"RESULT"}]}
+```
+
+This is the worker's report, not an independent test. Reviewers must STOP
+if evidence is insufficient. `my/plan-review-policy` in personal Emacs
+settings can require named checks and an independent check. Only a function
+you configure for that project can run the independent check, in the bound
+workspace. Missing checks, failures or a different revision block ACCEPT.
 
 ### Several plans at once
 

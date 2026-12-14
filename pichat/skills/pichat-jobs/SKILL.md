@@ -39,9 +39,9 @@ Project example (directory omitted means the selected project root):
 }
 ```
 
-Replace `provider/model-id` with the user's concrete choice. A global
-file also needs an absolute Emacs-visible `directory`, for example
-`"/path/to/project"`. Relative paths resolve against the selected project
+Replace `provider/model-id` with the user's concrete choice. For global
+files omit `directory` and use only the local target. Each run selects a
+project. In project files relative paths resolve against the project
 root, not `.pi/jobs/`. PiChat expands neither tilde nor environment
 variables. Omit `target` for local execution or name a configured SSH
 target. Do not embed executables, credentials, mappings or target definitions.
@@ -54,7 +54,8 @@ Optional `"concurrency"` says which runs may overlap: `"job"` (the
 default) runs one at a time per job, `"workspace"` one at a time per local
 jj workspace, shared with other jobs that use it, and `"parallel"` lets runs
 overlap, for example for read-only research. `"workspace"` needs a local
-target and a `directory` in a jj workspace. None of them is a sandbox.
+target and a working directory in a jj workspace (for a global job, the
+selected project). None of them is a sandbox.
 
 Optional `"after_job": {"scope": "project", "id": "plan-reviewer"}` sets a
 saved after-run default. `project` means the same repository's `.pi/jobs/`;
@@ -81,7 +82,8 @@ from that preset; execution settings/environment are not a sandbox.
 - `input`: at most 200 characters on one line.
 - `after_job`: exactly `scope` and `id`.
 - `concurrency`: `job`, `workspace` or `parallel`.
-- No recursion, dotfiles or symlink source files/resource directories.
+- No recursion, dotfiles or symlink files. Only the global `jobs/` directory
+  may link to a readable local directory; project `.pi/` and `jobs/` may not.
 - Identity is scope kind + canonical scope root + ID, NOT the filename.
   Same-scope duplicate IDs are errors; project/global and separate projects do
   not shadow one another. Rename within a scope keeps identity; moving scopes

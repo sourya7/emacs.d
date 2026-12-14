@@ -1257,6 +1257,27 @@ first.  Nothing is pumped, so runs start only when the test claims them."
   (plist-get (pichat-test-job-tool-ok "pichat_job_run_now" (list :job_id job) session)
              :run_id))
 
+(ert-deftest pichat-job-portable-chat-binds-approval-start-and-cancel ()
+  (pichat-test-with-chain-chat
+    (let* ((root (pichat-test-jj-repository (expand-file-name "root" project-dir)))
+           (job (pichat-test-job--import store (pichat-test-job--define "global" agent-dir "work")))
+           (params (list :job_id job))
+           (pichat-tools-calling-session session)
+           (default-directory agent-dir))
+      (setf (pichat-session-owner-directory session) root
+            (pichat-session-owner-scope-key session) (concat "project|local|" root))
+      (should (string-match-p (regexp-quote root) (pichat-job-tools-run-now-summary params)))
+      (should-error (pichat-job-tools-run-now (append params (list :directory project-dir))))
+      (should-error (pichat-job-tools-run-now params (lambda (_) (user-error "Denied"))))
+      (should (seq-empty-p (pichat-job-records store 'runs)))
+      (let* ((id (pichat-test-chain-start job session))
+             (spec (plist-get (pichat-job-record store 'runs id) :spec)))
+        (should (equal root (plist-get spec :directory)))
+        (let ((pichat-tools-calling-session nil))
+          (should-error (pichat-job-tools-run-cancel (list :run_id id))))
+        (pichat-job-tools-run-cancel (list :run_id id))
+        (should (equal "cancelled" (plist-get (pichat-job-record store 'runs id) :result)))))))
+
 (defun pichat-test-chain-end (executor run result &optional evidence)
   "Claim queued RUN in EXECUTOR's store and end it with RESULT.
 RESULT is completed, failed or uncertain; a completed run may have

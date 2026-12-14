@@ -287,6 +287,11 @@ Jobs:
 - `pichat-jobs-executor`: the job executor; nil until Jobs starts, unless
   you ask to start it.
 - `pichat-job-record`, `pichat-job-executor-store`: read a job or job run.
+- `pichat-job-project` captures a local project root for a global job.
+  Pass that value as `:project` to `pichat-job-executor-submit-options`
+  with `:job-id` and any declared `:input`. Capture it before changing
+  buffers. `:directory` is only for choosing another jj workspace of
+  the same repository. Neither option is a model input.
 - `pichat-job-executor-notify-changed`: tell observers after changing the
   store yourself.
 - `pichat-jobs-selected-runs`: the job runs selected with

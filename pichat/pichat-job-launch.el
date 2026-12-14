@@ -188,6 +188,13 @@ Complete command wrappers are not supported."
                     :mappings (pichat-job-launch--pairs (pichat-path-context-mappings context))
                     :strict (if (pichat-path-context-strict-p context) t :false))))))))
 
+(defun pichat-job-launch-project-error (spec)
+  "Return a reason to refuse portable SPEC before dispatch, or nil."
+  (when (plist-get (plist-get spec :configuration) :portable)
+    (condition-case err
+        (progn (pichat-job-launch-prepare spec) nil)
+      (error (error-message-string err)))))
+
 (defun pichat-job-launch-prepare (spec)
   "Prepare a runtime from job SPEC without starting it or changing focus.
 Return (SESSION COMMAND) using the job's stored settings, not the current
@@ -207,6 +214,14 @@ preset or target definitions."
                  (file-name-absolute-p runtime-directory)
                  (not (file-remote-p runtime-directory)) command)
       (user-error "Invalid captured job launch configuration"))
+    (when (plist-get config :portable)
+      (when-let* ((missing (pichat-tool-selection-emacs-unavailable
+                            tools (pichat-rpc-bridge-p transport))))
+        (user-error "Unavailable job tools: %s" (string-join missing ", ")))
+      (unless (and (equal directory runtime-directory)
+                   (equal (plist-get spec :project) (pichat-job-project directory))
+                   (eq (pichat-transport-kind transport) 'local))
+        (user-error "Project changed; start the job again")))
     (pichat-job-launch--check-extensions preset command)
     (let* ((scope (pichat-scope-for-directory directory nil transport))
            (session (pichat-session-make

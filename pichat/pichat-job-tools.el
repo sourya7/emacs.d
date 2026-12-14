@@ -44,6 +44,10 @@
 (declare-function pichat-off "pichat-events")
 (defvar pichat-job-executor-chain-finished-functions)
 (defvar pichat-job-executor-chain-forgotten-functions)
+(declare-function pichat-job-project "pichat-job-core")
+(declare-function pichat-job-bind "pichat-job-core")
+(declare-function pichat-session-owner-scope-key "pichat-session")
+(declare-function pichat-session-owner-directory "pichat-session")
 (declare-function pichat-job-records "pichat-job-core")
 (declare-function pichat-job-record "pichat-job-core")
 (declare-function pichat-job-input-check "pichat-job-core")
@@ -322,7 +326,10 @@ Every check runs before the first store change, so an error changes nothing."
      ((null current)
       (user-error "Saved job %s has no timing; give kind and start" id)))
     ;; After a replacement the timing is disabled, so enabling is needed.
-    (let ((enable (and (eq enabled t) (or replace (not was-enabled)))))
+    (let ((enable (and (eq enabled t) (or replace (not was-enabled))))
+          (project (pichat-job-tools--project owner job)))
+      (when (and project current (not (equal project (plist-get (plist-get job :schedule) :project))))
+        (user-error "This schedule belongs to another project; change it in Jobs"))
       (when (and rule (plist-get (plist-get job :spec) :input))
         (user-error "Saved job %s takes run input, so it cannot be scheduled" id))
       (when enable
@@ -331,9 +338,9 @@ Every check runs before the first store change, so an error changes nothing."
         (unless (pichat-job-schedule-next (if kind-p rule current) (float-time))
           (user-error "This one-time schedule is in the past; give a future start"))
         ;; Validate the saved job's configuration without launching it.
-        (pichat-job-launch-prepare (plist-get job :spec)))
+        (pichat-job-launch-prepare (plist-get (pichat-job-bind job project) :spec)))
       (when replace
-        (pichat-job-executor-schedule-change owner id rule)
+        (pichat-job-executor-schedule-change owner id rule project)
         (push (if rule "timing saved" "timing removed") changes))
       (cond
        (enable
@@ -361,6 +368,20 @@ Every check runs before the first store change, so an error changes nothing."
                                            pichat-jobs-max-concurrency)))
       (unless (eq (plist-get admission :ready) t)
         (plist-get admission :reason)))))
+
+(defun pichat-job-tools--project (owner job)
+  "Identify JOB's project from the calling runtime in OWNER, never tool input."
+  (when (plist-get (plist-get (plist-get job :spec) :configuration) :portable)
+    (if-let* ((id (pichat-job-tools--caller-run owner)))
+        (let ((run (pichat-job-record (pichat-job-executor-store owner) 'runs id)))
+          (or (plist-get (plist-get run :spec) :project)
+              (user-error "Calling run has no project binding")))
+      (let* ((chat pichat-tools-calling-session)
+             (root (and chat (pichat-session-owner-directory chat))))
+        (unless (and root (equal (pichat-session-owner-scope-key chat)
+                                 (concat "project|local|" root)))
+          (user-error "Start this job from a local project chat"))
+        (pichat-job-project root)))))
 
 (defun pichat-job-tools-run-now (params &optional guard remember)
   "Start the saved job in PARAMS as in Jobs and return JSON.
@@ -412,6 +433,8 @@ unfinished run, nothing starts and the result names that run with
            (run-id (condition-case err
                        (pichat-job-executor-submit-options
                         owner (append (list :job-id id :input input :label label)
+                                      (when-let* ((project (pichat-job-tools--project owner job)))
+                                        (list :project project))
                                       (when caller (list :requested-by caller)))
                         ;; A chat caller starts a new chain: remember the chat
                         ;; before anything can finish the run.
@@ -461,7 +484,16 @@ Scheduled and queued runs are removed; active runs are asked to abort."
   (let* ((id (pichat-job-tools--run-id-param params))
          (owner (pichat-job-tools--owner))
          (store (pichat-job-executor-store owner)))
-    (pichat-job-tools--find-run store id)
+    (let* ((run (pichat-job-tools--find-run store id))
+           (project (plist-get (plist-get run :spec) :project)))
+      (when project
+        (let* ((root (plist-get (pichat-job-chain store id) :root))
+               (entry (pichat-job-executor-chain-entry owner root))
+               (chat (plist-get entry :chat)))
+          (unless (and chat (eq pichat-tools-calling-session (plist-get chat :session))
+                       (not (pichat-job-conversation-address-lost chat))
+                       (equal project (pichat-job-tools--project owner run)))
+            (user-error "Cancel this run from its starting chat or Jobs")))))
     (when (equal id (pichat-job-tools--caller-run owner))
       (user-error "Job run %s is this runtime's own run; it cannot cancel itself" id))
     (pichat-job-executor-cancel owner id)
@@ -1073,7 +1105,8 @@ Run from `pichat-job-executor-chain-forgotten-functions'.  Nothing is sent."
 (defun pichat-job-tools--job-label (id)
   "Describe saved job ID for an approval prompt."
   (let ((job (pichat-job-tools--find (pichat-job-executor-store (pichat-job-tools--owner)) id)))
-    (pichat-job-tools--spec-label (plist-get job :spec))))
+    (pichat-job-tools--spec-label
+     (plist-get (pichat-job-bind job (pichat-job-tools--project (pichat-job-tools--owner) job)) :spec))))
 
 (defun pichat-job-tools--local-time (instant)
   "Return Unix INSTANT as host-local time with its offset."

@@ -2,7 +2,13 @@
 
 ;; Load after pichat-plan-loop-test.el and pichat-plan-control.el.
 (require 'pichat-test-job-tools)
+(require 'pichat-test-jobs)
 (require 'pichat-plan-control)
+(require 'pichat-plan-review)
+
+(defconst my/test-review-tools
+  (mapcar (lambda (name) (cons name (gethash name pichat-tools-registry)))
+          '("pichat_plan_review" "pichat_job_report_verdict")))
 
 (defconst my/test-start-tool (gethash "pichat_plan_start" pichat-tools-registry))
 
@@ -15,14 +21,22 @@
               (w1 (pichat-test-jj-workspace repo (expand-file-name "ws/one" directory)))
               (w2 (pichat-test-jj-workspace repo (expand-file-name "ws/two" directory)))
               (default-directory repo)
-              (reviewer (pichat-job-save store (pichat-test-job--workspace-spec repo 'default "Review")
-                                         nil (pichat-test-job--authored repo "plan-reviewer")))
-              (worker (pichat-job-save store (append (list :after-job-id reviewer :input "Task")
-                                                     (pichat-test-job--workspace-spec repo 'default))
-                                       nil (pichat-test-job--authored repo "plan-worker")))
+              (pichat-presets (copy-tree pichat-presets t))
+              (_preset (pichat-make-preset 'plan-reviewer :tools '("read")
+                         :emacs-tools '("pichat_plan_review" "pichat_job_report_verdict")))
+              (reviewer (pichat-test-job--import
+                         store (pichat-test-job--define "global" agent-dir "plan-reviewer"
+                                                        :preset "plan-reviewer")))
+              (worker (pichat-test-job--import
+                       store (pichat-test-job--define "global" agent-dir "plan-worker" :input "Task"
+                                                      :after_job '(:scope "global" :id "plan-reviewer"))))
               (pichat-tools-calling-session session)
               (pichat-jobs-max-notified-runs 10)
               (pichat-jobs-max-concurrency 9))
+         (dolist (tool my/test-review-tools)
+           (puthash (car tool) (cdr tool) pichat-tools-registry))
+         (setf (pichat-session-owner-directory session) repo
+               (pichat-session-owner-scope-key session) (concat "project|local|" repo))
          (cl-labels
              ((prepare (plan path)
                 (pichat-plan-loop-test--write "workspace-show.json"
@@ -40,7 +54,9 @@
                        (attempt (plist-get (pichat-job-claim store id 9) :attempt)))
                   (pichat-job-advance store id attempt "running") id))
               (report (id root verdict &optional plan)
-                (cl-letf (((symbol-function 'pichat-job-executor-session-run)
+                ;; Chain policy tests assume the revision check passed.
+                (cl-letf (((symbol-function 'my/plan-review-accept) #'ignore)
+                          ((symbol-function 'pichat-job-executor-session-run)
                            (lambda (_owner _session) id)))
                   (pichat-tool/pichat_job_report_verdict
                    (list :worker_run_id root :plan_id (or plan "a") :scope "One" :round 1 :verdict verdict))))
@@ -104,7 +120,7 @@
         (should-error (report ra b "ACCEPT"))
         (report ra a "ACCEPT")
         (pichat-job-executor-submit-options
-         executor (list :job-id worker :requested-by rb
+         executor (list :job-id worker :requested-by rb :project (pichat-job-project repo)
                         :input "plan: b; scope: One\nfindings (round 1):\n1. Fix"))
         (report rb b "CHANGES" "b")
         (finish rb) (finish ra)
@@ -162,5 +178,62 @@
           (should-error (my/plan-advance executor a))
           (should (eq t (plist-get (status b) :automatic)))
           (should (pichat-job-claim store b 9)))))))
+
+(ert-deftest pichat-plan-loop-review-reads-only-the-assigned-jj-change ()
+  (pichat-test-with-job-executor ()
+    (let* ((process-environment (cons (concat "HOME=" agent-dir) process-environment))
+           (root (file-truename project-dir))
+           (default-directory root)
+           (_ (should (zerop (call-process "jj" nil nil nil "git" "init"))))
+           (project (pichat-job-project root))
+           (change (my/plan-review-jj root "log" "--no-graph" "-r" "@" "-T" "change_id"))
+           (workspace (pichat-job-workspace-key (pichat-job-workspace-identity root)))
+           (spec (list :directory root :project project))
+           (data (list :plan "a" :project "example" :path root :binding "binding" :task "One"))
+           (task (list :adapter "plan-loop" :data data))
+           (work (list :id "work" :spec spec :workspace workspace :dispatch '(:run-id "review")
+                       :task (cons :role (cons "work" task))))
+           (review (list :id "review" :state "running" :spec spec :workspace workspace
+                         :task (cons :role (cons "after-run" task))
+                         :trigger '(:origin-run "work") :event (list :run-id "work")))
+           (pichat-jobs--executor executor)
+           (pichat-jobs-file (pichat-job-store-file store)))
+      (cl-letf (((symbol-function 'pichat-job-executor-session-run) (lambda (&rest _) "review"))
+                ((symbol-function 'pichat-job-record)
+                 (lambda (_store _kind id) (if (equal id "work") work review)))
+                ((symbol-function 'my/plan-loop--helper)
+                 (lambda (directory &rest args)
+                   (should (equal directory root))
+                   (should (equal args '("workspace" "show" "a")))
+                   (list :plan_id "a" :state "bound" :project "example" :local (list :workspace_path root)
+                         :binding (list :binding_id "binding" :changes (list (list :change_id change :scope "One")))))))
+        (dolist (section '("workspace" "log" "diff"))
+          (should (json-parse-string (my/plan-review-read (list :section section)))))
+        (should-error (my/plan-review-read '(:section "log" :revision "all()")))
+        (should-error (my/plan-review-read '(:section "diff" :path "/")))
+        (setf (plist-get (plist-get review :event) :run-id) "foreign")
+        (should-error (my/plan-review-context))
+        (setf (plist-get (plist-get review :event) :run-id) "work")
+        (setq change "@ | all()")
+        (should-error (my/plan-review-context))))))
+
+(ert-deftest pichat-plan-loop-review-requires-current-verification ()
+  (let* ((context '(:commit "current" :worker (:id "work" :result "completed")))
+         (answer "Verification: {\"commit\":\"current\",\"checks\":[{\"name\":\"ERT\",\"passed\":true,\"result\":\"2 passed\"}]}"))
+    (cl-letf (((symbol-function 'my/plan-review-context) (lambda () context))
+              ((symbol-function 'pichat-jobs-run-answer) (lambda (_) answer)))
+      (my/plan-review-accept "work")
+      (should-error (my/plan-review-accept "other"))
+      (let ((context (plist-put (copy-sequence context) :commit "other")))
+        (should-not (eq t (plist-get (my/plan-review-verification context) :passed))))
+      (setq context (plist-put context :policy '(:independent t)))
+      (should-error (my/plan-review-accept "work"))
+      (setq context (plist-put context :policy '(:checks ("other"))))
+      (should-error (my/plan-review-accept "work"))
+      (setq context (plist-put context :policy nil))
+      (setq answer (string-replace "true" "false" answer))
+      (should-error (my/plan-review-accept "work"))
+      (setq answer nil)
+      (should-error (my/plan-review-accept "work")))))
 
 (provide 'pichat-plan-control-test)

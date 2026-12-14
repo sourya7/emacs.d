@@ -317,9 +317,9 @@ Retain identical timers: refreshing a late timer must not skip its due work."
                              (message "%s" (pichat-job-executor-schedule-error executor))))))))
              (puthash id entry timers)))) wanted))))
 
-(defun pichat-job-executor-schedule-change (executor id rule)
-  "Save ID's RULE disabled, then update EXECUTOR's timer ownership."
-  (pichat-job-schedule-set (pichat-job-executor-store executor) id rule)
+(defun pichat-job-executor-schedule-change (executor id rule &optional project)
+  "Save ID's RULE and PROJECT disabled, then update EXECUTOR's timer ownership."
+  (pichat-job-schedule-set (pichat-job-executor-store executor) id rule project)
   (pichat-job-executor-schedule-refresh executor)
   (pichat-job-executor-notify-changed executor))
 
@@ -1225,7 +1225,8 @@ error only reaches FAILURE as a report; a quit propagates."
                      ;; Recheck and claim with nothing in between: a run never
                      ;; starts in another workspace than the one it waited for.
                      ;; A work run on a task also asks its task adapter.
-                     ((when-let* ((reason (or (and (plist-get run :workspace)
+                     ((when-let* ((reason (or (pichat-job-launch-project-error (plist-get run :spec))
+                                              (and (plist-get run :workspace)
                                                    (pichat-job-workspace-recheck store id))
                                               (pichat-job-task-recheck run))))
                         (pichat-job-refuse-queued store id reason pichat-jobs-queue-limit)
@@ -1256,8 +1257,23 @@ Continue work, using the run input.  Callers never supply the task."
   (let* ((origin-id (or (plist-get options :repeat-of) (plist-get options :continue-of)))
          (origin (and origin-id (pichat-job-record store 'runs origin-id)))
          (job-id (or (plist-get options :job-id) (plist-get origin :job-id)))
-         (job (and job-id (seq-find (lambda (job) (equal job-id (plist-get job :id)))
-                                    (pichat-job-records store 'jobs)))))
+         (saved (and job-id (seq-find (lambda (job) (equal job-id (plist-get job :id)))
+                                      (pichat-job-records store 'jobs))))
+         (project (if origin (plist-get (plist-get origin :spec) :project)
+                    (plist-get options :project)))
+         (job (and saved (pichat-job-bind saved project))))
+    (when-let* ((caller (plist-get options :requested-by))
+                (parent (pichat-job-record store 'runs caller))
+                (binding (plist-get (plist-get parent :spec) :project)))
+      (unless (equal project binding)
+        (user-error "Start a job in the originating project")))
+    (when (and job (pichat-job-task-adapter job "work"))
+      (let* ((after-id (plist-get (plist-get job :spec) :after-job-id))
+             (after (and after-id (pichat-job-record store 'jobs after-id))))
+        (pichat-job-task-validate job after)
+        (when (and project after)
+          (pichat-job-launch-prepare (plist-get (pichat-job-bind after project) :spec)))))
+    (when (and job project) (pichat-job-launch-prepare (plist-get job :spec)))
     (if (and job (pichat-job-task-adapter job "work")
              (not (equal (plist-get (plist-get origin :task) :role) "after-run")))
         (append (list :task (pichat-job-resolve-task

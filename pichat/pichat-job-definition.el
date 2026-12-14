@@ -160,9 +160,11 @@ This only resolves a path; it does not scan files or infer an execution target."
   "Read FILE in SCOPE at canonical ROOT and attach provenance and cwd."
   (let* ((definition (pichat-job-definition--read file))
          (directory (plist-get definition :directory)))
-    (when (and (equal scope "global")
-               (not (and directory (file-name-absolute-p directory))))
-      (pichat-job-definition--fail "Global jobs require an explicit absolute directory"))
+    (when (equal scope "global")
+      (when directory
+        (pichat-job-definition--fail "Omit directory for global jobs; choose a project at run time"))
+      (unless (equal (or (plist-get (plist-get definition :target) :name) "local") "local")
+        (pichat-job-definition--fail "Global jobs require a local target")))
     (when-let* ((link (plist-get definition :after-job)))
       ;; A global file has no repository, so it may only name another global job.
       (when (and (equal scope "global") (equal (plist-get link :scope) "project"))
@@ -173,7 +175,8 @@ This only resolves a path; it does not scan files or infer an execution target."
     (list :scope scope :root root :file file
           :identity (vector scope root (plist-get definition :id))
           :definition definition
-          :directory (file-name-as-directory (expand-file-name (or directory ".") root)))))
+          :directory (when (equal scope "project")
+                       (file-name-as-directory (expand-file-name (or directory ".") root))))))
 
 (defun pichat-job-definition--diagnostic (file err)
   "Make a bounded diagnostic for FILE and condition ERR."
@@ -185,8 +188,8 @@ This only resolves a path; it does not scan files or infer an execution target."
   (let ((case-fold-search nil) records diagnostics)
     (condition-case err
         (progn
-          (when (or (file-symlink-p (directory-file-name directory))
-                    (and (equal scope "project")
+          (when (and (equal scope "project")
+                     (or (file-symlink-p (directory-file-name directory))
                          (file-symlink-p (expand-file-name ".pi" root))))
             (pichat-job-definition--fail "Symbolic-link job resource directories are unsupported"))
           ;; Check the known parent too: an inaccessible .pi directory must
@@ -196,6 +199,14 @@ This only resolves a path; it does not scan files or infer an execution target."
                        (not (and (file-directory-p parent) (file-readable-p parent)
                                  (file-accessible-directory-p parent))))
               (pichat-job-definition--fail "Job resource parent must be readable and searchable")))
+          ;; Read through the resolved path so review pins the target,
+          ;; while ROOT still identifies the agent that owns the definition.
+          (when (file-symlink-p (directory-file-name directory))
+            (unless (file-directory-p directory)
+              (pichat-job-definition--fail "Broken job directory link"))
+            (setq directory (file-truename directory))
+            (when (file-remote-p directory)
+              (pichat-job-definition--fail "Job directory must be local")))
           (when (file-exists-p directory)
             (unless (and (file-directory-p directory) (file-readable-p directory)
                          (file-accessible-directory-p directory))

@@ -77,6 +77,8 @@ NAME is a short string.  PROPERTIES:
 :recheck    function called with DIRECTORY and the run's :data right
             before a queued work run starts.  It returns nil when the
             run may start, else why not; the run then fails unstarted.
+:validate   optional function called with the worker and its saved after-run
+            job before resolution.  Signal if the pair cannot handle tasks.
 :read       optional function called with DIRECTORY that asks the user
             for the task and returns the run input, used by Run job."
   (unless (pichat-job-task-text-p name 40)
@@ -120,6 +122,12 @@ its :after-run)."
   "Return the properties of task adapter NAME, or signal that it is missing."
   (or (cdr (assoc name pichat-job-task-adapters))
       (pichat-job-task--fail "Task adapter %s is not configured; check your PiChat setup" name)))
+
+(defun pichat-job-task-validate (job after)
+  "Check JOB and AFTER before the adapter can create a workspace."
+  (when-let* ((name (pichat-job-task-adapter job "work"))
+              (check (plist-get (pichat-job-task--properties name) :validate)))
+    (funcall check job after)))
 
 (defun pichat-job-task-data-p (data)
   "Return non-nil if DATA is a small plist of keywords and one-line strings."

@@ -211,7 +211,10 @@ The current selection is the default.  This stages timing only."
       (when (and rule (equal (plist-get rule :kind) "once")
                  (<= (plist-get rule :start) (float-time)))
         (user-error "Choose a future time for this one-shot"))
-      (pichat-job-executor-schedule-change (plist-get scope :owner) (plist-get scope :id) rule))
+      (let ((project (when (and rule (plist-get (plist-get (plist-get job :spec) :configuration) :portable))
+                       (pichat-job-project (project-prompt-project-dir)))))
+        (pichat-job-schedule-ui--current scope)
+        (pichat-job-executor-schedule-change (plist-get scope :owner) (plist-get scope :id) rule project)))
     (setf (plist-get scope :closed) t)))
 
 (defun pichat-job-schedule-ui--heading ()
@@ -239,9 +242,12 @@ EXPECTED is the reviewed job definition; refuse if it has changed."
          (next (or (pichat-job-schedule-next rule (float-time))
                    (user-error "Time has passed; reschedule this one-shot"))))
     ;; Pure preparation checks captured configuration; do not launch or discover.
-    (pichat-job-launch-prepare (plist-get expected :spec))
+    (pichat-job-launch-prepare
+     (plist-get (pichat-job-bind expected (plist-get schedule :project)) :spec))
     (when (yes-or-no-p
-           (format "Enable, next %s? " (pichat-job-schedule-ui-time next)))
+           (format "Enable%s, next %s? "
+                   (if-let* ((root (plist-get (plist-get schedule :project) :root)))
+                       (concat " in " root) "") (pichat-job-schedule-ui-time next)))
       (unless (equal expected (pichat-job-record (pichat-job-executor-store owner) 'jobs id))
         (user-error "Job changed; review its schedule again"))
       (pichat-job-executor-schedule-enable owner id t))))

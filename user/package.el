@@ -20,6 +20,7 @@
    pichat
    pichat-plan-loop
    pichat-plan-control
+   pichat-plan-review
    org
    ;ruby
    ;clojure

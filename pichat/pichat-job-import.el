@@ -70,7 +70,7 @@ job being updated, which cannot follow itself."
                        (let ((identity (plist-get (plist-get job :source) :identity)))
                          (and identity (equal (aref identity 0) scope)
                               (equal (aref identity 2) id)
-                              (or (equal scope "global")
+                              (or (and (equal scope "global") (equal (plist-get record :scope) "project"))
                                   (equal (aref identity 1) (plist-get record :root))))))
                      (pichat-job-records store 'jobs))))
       (cond
@@ -100,8 +100,15 @@ default is kept only while no import has set it."
     (unless target (user-error "Unknown named target: %s (no local fallback)" target-name))
     (let ((spec (pichat-job-launch-capture
                  (plist-get data :title) (plist-get data :instructions)
-                 (plist-get record :directory)
+                 (or (plist-get record :directory) (plist-get record :root))
                  (list :preset preset :model (plist-get data :model) :target target))))
+      (when (equal (plist-get record :scope) "global")
+        (let ((config (plist-get spec :configuration)))
+          (unless (equal (plist-get config :runtime-directory) (plist-get spec :directory))
+            (user-error "Global jobs cannot use a mapped working directory"))
+          (setf (plist-get spec :directory) nil
+                (plist-get config :runtime-directory) nil
+                (plist-get spec :configuration) (plist-put config :portable t))))
       (when (plist-member (plist-get previous :spec) :resources)
         (setq spec (plist-put spec :resources (plist-get (plist-get previous :spec) :resources))))
       (cond (after-job (setq spec (plist-put spec :after-job-id (plist-get after-job :id))))
@@ -122,7 +129,7 @@ workspace yet is saved, but cannot run until it is."
   (append
    (when (plist-get (plist-get after-job :spec) :after-job-id)
      (list "The after-run job has its own after-run job; it is ignored when that job runs as a follow-up"))
-   (when (equal (pichat-job-concurrency spec) "workspace")
+   (when (and (plist-get spec :directory) (equal (pichat-job-concurrency spec) "workspace"))
      (condition-case err
          (progn (pichat-job-workspace-identity (plist-get spec :directory)) nil)
        (pichat-job-workspace-error

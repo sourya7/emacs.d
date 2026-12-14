@@ -246,9 +246,28 @@ Return the run input \"plan: <plan-id>; scope: <task heading>\"."
                                      nil t nil nil default))))
     (format "plan: %s; scope: %s" plan heading)))
 
+(defun my/plan-loop-validate (worker reviewer)
+  "Reject an incompatible WORKER and REVIEWER before preparing a workspace."
+  (let* ((source (plist-get worker :source))
+         (identity (plist-get source :identity))
+         (config (plist-get (plist-get reviewer :spec) :configuration))
+         (tools (plist-get config :tools)))
+    (unless (and identity (equal "global" (aref identity 0))
+                 (equal (plist-get (plist-get reviewer :source) :identity)
+                        (vector "global" (aref identity 1) "plan-reviewer"))
+                 (plist-get config :portable)
+                 (equal (plist-get (plist-get config :preset) :name) "plan-reviewer")
+                 (equal (plist-get tools :builtins) ["read"])
+                 (seq-empty-p (plist-get tools :mcp))
+                 (seq-empty-p (plist-get tools :extensions))
+                 (seq-contains-p (plist-get tools :emacs) "pichat_plan_review" #'equal)
+                 (seq-contains-p (plist-get tools :emacs) "pichat_job_report_verdict" #'equal))
+      (user-error "Reimport the global plan-reviewer and then plan-worker with current settings"))))
+
 (with-eval-after-load 'pichat-job-task
   (pichat-job-task-define
    "plan-loop" :jobs '("plan-worker") :after-run '("plan-reviewer")
+   :validate #'my/plan-loop-validate
    :lookup t :resolve #'my/plan-loop-resolve :recheck #'my/plan-loop-recheck :read #'my/plan-loop-read))
 
 (provide 'pichat-plan-loop)

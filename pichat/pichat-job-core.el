@@ -17,6 +17,7 @@
 (require 'json)
 (require 'seq)
 (require 'subr-x)
+(require 'project)
 (require 'pichat-job-followup)
 (require 'pichat-job-schedule)
 (require 'pichat-job-task)
@@ -227,13 +228,59 @@ characters without control characters."
                       pichat-job-label-max-length))
   label)
 
+(defun pichat-job-project (directory)
+  "Return a binding to the local project rooted at DIRECTORY.
+Include filesystem identity so a replacement checkout cannot inherit work."
+  (unless (and (stringp directory) (file-name-absolute-p directory)
+               (not (file-remote-p directory)) (file-accessible-directory-p directory))
+    (pichat-job--fail "Choose an accessible local project root"))
+  (let* ((root (file-name-as-directory (file-truename directory)))
+         (project (project-current nil root))
+         (markers (seq-filter #'file-exists-p
+                              (mapcar (lambda (name) (expand-file-name name root))
+                                      '(".git" ".jj")))))
+    (unless (or (and project (equal root (file-name-as-directory
+                                          (file-truename (project-root project)))))
+                (and (not project) (file-directory-p (expand-file-name ".jj" root))))
+      (pichat-job--fail "Not a project root: %s" root))
+    (list :root root :identity
+          (vconcat (mapcar (lambda (file)
+                             (let ((attrs (file-attributes (file-truename file))))
+                               (unless attrs (pichat-job--fail "Missing project metadata"))
+                               (format "%s:%s:%s" (file-truename file)
+                                       (file-attribute-device-number attrs)
+                                       (file-attribute-inode-number attrs))))
+                           (cons root markers))))))
+
+(defun pichat-job-bind (job project)
+  "Return JOB with its selected PROJECT resolved, without editing the store."
+  (let* ((spec (plist-get job :spec))
+         (config (plist-get spec :configuration))
+         (identity (plist-get (plist-get job :source) :identity)))
+    (cond
+     ((plist-get config :portable)
+      (unless (and project (equal project (pichat-job-project (plist-get project :root)))
+                   (equal (plist-get (plist-get config :transport) :kind) "local"))
+        (pichat-job--fail "Missing or changed local project; choose a project again"))
+      (let* ((copy (pichat-job--copy job)) (bound (plist-get copy :spec))
+             (root (plist-get project :root)))
+        (setf (plist-get bound :directory) root
+              (plist-get copy :spec) (plist-put bound :project project)
+              (plist-get (plist-get bound :configuration) :runtime-directory) root)
+        copy))
+     ((and identity (equal "global" (aref identity 0)))
+      (pichat-job--fail "Incompatible global job; reimport its definition"))
+     (t job))))
+
 (defun pichat-job--validate-spec (spec)
   "Validate a captured prompt job SPEC without resolving external settings."
   (unless (and (listp spec)
                (pichat-job--text-p (plist-get spec :title))
                (pichat-job--text-p (plist-get spec :instructions))
-               (pichat-job--text-p (plist-get spec :directory))
-               (file-name-absolute-p (plist-get spec :directory))
+               (or (and (plist-get (plist-get spec :configuration) :portable)
+                        (null (plist-get spec :directory)))
+                   (and (pichat-job--text-p (plist-get spec :directory))
+                        (file-name-absolute-p (plist-get spec :directory))))
                (consp (plist-get spec :configuration))
                (keywordp (car (plist-get spec :configuration))))
     (pichat-job--fail "Invalid captured job specification"))
@@ -863,17 +910,19 @@ another Emacs is refused before anything is removed."
         (push file removed)))
     (nreverse removed)))
 
-(defun pichat-job-schedule-set (store id rule)
+(defun pichat-job-schedule-set (store id rule &optional project)
   "Save RULE disabled on job ID in STORE, or remove timing when RULE is nil.
+A global job requires an explicit PROJECT binding with its timing.
 Never submit work.  Replacing timing invalidates all previous timer ownership."
   (when rule (pichat-job-schedule-validate-rule rule))
   (let* ((data (pichat-job--copy (pichat-job-store-data store)))
          (job (pichat-job--find data :jobs id)))
     (when (and rule (plist-get (plist-get job :spec) :input))
       (pichat-job--fail "Jobs that take run input cannot be scheduled"))
+    (when rule (pichat-job-bind job project))
     (pichat-job--stamp
      job :schedule (when rule
-                     (list :version 1 :token (pichat-job--id "schedule")
+                     (list :version 1 :token (pichat-job--id "schedule") :project project
                            :rule (pichat-job--copy rule) :enabled :false :next nil :last nil)))
     (setf (plist-get job :updated-at) (pichat-job--now))
     (pichat-job--commit store data)))
@@ -886,6 +935,7 @@ NOW is an optional explicit Unix instant.  Past one-shots cannot be enabled."
          (schedule (or (plist-get job :schedule) (pichat-job--fail "No schedule configured")))
          (next (and enabled (pichat-job-schedule-next
                              (plist-get schedule :rule) (or now (float-time))))))
+    (when enabled (pichat-job-bind job (plist-get schedule :project)))
     (when (and enabled (not next))
       (pichat-job--fail "Schedule is in the past; Run now or reschedule"))
     (setf (plist-get schedule :enabled) (if enabled t :false)
@@ -927,6 +977,7 @@ Return the submitted run ID, or nil; never launch any process here."
             (setq run-id
                   (pichat-job--enqueue-data
                    store data (list :job-id id :queue-limit queue-limit
+                                    :project (plist-get schedule :project)
                                     :schedule-trigger
                                     (append (list :kind (plist-get (plist-get schedule :rule) :kind)
                                                   :schedule-token (plist-get schedule :token)
@@ -1348,6 +1399,17 @@ constructor inside its originating transition's atomic transaction."
               spec (or spec original)
               inherited (plist-get origin :event)
               label (or label (plist-get origin :label)))
+        (when-let* ((project (plist-get original :project)))
+          (unless (and (equal (plist-get spec :directory) (plist-get project :root))
+                       (equal (plist-get (plist-get spec :configuration) :runtime-directory)
+                              (plist-get project :root))
+                       (equal (plist-get (plist-get (plist-get spec :configuration) :transport) :kind)
+                              "local"))
+            (pichat-job--fail "Repeat and Continue work must keep the original project"))
+          ;; Editing launch settings can recapture a spec without the policy.
+          (setq spec (pichat-job--copy spec))
+          (setf (plist-get spec :project) project
+                (plist-get (plist-get spec :configuration) :portable) t))
         (when inherited
           (when (plist-get options :input)
             (pichat-job--fail "A follow-up run takes no run input"))
@@ -1366,7 +1428,16 @@ constructor inside its originating transition's atomic transaction."
     (when job-id
       (unless (or repeat-of continue-of lifecycle)
         (when spec (pichat-job--fail "Choose inline work or a saved job, not both"))
-        (setq spec (plist-get (pichat-job--find data :jobs job-id) :spec))))
+        (setq spec (plist-get (pichat-job-bind (pichat-job--find data :jobs job-id)
+                                               (plist-get options :project)) :spec))))
+    (when (plist-get (plist-get spec :configuration) :portable)
+      (unless (and (not (plist-get options :directory)) (plist-get spec :project)
+                   (equal (plist-get spec :project) (pichat-job-project (plist-get spec :directory))))
+        (pichat-job--fail "Missing or changed job project")))
+    (when-let* ((binding (plist-get spec :project))
+                (parent (or origin (and requested-by (pichat-job--find data :runs requested-by)))))
+      (unless (equal binding (plist-get (plist-get parent :spec) :project))
+        (pichat-job--fail "The originating run belongs to another project")))
     (setq task (pichat-job--task-of data options job-id spec origin event))
     (when task
       (setq workspace (nth 1 task) label (or label (nth 2 task)))
@@ -1450,7 +1521,11 @@ constructor inside its originating transition's atomic transaction."
         (setf (plist-get run :label) (copy-sequence (pichat-job-label-check label))))
       (when (and (not lifecycle) (plist-get spec :after-job-id))
         (let* ((id (plist-get spec :after-job-id))
-               (handler (pichat-job--find data :jobs id)))
+               (saved (pichat-job--find data :jobs id))
+               (handler (pichat-job-bind
+                         saved (or (plist-get spec :project)
+                                   (and (plist-get (plist-get (plist-get saved :spec) :configuration) :portable)
+                                        (pichat-job-project (plist-get spec :directory)))))))
           (setf (plist-get run :after-job)
                 (list :job-id id :spec (pichat-job-followup-spec (plist-get handler :spec))))))
       (when continue-of

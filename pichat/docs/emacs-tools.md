@@ -82,6 +82,11 @@ arguments as `params` and returns a string:
 
 ## Jobs tools
 
+For a global job, the starting chat supplies its captured local project.
+A job run requesting another global job passes on its original project.
+The tools do not accept a directory. Cancel a global job run from its
+starting chat or from Jobs.
+
 The **Jobs** group lets an agent inspect saved jobs, manage their schedules
 and run, follow and cancel job runs. It cannot create or edit jobs.
 `pichat_job_schedule`, `pichat_job_run_now` and `pichat_job_run_cancel` ask

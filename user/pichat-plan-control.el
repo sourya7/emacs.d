@@ -34,6 +34,8 @@
     (unless (and data (equal (plist-get data :plan) (plist-get params :plan_id))
                  (equal (plist-get data :task) (plist-get params :scope)))
       (user-error "Not reviewing this plan and task"))
+    (when (equal (plist-get params :verdict) "ACCEPT")
+      (my/plan-review-accept (plist-get params :worker_run_id)))
     (pichat-job-report-verdict store id (plist-get params :worker_run_id)
                                (plist-get params :round) (plist-get params :verdict))
     (pichat-job-executor-notify-changed owner)
@@ -253,8 +255,12 @@ Allow a pending final step but never infer a verdict from a restart."
     (my/plan-verdict params))
   (pichat-define-tool pichat_plan_start
       (:group "Plans" :mutating once :description "Ask to start a plan task, optionally continuing after ACCEPT."
-       :approval-summary (lambda (params) (if (eq t (plist-get params :automatic))
-                                              "Continue after each ACCEPT" "One task only"))
+       :approval-summary (lambda (params)
+                           (concat (if (eq t (plist-get params :automatic))
+                                       "Continue after each ACCEPT · " "One task only · ")
+                                   (pichat-job-tools-run-now-summary
+                                    (list :job_id (plist-get params :job_id)
+                                          :input (plist-get params :input)))))
        :parameters (:type "object" :additionalProperties :json-false
                     :properties (:job_id (:type "string") :input (:type "string") :automatic (:type "boolean"))
                     :required ["job_id" "input" "automatic"]))

@@ -287,7 +287,7 @@ STORE names after-run jobs; without it the field shows the saved job ID."
          (preset (plist-get config :preset)) (tools (plist-get config :tools)))
     (list (cons "Title" (plist-get spec :title))
           (cons "Instructions" (plist-get spec :instructions))
-          (cons "Directory" (plist-get spec :directory))
+          (cons "Directory" (or (plist-get spec :directory) "Selected project"))
           (cons "Model" (plist-get config :model))
           (cons "Preset" (plist-get preset :name))
           (cons "Target" (plist-get (plist-get config :transport) :id))
@@ -388,7 +388,7 @@ STORE names after-run jobs; without it the field shows the saved job ID."
          (config (plist-get spec :configuration))
          (value (pcase field
                   (:directory (abbreviate-file-name (or (plist-get spec :directory)
-                                                       (plist-get record :directory))))
+                                                       (plist-get record :directory) "Selected project")))
                   (:model (or (plist-get config :model) (plist-get data :model)))
                   (:preset (or (plist-get (plist-get config :preset) :name)
                                (plist-get data :preset)))
@@ -565,7 +565,7 @@ This view never recaptures."
       (when (pichat-job-import-review-diverged review)
         (insert (propertize "Native edits will be replaced; confirmation required\n" 'face 'warning))))
     (insert "File: " (plist-get record :file) "\nWorkspace: "
-            (abbreviate-file-name (or (plist-get spec :directory) (plist-get record :directory)))
+            (abbreviate-file-name (or (plist-get spec :directory) (plist-get record :directory) "Selected project"))
             " · " (or (plist-get (plist-get (plist-get spec :configuration) :transport) :id)
                        (plist-get (plist-get data :target) :name) "local") "\n\n")
     (pichat-jobs--disclosure 'definition "Details" #'pichat-job-definition-ui--render-inspector)

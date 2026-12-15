@@ -8,12 +8,16 @@
 
 (defconst my/test-review-tools
   (mapcar (lambda (name) (cons name (gethash name pichat-tools-registry)))
-          '("pichat_plan_review" "pichat_job_report_verdict")))
+          '("pichat_plan_review" "pichat_job_report_verdict" "pichat_plan_start"
+            "pichat_plan_chain" "pichat_plan_continue" "pichat_plan_run_reply"
+            "pichat_plan_start_review" "pichat_plan_restart")))
 
 (defconst my/test-start-tool (gethash "pichat_plan_start" pichat-tools-registry))
 
 (defmacro my/with-plan-chat (&rest body)
-  "Run BODY with an inert chat and fake plans helper."
+  "Run BODY with an inert chat, the plan-loop jobs and a fake plans helper.
+Tool calls go through `pichat-tools-execute-json', as from a runtime, so
+parameters arrive as parsed JSON (arrays as lists)."
   (declare (indent 0))
   `(pichat-test-with-chain-delivery
      (pichat-plan-loop-test--with-helper
@@ -25,41 +29,92 @@
               (_preset (pichat-make-preset 'plan-reviewer :tools '("read")
                          :emacs-tools '("pichat_plan_review" "pichat_job_report_verdict")))
               (reviewer (pichat-test-job--import
-                         store (pichat-test-job--define "global" agent-dir "plan-reviewer"
+                         store (pichat-test-job--define "global" agent-dir "plan-reviewer-chat"
                                                         :preset "plan-reviewer")))
               (worker (pichat-test-job--import
-                       store (pichat-test-job--define "global" agent-dir "plan-worker" :input "Task"
-                                                      :after_job '(:scope "global" :id "plan-reviewer"))))
+                       store (pichat-test-job--define
+                              "global" agent-dir "plan-worker-chat" :input "Task"
+                              :after_job '(:scope "global" :id "plan-reviewer-chat"))))
               (pichat-tools-calling-session session)
               (pichat-jobs-max-notified-runs 10)
-              (pichat-jobs-max-concurrency 9))
+              (pichat-jobs-max-concurrency 9)
+              (my/plan--reservations (make-hash-table :test #'equal))
+              (change (make-string 32 ?k))
+              (plan-id "a")
+              (plan-path w1))
+         (ignore reviewer)
          (dolist (tool my/test-review-tools)
            (puthash (car tool) (cdr tool) pichat-tools-registry))
          (setf (pichat-session-owner-directory session) repo
                (pichat-session-owner-scope-key session) (concat "project|local|" repo))
          (cl-labels
-             ((prepare (plan path)
-                (pichat-plan-loop-test--write "workspace-show.json"
-                  (pichat-plan-loop-test--workspace :plan_id plan :local (list :workspace_path path)))
+             ((json (text) (json-parse-string text :object-type 'plist :array-type 'list
+                                              :null-object :null :false-object :false))
+              (call (name params)
+                ;; As from a runtime: JSON in, JSON out, errors as text.
+                (cl-letf (((symbol-function 'pichat-approval-approve-p) (lambda (&rest _) t)))
+                  (let* ((reply (json (pichat-tools-execute-json
+                                       (json-serialize (list :name name :params params)
+                                                       :null-object :null :false-object :false)
+                                       pichat-tools-calling-session 'all)))
+                         (text (plist-get (car (plist-get reply :content)) :text)))
+                    (if (eq t (plist-get reply :isError)) (user-error "%s" text) text))))
+              (bound (&rest changes)
+                (apply #'pichat-plan-loop-test--workspace
+                       :plan_id plan-id :local (list :workspace_path plan-path)
+                       :binding (list :binding_id "binding-1"
+                                      :changes (vector (list :change_id change :scope "One")))
+                       changes))
+              (facts (state &optional next workspace)
+                ;; Also from inside a tool call, which binds its own directory.
+                (let ((default-directory repo))
+                  (pichat-plan-loop-test--write "show.json"
+                    (pichat-plan-loop-test--plan :id plan-id :next_action (or next my/plan-review-ready)
+                                                 :tasks (vector (list :title "One" :state state :depth 2))))
+                  (pichat-plan-loop-test--write "workspace-show.json" (or workspace (bound)))))
+              (prepare (plan path)
+                (setq plan-id plan plan-path path)
+                (pichat-plan-loop-test--write "workspace-show.json" (bound))
                 (pichat-plan-loop-test--write "show.json"
                   (pichat-plan-loop-test--plan :id plan :tasks [(:title "One" :state "TODO" :depth 2)])))
-              (start (plan auto)
-                (plist-get (json-parse-string
-                            (pichat-tool/pichat_plan_start
-                             (list :job_id worker :input (format "plan: %s; scope: One" plan)
-                                   :automatic auto)) :object-type 'plist) :run_id))
+              (start (plan auto &optional job)
+                (plist-get (json (pichat-tool/pichat_plan_start
+                                  (list :job_id (or job worker)
+                                        :input (format "plan: %s; scope: One" plan)
+                                        :automatic auto)))
+                           :run_id))
+              (chat-start (&optional job) (start "a" t job))
+              (chain (id) (json (call "pichat_plan_chain" (list :run_id id))))
+              (to-review (id) (plist-get (json (call "pichat_plan_start_review"
+                                                     (list :worker_run_id id :reason "Record agrees")))
+                                         :run_id))
+              (to-worker (id) (plist-get (json (call "pichat_plan_restart"
+                                                     (list :reviewer_run_id id :reason "Findings are clear")))
+                                         :run_id))
+              (refused (thunk pattern)
+                (let ((err (should-error (funcall thunk))))
+                  (ert-info ((format "%S" err))
+                    (should (string-match-p pattern (error-message-string err))))))
+              (notified () (pichat-test-chain-answer (car sent)))
+              (running (id)
+                (pichat-job-advance store id (plist-get (pichat-job-claim store id 9) :attempt) "running"))
               (review (root)
+                ;; The worker finishes its task; the chat starts the review.
                 (pichat-test-chain-end executor root "completed")
-                (let* ((id (pichat-test-job--after-run store root))
-                       (attempt (plist-get (pichat-job-claim store id 9) :attempt)))
-                  (pichat-job-advance store id attempt "running") id))
-              (report (id root verdict &optional plan)
-                ;; Chain policy tests assume the revision check passed.
+                (notified)
+                (facts "DONE")
+                (let ((id (to-review root)))
+                  (running id)
+                  id))
+              (verdict (id worker-run verdict &optional findings round plan)
                 (cl-letf (((symbol-function 'my/plan-review-accept) #'ignore)
                           ((symbol-function 'pichat-job-executor-session-run)
                            (lambda (_owner _session) id)))
-                  (pichat-tool/pichat_job_report_verdict
-                   (list :worker_run_id root :plan_id (or plan "a") :scope "One" :round 1 :verdict verdict))))
+                  (call "pichat_job_report_verdict"
+                        (append (list :worker_run_id worker-run :plan_id (or plan "a") :scope "One"
+                                      :round (or round 1) :verdict verdict)
+                                (and findings (list :findings findings))))))
+              (report (id root verdict &optional plan) (verdict id root verdict nil 1 plan))
               (finish (id)
                 (pichat-test-job-tools-finish store id)
                 (pichat-job-executor-notify-changed executor))
@@ -68,6 +123,13 @@
            (pichat-plan-loop-test--write "next.json" (pichat-plan-loop-test--plan))
            (pichat-plan-loop-test--write "check.json" [])
            ,@body)))))
+
+(defmacro my/with-chat-chain (&rest body)
+  "Run BODY in `my/with-plan-chat' with one job slot."
+  (declare (indent 0))
+  `(my/with-plan-chat
+     (let ((pichat-jobs-max-concurrency 1))
+       ,@body)))
 
 (ert-deftest pichat-plan-loop-advance-needs-a-live-approved-chain ()
   (dolist (case '(single stopped missed rebound missing failed decision limit approved))
@@ -105,6 +167,9 @@
                 (should (eq t (plist-get next :automatic)))
                 (should (equal "Two" (plist-get next :scope)))
                 (let ((queued (pichat-job-record store 'runs (plist-get reply :run_id))))
+                  ;; The next task runs the same worker and waits for its chat.
+                  (should (equal worker (plist-get queued :job-id)))
+                  (should (equal "deferred" (plist-get queued :followup)))
                   (should-not (pichat-job-task-recheck queued))
                   (cl-incf (pichat-session-process-generation session))
                   (should (pichat-job-task-recheck queued))))
@@ -119,13 +184,11 @@
       (let* ((b (start "b" t)) (rb (review b)))
         (should-error (report ra b "ACCEPT"))
         (report ra a "ACCEPT")
-        (pichat-job-executor-submit-options
-         executor (list :job-id worker :requested-by rb :project (pichat-job-project repo)
-                        :input "plan: b; scope: One\nfindings (round 1):\n1. Fix"))
-        (report rb b "CHANGES" "b")
+        (verdict rb b "CHANGES" ["Fix"] 1 "b")
         (finish rb) (finish ra)
         (should (equal "ACCEPT" (plist-get (status a) :verdict)))
         (should (equal "CHANGES" (plist-get (status b) :verdict)))
+        ;; CHANGES waits for the chat's correction: still one loop, never an advance.
         (should (eq :false (plist-get (status b) :can_advance)))
         (should (eq t (plist-get (status b) :automatic)))))))
 
@@ -168,16 +231,17 @@
     (let ((a (start "a" t)))
       (prepare "b" w2)
       (let ((b (start "b" t)))
+        (prepare "a" w1)
+        (facts "DONE")
         (pichat-test-chain-end executor a "uncertain")
-        (let* ((ra (pichat-test-job--after-run store a))
-               (attempt (plist-get (pichat-job-claim store ra 9) :attempt)))
-          (pichat-job-advance store ra attempt "running")
-          (report ra a "STOP") (finish ra)
-          (should (equal "uncertain" (plist-get (pichat-job-record store 'runs a) :state)))
-          (should (eq :false (plist-get (status ra) :automatic)))
-          (should-error (my/plan-advance executor a))
-          (should (eq t (plist-get (status b) :automatic)))
-          (should (pichat-job-claim store b 9)))))))
+        ;; An uncertain worker keeps its reservation and starts no review.
+        (should (equal "uncertain" (plist-get (pichat-job-record store 'runs a) :state)))
+        (should (= 2 (length (pichat-job-records store 'runs))))
+        (should (eq :false (plist-get (status a) :automatic)))
+        (should-error (my/plan-advance executor a))
+        (should (string-match-p "uncertain" (plist-get (chain a) :blocking_reason)))
+        (should (eq t (plist-get (status b) :automatic)))
+        (should (pichat-job-claim store b 9))))))
 
 (ert-deftest pichat-plan-loop-review-reads-only-the-assigned-jj-change ()
   (pichat-test-with-job-executor ()
@@ -238,75 +302,12 @@
 
 ;;; Chat-driven chains
 
-(defmacro my/with-chat-chain (&rest body)
-  "Run BODY in `my/with-plan-chat' with chat mode on and one job slot."
-  (declare (indent 0))
-  `(my/with-plan-chat
-     (let* ((my/plan-chat-mode-enabled t)
-            (my/plan--reservations (make-hash-table :test #'equal))
-            (pichat-jobs-max-concurrency 1)
-            (change (make-string 32 ?k))
-            (chat-reviewer (pichat-test-job--import
-                            store (pichat-test-job--define "global" agent-dir "plan-reviewer-chat"
-                                                           :preset "plan-reviewer")))
-            (chat-worker (pichat-test-job--import
-                          store (pichat-test-job--define
-                                 "global" agent-dir "plan-worker-chat" :input "Task"
-                                 :after_job '(:scope "global" :id "plan-reviewer-chat")))))
-       (ignore chat-reviewer)
-       (cl-labels
-           ((json (text) (json-parse-string text :object-type 'plist :array-type 'list
-                                            :null-object :null :false-object :false))
-            (bound (&rest changes)
-              (apply #'pichat-plan-loop-test--workspace
-                     :plan_id "a" :local (list :workspace_path w1)
-                     :binding (list :binding_id "binding-1"
-                                    :changes (vector (list :change_id change :scope "One")))
-                     changes))
-            (facts (state &optional next workspace)
-              (pichat-plan-loop-test--write "show.json"
-                (pichat-plan-loop-test--plan :id "a" :next_action (or next my/plan-review-ready)
-                                             :tasks (vector (list :title "One" :state state :depth 2))))
-              (pichat-plan-loop-test--write "workspace-show.json" (or workspace (bound))))
-            (chat-start (&optional mode job)
-              (plist-get (json (pichat-tool/pichat_plan_start
-                                (list :job_id (or job (if (equal mode "unattended") worker chat-worker))
-                                      :input "plan: a; scope: One" :automatic t
-                                      :mode (or mode "chat"))))
-                         :run_id))
-            (chain (id) (json (pichat-tool/pichat_plan_chain (list :run_id id))))
-            (to-review (id) (plist-get (json (pichat-tool/pichat_plan_start_review
-                                              (list :worker_run_id id :reason "Record agrees")))
-                                       :run_id))
-            (to-worker (id) (plist-get (json (pichat-tool/pichat_plan_restart
-                                              (list :reviewer_run_id id :reason "Findings are clear")))
-                                       :run_id))
-            (refused (thunk pattern)
-              (let ((err (should-error (funcall thunk))))
-                (ert-info ((format "%S" err))
-                  (should (string-match-p pattern (error-message-string err))))))
-            (notified () (pichat-test-chain-answer (car sent)))
-            (running (id)
-              (pichat-job-advance store id (plist-get (pichat-job-claim store id 1) :attempt) "running"))
-            (verdict (id worker verdict &optional findings round)
-              (cl-letf (((symbol-function 'my/plan-review-accept) #'ignore)
-                        ((symbol-function 'pichat-job-executor-session-run)
-                         (lambda (_owner _session) id)))
-                (pichat-tool/pichat_job_report_verdict
-                 (append (list :worker_run_id worker :plan_id "a" :scope "One"
-                               :round (or round 1) :verdict verdict)
-                         (and findings (list :findings findings)))))))
-         ,@body))))
-
 (ert-deftest pichat-plan-loop-chat-drives-review-and-corrections ()
   (my/with-chat-chain
-    (let ((my/plan-chat-mode-enabled nil))
-      (refused #'chat-start "not enabled"))
     (let* ((root (chat-start))
            (entry (pichat-job-executor-chain-entry executor root)))
-      (should (equal "chat" (plist-get entry :plan-mode)))
+      (should (plist-get entry :notice))
       (should (equal "deferred" (plist-get (pichat-job-record store 'runs root) :followup)))
-      (should (equal "chat" (plist-get (chain root) :mode)))
       (refused (lambda () (to-review root)) "is queued")
       (facts "DONE")
       (pichat-test-chain-end executor root "completed")
@@ -314,6 +315,7 @@
       (should (= 1 (length sent)))
       (should (string-match-p "A run of a plan chain started from this chat settled"
                               (format "%S" (car sent))))
+      (should (string-match-p "pichat_plan_run_reply" (format "%S" (car sent))))
       (refused (lambda () (to-review root)) "not notified")
       (notified)
       ;; Records decide, not the reply.
@@ -335,7 +337,7 @@
         (should (eq t (plist-get (pichat-job-admission store review 1) :ready)))
         (running review)
         (refused (lambda () (to-worker review)) "is running")
-        (should-error (verdict review root "CHANGES"))
+        (refused (lambda () (verdict review root "CHANGES")) "does not match")
         (verdict review root "CHANGES" ["Fix the parser at a.el:3" "Add a test"])
         (finish review)
         (notified)
@@ -368,67 +370,147 @@
               (should (string-match-p "reported ACCEPT" (plist-get status :blocking_reason))))
             (should (= 4 (length (pichat-job-records store 'runs))))
             ;; One notice per settled run.
-            (should (= 4 (length sent)))
-            ;; The approved advance keeps the chain's mode and job.
-            (pichat-plan-loop-test--write "show.json"
-              (pichat-plan-loop-test--plan :id "a" :tasks [(:title "One" :state "DONE" :depth 2)
-                                                           (:title "Two" :state "TODO" :depth 2)]))
-            (let* ((next (plist-get (json (my/plan-advance executor second)) :run_id))
-                   (run (pichat-job-record store 'runs next)))
-              (should (equal chat-worker (plist-get run :job-id)))
-              (should (equal "deferred" (plist-get run :followup)))
-              (should (equal "chat" (plist-get (pichat-job-executor-chain-entry executor next)
-                                               :plan-mode))))))))))
+            (should (= 4 (length sent)))))))))
 
-(ert-deftest pichat-plan-loop-chat-and-unattended-each-need-their-own-jobs ()
+(ert-deftest pichat-plan-loop-chat-changes-payload-reaches-the-correction ()
+  ;; run-eace08bb5d6c200928972912: the reviewer's CHANGES with findings, as a
+  ;; runtime sends it (a JSON array), was refused because Jobs stores
+  ;; findings as a vector.  The same payload now reaches the correction.
   (my/with-chat-chain
-    (cl-labels ((runs () (length (pichat-job-records store 'runs))))
-      ;; Chat mode refuses the unattended worker and the other way round.
-      (refused (lambda () (chat-start "chat" worker)) "needs the global plan-worker-chat")
-      (refused (lambda () (chat-start "unattended" chat-worker)) "runs only in chat mode")
-      ;; A chat worker never starts outside a chat-driven chain (Jobs, Repeat).
-      (refused (lambda ()
-                 (pichat-job-executor-submit-options
-                  executor (list :job-id chat-worker :input "plan: a; scope: One"
-                                 :project (pichat-job-project repo))))
-               "runs only in chat mode")
-      (let ((my/plan-chat-mode-enabled nil))
-        (refused (lambda () (chat-start nil chat-worker)) "not enabled"))
-      (should (= 0 (runs)))
-      ;; Without a mode the job decides; the approval names the mode.
-      (let ((summary (lambda (job)
-                       (pichat-tools-approval-summary
-                        my/test-start-tool
-                        (list :job_id job :input "plan: a; scope: One" :automatic :false)
-                        session))))
-        (should (string-prefix-p "Chat starts review" (funcall summary chat-worker)))
-        (should (string-prefix-p "Unattended review" (funcall summary worker))))
-      (let ((root (plist-get (json (pichat-tool/pichat_plan_start
-                                    (list :job_id chat-worker :input "plan: a; scope: One"
-                                          :automatic :false)))
-                             :run_id)))
-        (should (equal "chat" (plist-get (pichat-job-executor-chain-entry executor root) :plan-mode)))
-        (should (equal "deferred" (plist-get (pichat-job-record store 'runs root) :followup)))))))
+    (let* ((root (chat-start))
+           (review (review root))
+           (findings ["Phase 3 criterion \"Show the chosen base and files\" is only partly met."
+                      "Related to finding 1: the \"unsaved buffers left out\" statement can be false in jj."
+                      "pichat/docs/extending.md line 331 is 81 columns."]))
+      ;; The refused call: Jobs never accepted findings as a list.
+      (should-error (pichat-job-report-verdict store review root 1 "CHANGES"
+                                               (append findings nil)))
+      ;; Payload checks name the problem instead of a generic refusal.
+      (refused (lambda () (verdict review root "ACCEPT" ["Fix"])) "only with CHANGES")
+      (refused (lambda () (verdict review root "CHANGES" [1 2])) "array of texts")
+      (refused (lambda () (verdict review root "CHANGES" (vector (make-string 2001 ?x))))
+               "at most")
+      (refused (lambda () (verdict review root "CHANGES" ["  "])) "nonblank")
+      (should-not (pichat-job-verdict (pichat-job-record store 'runs review)))
+      (should (json (verdict review root "CHANGES" findings)))
+      (should (equal findings (plist-get (pichat-job-record store 'runs review) :findings)))
+      (refused (lambda () (verdict review root "CHANGES" findings)) "does not match")
+      (finish review)
+      (notified)
+      (let ((fix (pichat-job-record store 'runs (to-worker review))))
+        (should (equal (concat "plan: a; scope: One\nfindings (round 1):\n1. " (aref findings 0)
+                               "\n2. " (aref findings 1) "\n3. " (aref findings 2))
+                       (plist-get fix :input)))
+        (should (= 2 (plist-get (pichat-job-chain store (plist-get fix :id)) :round)))))))
+
+(ert-deftest pichat-plan-loop-chat-reads-complete-replies-only-of-its-chains ()
+  ;; run-371f62ef3dede23480347f1f: the chat saw only the start of a long
+  ;; worker reply and was refused its evidence.
+  (my/with-chat-chain
+    (let* ((reply (concat "scope-done — a · One\n" (make-string 19000 ?x) "\nChange: END"))
+           (evidence (list :version 2 :response reply :leaf "final"
+                           :entries [(:id "final" :type "message"
+                                      :message (:role "assistant" :content []))]))
+           (root (chat-start)))
+      (refused (lambda () (call "pichat_plan_run_reply" (list :run_id root))) "not available yet")
+      (facts "DONE")
+      (pichat-test-chain-end executor root "completed" evidence)
+      (notified)
+      (let ((inspect (json (call "pichat_job_run_inspect" (list :run_id root)))))
+        (should (eq t (plist-get inspect :response_truncated)))
+        (should-not (string-match-p "END" (plist-get inspect :response))))
+      (refused (lambda () (call "pichat_job_run_evidence" (list :run_id root :part "reply")))
+               "Only an after-run job run")
+      ;; Page by page, the whole reply.
+      (let ((offset 0) (text "") (pages 0))
+        (while offset
+          (let ((page (json (call "pichat_plan_run_reply" (list :run_id root :offset offset)))))
+            (should (= (length reply) (plist-get page :reply_length)))
+            (should (equal "reply" (plist-get page :part)))
+            (should-not (plist-get page :messages))
+            (setq text (concat text (plist-get page :text))
+                  offset (let ((next (plist-get page :next_offset))) (and (integerp next) next)))
+            (cl-incf pages)))
+        (should (equal reply text))
+        (should (= 3 pages)))
+      ;; Another chat, a runtime without chat, a closed chat: refused.
+      (let ((pichat-tools-calling-session (copy-pichat-session session)))
+        (refused (lambda () (call "pichat_plan_run_reply" (list :run_id root))) "Only the starting chat")
+        (refused (lambda () (call "pichat_plan_start_review" (list :worker_run_id root :reason "x")))
+                 "Only the starting chat"))
+      (let ((pichat-tools-calling-session nil))
+        (refused (lambda () (my/plan-run-reply (list :run_id root))) "Only the starting chat"))
+      (refused (lambda () (call "pichat_plan_run_reply" (list :run_id "run-000000000000000000000000")))
+               "run-000000000000000000000000")
+      ;; The reviewer's reply is readable too, once it settled.
+      (let ((review (to-review root)))
+        (running review)
+        (verdict review root "STOP")
+        (pichat-test-job-tools-finish store review (plist-put (copy-sequence evidence) :response "STOP — a"))
+        (pichat-job-executor-notify-changed executor)
+        (should (equal "STOP — a" (plist-get (json (call "pichat_plan_run_reply" (list :run_id review)))
+                                             :text))))
+      ;; Runs outside plan chains are not this tool's to read.
+      (let ((other (pichat-job-save store (pichat-test-job-spec repo))))
+        (let ((id (plist-get (json (call "pichat_job_run_now" (list :job_id other))) :run_id)))
+          (pichat-test-chain-end executor id "completed" evidence)
+          (refused (lambda () (call "pichat_plan_run_reply" (list :run_id id)))
+                   "not part of a plan chain")))
+      (pichat-test-chain-answer (car sent))
+      (kill-buffer buffer)
+      (refused (lambda () (my/plan-run-reply (list :run_id root))) "starting chat"))))
+
+(ert-deftest pichat-plan-loop-runs-only-the-chat-pair-from-its-chat ()
+  (my/with-chat-chain
+    (let ((old-reviewer (pichat-test-job--import
+                         store (pichat-test-job--define "global" agent-dir "plan-reviewer"
+                                                        :preset "plan-reviewer")))
+          (old-worker (pichat-test-job--import
+                       store (pichat-test-job--define "global" agent-dir "plan-worker" :input "Task"
+                                                      :after_job '(:scope "global" :id "plan-reviewer")))))
+      (ignore old-reviewer)
+      (cl-labels ((runs () (length (pichat-job-records store 'runs))))
+        ;; The retired unattended pair is refused with what to import.
+        (refused (lambda () (chat-start old-worker)) "retired.*plan-reviewer-chat and then plan-worker-chat")
+        ;; The worker never starts outside its chat (Jobs, Repeat, Continue work).
+        (refused (lambda ()
+                   (pichat-job-executor-submit-options
+                    executor (list :job-id worker :input "plan: a; scope: One"
+                                   :project (pichat-job-project repo))))
+                 "runs only from the orchestrator chat")
+        (should (= 0 (runs)))
+        ;; The tool has no mode; the approval says the chat drives the review.
+        (refused (lambda () (pichat-tool/pichat_plan_start
+                             (list :job_id worker :input "plan: a; scope: One" :automatic :false
+                                   :mode "unattended")))
+                 "mode")
+        (should (string-prefix-p "Chat starts review"
+                                 (pichat-tools-approval-summary
+                                  my/test-start-tool
+                                  (list :job_id worker :input "plan: a; scope: One" :automatic :false)
+                                  session)))
+        (let ((root (start "a" :false)))
+          (should (plist-get (pichat-job-executor-chain-entry executor root) :notice))
+          (should (equal "deferred" (plist-get (pichat-job-record store 'runs root) :followup))))))))
 
 (ert-deftest pichat-plan-loop-chat-steps-refuse-what-the-chat-may-not-drive ()
-  (dolist (case '(unattended missed rebound closed uncertain failed cancelled foreign rounds))
+  (dolist (case '(missed rebound closed uncertain failed cancelled foreign rounds))
     (ert-info ((format "Case: %s" case))
       (my/with-chat-chain
-        (let ((root (chat-start (and (eq case 'unattended) "unattended"))))
+        (let ((root (chat-start)))
           (facts "DONE")
           (pcase case
             ('uncertain (pichat-test-chain-end executor root "uncertain"))
             ('failed (pichat-test-chain-end executor root "failed"))
             (_ (pichat-test-chain-end executor root "completed")))
-          (unless (eq case 'unattended)
-            (pichat-test-chain-answer (car sent) nil (and (eq case 'missed) "gone")))
+          (pichat-test-chain-answer (car sent) nil (and (eq case 'missed) "gone"))
           (pcase case
             ('rebound (cl-incf (pichat-session-process-generation session)))
             ('closed (kill-buffer buffer)))
           (pcase case
-            ('unattended (refused (lambda () (to-review root)) "unattended"))
             ('missed (refused (lambda () (to-review root)) "not notified"))
-            ((or 'rebound 'closed) (refused (lambda () (to-review root)) "starting chat"))
+            ((or 'rebound 'closed) (refused (lambda () (my/plan-transition "review" root "x"))
+                                            "starting chat"))
             ('uncertain (refused (lambda () (to-review root)) "uncertain"))
             ('failed (refused (lambda () (to-review root)) "ended as failed"))
             ('cancelled
@@ -438,7 +520,7 @@
                (refused (lambda () (to-worker review)) "ended as cancelled")
                (refused (lambda () (to-review root)) "not the latest")))
             ('foreign
-             (let ((pichat-tools-calling-session nil))
+             (let ((pichat-tools-calling-session (copy-pichat-session session)))
                (refused (lambda () (to-review root)) "starting chat"))
              (let ((review (to-review root)))
                (refused (lambda () (to-worker root)) "not the latest")
@@ -456,7 +538,7 @@
                (refused (lambda () (to-worker review)) "was the last"))))
           ;; Refusals start nothing and keep no reservation behind.
           (unless (memq case '(cancelled foreign rounds))
-            (should (= (if (eq case 'unattended) 2 1) (length (pichat-job-records store 'runs))))
+            (should (= 1 (length (pichat-job-records store 'runs))))
             (should (= 0 (hash-table-count my/plan--reservations)))))))))
 
 (ert-deftest pichat-plan-loop-chat-dispatches-once-and-never-retries ()
@@ -655,3 +737,4 @@
       (should (= 1 (length (pichat-job-records store 'runs)))))))
 
 (provide 'pichat-plan-control-test)
+;;; pichat-plan-control-test.el ends here

@@ -3,16 +3,17 @@
 ;;; Commentary:
 
 ;; A PiChat Jobs task adapter for the plan-loop jobs, in any project: the
-;; unattended pair (job files "plan-worker" and its after-run job
-;; "plan-reviewer") and the chat pair ("plan-worker-chat" and
-;; "plan-reviewer-chat").  A chat worker runs only in a chat-driven chain
-;; (see `pichat-plan-control'), an unattended worker only outside one.
+;; global job file "plan-worker-chat" and its after-run job
+;; "plan-reviewer-chat".  The worker runs only in a chain driven by the
+;; chat that started it (see `pichat-plan-control').  The retired
+;; unattended pair, "plan-worker" and "plan-reviewer", stays known only to
+;; be refused with migration instructions.
 ;; Each worker run works on one plan task, named in its run input as
 ;; "plan: <plan-id>; scope: <exact task heading>", in the plan's own jj
 ;; workspace.  The adapter checks the plan, the task and the workspace
 ;; binding with the plans helper and returns the task to Jobs, which
 ;; reserves the workspace for the run chain: worker, reviewer and the
-;; corrections the reviewer asks for.  Runs on different plans overlap; a
+;; corrections the chat starts.  Runs on different plans overlap; a
 ;; second request for a task that already has a run gets that run.
 ;;
 ;; The adapter prepares an unbound plan's workspace with the helper's
@@ -249,37 +250,36 @@ Return the run input \"plan: <plan-id>; scope: <task heading>\"."
                                      nil t nil nil default))))
     (format "plan: %s; scope: %s" plan heading)))
 
-(defconst my/plan-loop-pairs
-  '(("plan-worker" "plan-reviewer" "unattended")
-    ("plan-worker-chat" "plan-reviewer-chat" "chat"))
-  "Plan-loop job file IDs: (WORKER REVIEWER MODE).")
+(defconst my/plan-loop-worker "plan-worker-chat"
+  "Job file ID of the plan-loop worker.")
 
-(defvar my/plan-loop-mode nil
-  "Mode of the plan-loop start being submitted: \"chat\" or \"unattended\".
-Bound by `pichat-plan-control' around `pichat_plan_start', automatic
-advances and chat-driven corrections.  Any other start (Jobs, Repeat,
-Continue work, a reviewer's correction request) is unattended.")
+(defconst my/plan-loop-reviewer "plan-reviewer-chat"
+  "Job file ID of the plan-loop worker's after-run reviewer.")
 
-(defun my/plan-loop-job-mode (job)
-  "Return the mode of saved plan-loop worker JOB, or nil for another job."
-  (let ((identity (plist-get (plist-get job :source) :identity)))
-    (and (vectorp identity) (= (length identity) 3)
-         (nth 2 (assoc (aref identity 2) my/plan-loop-pairs)))))
+(defconst my/plan-loop-retired '("plan-worker" "plan-reviewer")
+  "Job file IDs of the retired unattended pair, refused with instructions.")
+
+(defvar my/plan-loop-driver nil
+  "Non-nil while `pichat-plan-control' submits a plan-loop worker run.
+It binds this around `pichat_plan_start', automatic advances and the
+corrections the starting chat requests.  Any other start (Jobs, Repeat,
+Continue work, another job run) is refused.")
 
 (defun my/plan-loop-validate (worker reviewer)
   "Reject an incompatible WORKER and REVIEWER before preparing a workspace.
-The worker must be one of `my/plan-loop-pairs', imported globally, with
-its own reviewer as after-run job, and run in its mode (see
-`my/plan-loop-mode')."
+The worker must be the global `my/plan-loop-worker' with the global
+`my/plan-loop-reviewer' of the same directory as after-run job, and
+be submitted by `pichat-plan-control' (see `my/plan-loop-driver')."
   (let* ((identity (plist-get (plist-get worker :source) :identity))
-         (pair (and (vectorp identity) (= (length identity) 3)
-                    (assoc (aref identity 2) my/plan-loop-pairs)))
-         (mode (or my/plan-loop-mode "unattended"))
+         (id (and (vectorp identity) (= (length identity) 3) (aref identity 2)))
          (config (plist-get (plist-get reviewer :spec) :configuration))
          (tools (plist-get config :tools)))
-    (unless (and pair (equal "global" (aref identity 0))
+    (when (member id my/plan-loop-retired)
+      (user-error "%s was retired with the unattended plan loop; import the global %s and then %s (plan-loop skill, references/install.md) and start plans from the orchestrator chat"
+                  id my/plan-loop-reviewer my/plan-loop-worker))
+    (unless (and (equal id my/plan-loop-worker) (equal "global" (aref identity 0))
                  (equal (plist-get (plist-get reviewer :source) :identity)
-                        (vector "global" (aref identity 1) (nth 1 pair)))
+                        (vector "global" (aref identity 1) my/plan-loop-reviewer))
                  (plist-get config :portable)
                  (equal (plist-get (plist-get config :preset) :name) "plan-reviewer")
                  (equal (plist-get tools :builtins) ["read"])
@@ -288,18 +288,15 @@ its own reviewer as after-run job, and run in its mode (see
                  (seq-contains-p (plist-get tools :emacs) "pichat_plan_review" #'equal)
                  (seq-contains-p (plist-get tools :emacs) "pichat_job_report_verdict" #'equal))
       (user-error "Reimport the global %s and then %s with current settings (plan-loop skill, references/install.md)"
-                  (or (nth 1 pair) "plan-reviewer") (or (car pair) "plan-worker")))
-    (unless (equal mode (nth 2 pair))
-      (if (equal mode "chat")
-          (user-error "Chat mode needs the global plan-worker-chat job, not %s; import plan-reviewer-chat and plan-worker-chat (plan-loop skill, references/install.md) and start that"
-                      (car pair))
-        (user-error "%s runs only in chat mode: start it from the orchestrator chat with pichat_plan_start and mode chat, or use plan-worker"
-                    (car pair))))))
+                  my/plan-loop-reviewer my/plan-loop-worker))
+    (unless my/plan-loop-driver
+      (user-error "%s runs only from the orchestrator chat: start the task there with pichat_plan_start"
+                  my/plan-loop-worker))))
 
 (with-eval-after-load 'pichat-job-task
   (pichat-job-task-define
-   "plan-loop" :jobs (mapcar #'car my/plan-loop-pairs)
-   :after-run (mapcar #'cadr my/plan-loop-pairs)
+   "plan-loop" :jobs (cons my/plan-loop-worker (list (car my/plan-loop-retired)))
+   :after-run (cons my/plan-loop-reviewer (cdr my/plan-loop-retired))
    :validate #'my/plan-loop-validate
    :lookup t :resolve #'my/plan-loop-resolve :recheck #'my/plan-loop-recheck :read #'my/plan-loop-read))
 

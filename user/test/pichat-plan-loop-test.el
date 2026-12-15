@@ -258,8 +258,9 @@ The helper logs its arguments, one per line, to the file \"argv\"."
 (ert-deftest pichat-plan-loop-configures-worker-and-reviewer-together ()
   (require 'pichat-job-task)
   (let ((adapter (cdr (assoc "plan-loop" pichat-job-task-adapters))))
-    (should (equal '("plan-worker" "plan-worker-chat") (plist-get adapter :jobs)))
-    (should (equal '("plan-reviewer" "plan-reviewer-chat") (plist-get adapter :after-run)))
+    ;; The retired pair stays known only to be refused.
+    (should (equal '("plan-worker-chat" "plan-worker") (plist-get adapter :jobs)))
+    (should (equal '("plan-reviewer-chat" "plan-reviewer") (plist-get adapter :after-run)))
     (should (eq #'my/plan-loop-validate (plist-get adapter :validate)))
     (should (eq #'my/plan-loop-resolve (plist-get adapter :resolve)))
     (should (eq #'my/plan-loop-recheck (plist-get adapter :recheck)))
@@ -271,7 +272,7 @@ The helper logs its arguments, one per line, to the file \"argv\"."
                   60 nil nil "…")))
   (should (<= (length (my/plan-loop--label (make-string 70 ?a) "Phase 1: x")) 60)))
 
-(ert-deftest pichat-plan-loop-validates-each-pair-in-its-own-mode ()
+(ert-deftest pichat-plan-loop-validates-the-chat-pair-and-its-driver ()
   (cl-labels ((job (name) (list :source (list :identity (vector "global" "/agent/" name))))
               (reviewer (name &rest changes)
                 (let ((config (list :portable t :preset '(:name "plan-reviewer")
@@ -279,31 +280,29 @@ The helper logs its arguments, one per line, to the file \"argv\"."
                                                  :emacs ["pichat_plan_review" "pichat_job_report_verdict"]))))
                   (while changes (setq config (plist-put config (pop changes) (pop changes))))
                   (append (job name) (list :spec (list :configuration config)))))
-              (refused (worker after mode pattern)
-                (let* ((my/plan-loop-mode mode)
+              (refused (worker after driver pattern)
+                (let* ((my/plan-loop-driver driver)
                        (err (should-error (my/plan-loop-validate worker after) :type 'user-error)))
                   (ert-info ((cadr err))
                     (should (string-match-p pattern (cadr err)))))))
-    (let ((my/plan-loop-mode nil))
-      (should-not (my/plan-loop-validate (job "plan-worker") (reviewer "plan-reviewer"))))
-    (let ((my/plan-loop-mode "chat"))
+    (let ((my/plan-loop-driver t))
       (should-not (my/plan-loop-validate (job "plan-worker-chat") (reviewer "plan-reviewer-chat"))))
-    (should (equal "chat" (my/plan-loop-job-mode (job "plan-worker-chat"))))
-    (should-not (my/plan-loop-job-mode (job "other")))
+    ;; The retired pair: import the chat pair instead.
+    (refused (job "plan-worker") (reviewer "plan-reviewer") t
+             "plan-worker was retired.*import the global plan-reviewer-chat and then plan-worker-chat")
+    (refused (job "plan-worker") (reviewer "plan-reviewer-chat") nil "retired")
     ;; Crossed or outdated pairs: reimport, naming the pair.
-    (refused (job "plan-worker-chat") (reviewer "plan-reviewer") "chat"
+    (refused (job "plan-worker-chat") (reviewer "plan-reviewer") t
              "Reimport the global plan-reviewer-chat and then plan-worker-chat")
-    (refused (job "plan-worker") (reviewer "plan-reviewer-chat") nil
-             "Reimport the global plan-reviewer and then plan-worker")
     (refused (job "plan-worker-chat") (reviewer "plan-reviewer-chat" :tools '(:builtins ["read" "bash"]))
-             "chat" "Reimport")
-    (refused (job "plan-worker-chat") nil "chat" "Reimport")
-    (refused (list :source (list :identity ["project" "/repo/" "plan-worker"]))
-             (reviewer "plan-reviewer") nil "Reimport")
-    ;; The right pair in the wrong mode.
-    (refused (job "plan-worker-chat") (reviewer "plan-reviewer-chat") nil "runs only in chat mode")
-    (refused (job "plan-worker-chat") (reviewer "plan-reviewer-chat") "unattended" "runs only in chat mode")
-    (refused (job "plan-worker") (reviewer "plan-reviewer") "chat" "needs the global plan-worker-chat")))
+             t "Reimport")
+    (refused (job "plan-worker-chat") nil t "Reimport")
+    (refused (list :source (list :identity ["project" "/repo/" "plan-worker-chat"]))
+             (reviewer "plan-reviewer-chat") t "Reimport")
+    (refused (job "other") (reviewer "plan-reviewer-chat") t "Reimport")
+    ;; The right pair, started by anything but the plan control.
+    (refused (job "plan-worker-chat") (reviewer "plan-reviewer-chat") nil
+             "runs only from the orchestrator chat")))
 
 (provide 'pichat-plan-loop-test)
 ;;; pichat-plan-loop-test.el ends here

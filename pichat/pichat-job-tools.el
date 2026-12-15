@@ -823,6 +823,35 @@ Newest messages come first into the result, until the count or
           :text (substring text offset end)
           :next_offset (if (< end (length text)) end :null))))
 
+(defun pichat-job-tools--readable-evidence (store run)
+  "Return RUN's evidence from STORE, or signal why it cannot be read."
+  (let ((evidence (pichat-job-tools--evidence store run))
+        (id (plist-get run :id)))
+    (cond
+     ((null evidence)
+      (user-error "Run %s has no saved evidence; this does not show that no work was done, so inspect the work itself"
+                  id))
+     ((plist-get evidence :error)
+      (user-error "The saved evidence of run %s is unreadable (%s); inspect the work itself"
+                  id (pichat-tools-display-text (plist-get evidence :error) 200))))
+    evidence))
+
+(defun pichat-job-tools-run-reply (store run params)
+  "Return one page of finished RUN's final reply from STORE as a plist.
+PARAMS may give the character `offset' to start from; a page holds at
+most `pichat-job-tools-evidence-reply-limit' characters and names the
+next offset.  Only the immutable evidence is read, never the run's
+messages or tool calls.  The caller decides who may read RUN; see
+`pichat-job-tools-run-evidence' for an after-run job's own origin."
+  (unless (equal "finished" (plist-get run :state))
+    (user-error "Run %s is %s; its final reply is not available yet"
+                (plist-get run :id) (plist-get run :state)))
+  (append
+   (list :run_id (plist-get run :id) :state (plist-get run :state)
+         :result (or (plist-get run :result) :null)
+         :part "reply" :notice pichat-job-tools--evidence-notice)
+   (pichat-job-tools--evidence-reply (pichat-job-tools--readable-evidence store run) params)))
+
 (defun pichat-job-tools-run-evidence (params)
   "Return bounded evidence of the caller's originating run as JSON.
 PARAMS names the run by `run_id' and selects the `part': `messages'
@@ -843,14 +872,7 @@ tool definitions or thinking."
       (when (plist-member params key)
         (user-error "Omit %s when part is %s" (substring (symbol-name key) 1) part)))
     (let* ((run (pichat-job-tools--origin-run owner store id))
-           (evidence (pichat-job-tools--evidence store run)))
-      (cond
-       ((null evidence)
-        (user-error "Run %s has no saved evidence; this does not show that no work was done, so inspect the work itself"
-                    id))
-       ((plist-get evidence :error)
-        (user-error "The saved evidence of run %s is unreadable (%s); inspect the work itself"
-                    id (pichat-tools-display-text (plist-get evidence :error) 200))))
+           (evidence (pichat-job-tools--readable-evidence store run)))
       (pichat-tools-json
        (append
         (list :run_id id :state (plist-get run :state) :result (or (plist-get run :result) :null)

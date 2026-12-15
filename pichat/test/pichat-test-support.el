@@ -196,6 +196,9 @@ or user configuration are inherited."
     (setq pichat--global-handlers (make-hash-table :test #'eq)))
   (when (boundp 'pichat-tools-registry)
     (setq pichat-tools-registry (make-hash-table :test #'equal)))
+  (when (boundp 'pichat-tools--deferrals)
+    (setq pichat-tools--deferrals nil
+          pichat-tools--unreleased nil))
   (when (boundp 'pichat-approval-rules)
     (setq pichat-approval-rules nil))
   (when (fboundp 'pichat-archive-reset)

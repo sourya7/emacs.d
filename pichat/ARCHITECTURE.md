@@ -190,6 +190,10 @@ only; the ones meant for other packages are listed in
   establish readiness. `pichat-tool-bridge.el` gates declarations and calls
   on the owning runtime's selection and policy. The Pi extensions in
   `bridge/` implement the Pi-side exchange; they do not own approvals.
+  A tool that answers later keeps its deferral in `pichat-tools.el`; the
+  bridge transport supplies the reply path bound to the asking process,
+  and the chat tells the tool why it stopped waiting (abort, settled,
+  ended). Stopping to wait never cancels the tool's work by itself.
   Release-specific behavior is in [PI_COMPATIBILITY.md](./PI_COMPATIBILITY.md).
 - **Jobs**:
   - `pichat-job-core.el`: storage and admission; manual, scheduled and
@@ -243,10 +247,13 @@ only; the ones meant for other packages are listed in
   memory, only while they are unfinished. Questions a chat asks remember
   that chat's address in memory; status, cancellation and the end notice
   (`pichat-chat-add-notice`) require the same chat, process and source
-  generation. `pichat-subagent-tools.el` registers the Questions tools
-  and loads the module on first call. `pichat-changes.el` captures a jj
-  or Git repository's changes with bounded, synchronous commands that
-  read only their own output; it depends on no other PiChat module.
+  generation. A question the chat's agent waits for keeps its reply
+  function and timer there too, in memory, until it answers, hands over
+  to the notice, or the chat stops waiting. `pichat-subagent-tools.el`
+  registers the Questions tools and loads the module on first call.
+  `pichat-changes.el` captures a jj or Git repository's changes with
+  bounded, synchronous commands that read only their own output; it
+  depends on no other PiChat module.
 - **Optional integrations** (`pichat-evil.el`, `pichat-consult.el`,
   `pichat-artifacts-embark.el`) load only with their dependency and change
   nothing until enabled: `pichat-evil-setup`,

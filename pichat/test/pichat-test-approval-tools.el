@@ -745,6 +745,118 @@
         (should (string-match-p "Emacs tool reply failed"
                                 (plist-get (car (plist-get reply :content)) :text)))))))
 
+(ert-deftest pichat-bridge-tool-answers-later-once-to-the-process-that-asked ()
+  ;; A deferring tool leaves Pi's request open; its one answer goes to
+  ;; the same request of the same process, and nowhere once that is gone.
+  (pichat-test-with-unit-session (session proc)
+    (let (deferrals reasons replies cancels)
+      (pichat-define-tool pichat-test-later ()
+        (car (push (pichat-tools-defer (lambda (reason) (push reason reasons)))
+                   deferrals)))
+      (pichat-define-tool pichat-test-later-fails ()
+        (pichat-tools-defer)
+        (error "Failed after deferring"))
+      (pichat-test-select-emacs-tools session "pichat-test-later" "pichat-test-later-fails")
+      (cl-letf (((symbol-function 'pichat-rpc-extension-ui-value)
+                 (lambda (_session id value) (push (cons id value) replies)))
+                ((symbol-function 'pichat-rpc-extension-ui-cancel)
+                 (lambda (_session id) (push id cancels))))
+        (cl-flet ((call (id name)
+                    (pichat-rpc--dispatch-public-event
+                     session (list :type "extension_ui_request" :id id :method "editor"
+                                   :title pichat-bridge-transport-tool-call-title
+                                   :prefill (format "{\"name\":\"%s\",\"params\":{}}" name)))))
+          (call "first" "pichat-test-later")
+          (should-not replies)
+          (should (pichat-tools-waiting-p (car deferrals)))
+          (should (pichat-tools-answer (car deferrals) "later result"))
+          (should (equal '("first") (mapcar #'car replies)))
+          (should (string-match-p "later result" (cdar replies)))
+          (should-not (pichat-tools-answer (car deferrals) "again"))
+          (should (= 1 (length replies)))
+          ;; Errors are answered as tool errors.
+          (call "second" "pichat-test-later")
+          (pichat-tools-answer (car deferrals) '(:is-error t :value "It failed"))
+          (let ((reply (json-parse-string (cdr (assoc "second" replies))
+                                          :object-type 'plist :array-type 'list)))
+            (should (plist-get reply :isError)))
+          ;; Abandoned: the tool learns why; after an abort, Pi's request
+          ;; is released only once the run settled, so nothing goes on.
+          (call "third" "pichat-test-later")
+          (should (= 1 (pichat-tools-abandon session 'abort)))
+          (should (equal '(abort) reasons))
+          (should-not cancels)
+          (should-not (pichat-tools-answer (car deferrals) "too late"))
+          (should-not (assoc "third" replies))
+          (should (= 0 (pichat-tools-abandon session 'settled)))
+          (should (equal '("third") cancels))
+          (call "settles" "pichat-test-later")
+          (should (= 1 (pichat-tools-abandon session 'settled)))
+          (should (equal '("settles" "third") cancels))
+          (should (equal '(settled abort) reasons))
+          ;; Another process now runs the session: nothing reaches it.
+          (call "fourth" "pichat-test-later")
+          (let ((other (pichat-test--make-unit-process session)))
+            (unwind-protect
+                (progn
+                  (setf (pichat-session-process session) other)
+                  (should-not (pichat-tools-answer (car deferrals) "stale"))
+                  (should-not (assoc "fourth" replies)))
+              (setf (pichat-session-process session) proc)
+              (delete-process other)
+              (kill-buffer (process-buffer other))))
+          ;; A body that fails after deferring answers at once with the error.
+          (call "fifth" "pichat-test-later-fails")
+          (should (string-match-p "Failed after deferring" (cdr (assoc "fifth" replies))))
+          (should (= 0 (pichat-tools-abandon session 'ended)))))
+      ;; Outside the bridge a call cannot wait.
+      (let ((result (pichat-tools-call (gethash "pichat-test-later" pichat-tools-registry)
+                                       nil session)))
+        (should (plist-get result :is-error))
+        (should (string-match-p "cannot wait" (plist-get result :value)))))))
+
+(ert-deftest pichat-chat-tells-waiting-tools-why-it-stopped-waiting ()
+  ;; An explicit abort is told apart from a run that settled and from a
+  ;; runtime that ended, before Pi stops waiting.
+  (pichat-test-with-unit-session (session proc)
+    (let ((pichat-chat-stop-session-on-kill nil)
+          deferral reasons aborts buffer)
+      (pichat-define-tool pichat-test-waits ()
+        (setq deferral (pichat-tools-defer (lambda (reason) (push reason reasons)))))
+      (pichat-test-select-emacs-tools session "pichat-test-waits")
+      (unwind-protect
+          (cl-letf (((symbol-function 'pichat-rpc-extension-ui-cancel) #'ignore)
+                    ;; Pi's queue is cleared first, then the run aborted.
+                    ((symbol-function 'pichat-backend-clear-session-queue)
+                     (lambda (&rest _) (push reasons aborts)))
+                    ((symbol-function 'pichat-backend-abort-session)
+                     (lambda (&rest _) (push reasons aborts))))
+            (setq buffer (pichat-chat-open session))
+            (cl-flet ((call ()
+                        (pichat-rpc--dispatch-public-event
+                         session (list :type "extension_ui_request" :id "call" :method "editor"
+                                       :title pichat-bridge-transport-tool-call-title
+                                       :prefill "{\"name\":\"pichat-test-waits\",\"params\":{}}"))))
+              (with-current-buffer buffer
+                (call)
+                (pichat-chat-abort)
+                ;; The tool knew before the abort went to Pi.
+                (should (equal '((abort)) aborts))
+                (pichat-test-with-quiet-settlement
+                  (pichat-chat--on-agent-settled
+                   session 'agent-settled '(:raw (:type "agent_settled"))))
+                (should (equal '(abort) reasons))
+                (call)
+                (pichat-test-with-quiet-settlement
+                  (pichat-chat--on-agent-settled
+                   session 'agent-settled '(:raw (:type "agent_settled"))))
+                (should (equal '(settled abort) reasons))
+                (call)
+                (pichat-chat--on-session-ended session 'session-ended nil)
+                (should (equal '(ended settled abort) reasons))
+                (should-not (pichat-tools-waiting-p deferral)))))
+        (when (buffer-live-p buffer) (kill-buffer buffer))))))
+
 (ert-deftest pichat-approval-policy-save-atomically-replaces-valid-policy ()
   (pichat-test-with-clean-state
     (pichat-test-with-approval-file

@@ -52,8 +52,8 @@ permission extension such as `pi-permission-gate`.
 
 ## Defining a tool
 
-`pichat-define-tool` defines a short, synchronous tool. The body gets the
-arguments as `params` and returns a string:
+`pichat-define-tool` defines a tool. The body gets the arguments as
+`params` and returns a string:
 
 ```elisp
 (pichat-define-tool buffer-summary
@@ -79,6 +79,12 @@ arguments as `params` and returns a string:
   `pichat-tools-boolean-param` (JSON `false` arrives as nil),
   `pichat-tools-id-param`, `pichat-tools-display-text` and
   `pichat-tools-truncate`.
+- To answer later, the body returns `(pichat-tools-defer ON-ABANDON)` and
+  something else, such as a process sentinel, calls `pichat-tools-answer`
+  once. Pi waits meanwhile and the agent run goes on with the answer. If
+  the run stops waiting first, ON-ABANDON learns why: `abort` when you
+  abort it with `pichat-chat-abort`, `settled` or `ended` otherwise.
+  Stopping to wait cancels nothing by itself; the tool decides.
 
 ## Jobs tools
 
@@ -188,13 +194,14 @@ The **Chats** group is read-only and never changes a chat or runtime.
 
 The **Questions** group lets a chat's agent hand off research to a
 background job run and keep working with you, as `M-x pichat-subagent-ask`
-does for you (see [Asking about code](./jobs.md#asking-about-code)). Select
-it in the chat's Tools, then ask, for example, “In the background, find how
-we handle undo in this project.”
+does for you (see [Asking about code](./jobs.md#asking-about-code)), or get
+a second opinion within its current answer. Select it in the chat's Tools,
+then ask, for example, “In the background, find how we handle undo in this
+project.”
 
 | Tool                     | Does                                      |
 |--------------------------|-------------------------------------------|
-| `pichat_subagent_ask`    | ask a question in a background job run    |
+| `pichat_subagent_ask`    | ask a question in a job run, or wait      |
 | `pichat_subagent_status` | a question's state and answer             |
 | `pichat_subagent_cancel` | cancel a question that has not finished   |
 
@@ -212,12 +219,26 @@ we handle undo in this project.”
   `shared` names the base, its commits and the number of files, and the
   approval prompt says what is shared. An empty, binary or too large
   diff, or a missing trunk, starts nothing.
+- With `wait`, the agent waits for the answer and goes on with it in the
+  same reply, for example “Ask another model to check this diagnosis and
+  tell me where you disagree.” The chat shows
+  `[Waiting for the answer: Ask · QUESTION · running]` below the
+  transcript, and the answer is the tool's result, with no notice. After
+  `pichat-subagent-wait-seconds` the question goes on in the background:
+  the agent learns so and the notice follows when it ends. If the job
+  run's record disappears before it ends, the agent gets an error saying
+  so and the waiting line goes away. Aborting the
+  agent's run with `pichat-chat-abort` cancels the question; if the run
+  then may still be working, the notice says **Inspect in Jobs**, where
+  you release it. Stopping the runtime leaves the question running in
+  Jobs.
 - Asking and cancelling ask approval. Questions count toward
   `pichat-jobs-max-notified-runs`. A job run cannot ask.
 - When the run ends, the echo area says so and the chat shows one notice,
   `[PiChat] Answer ready: Ask · QUESTION · Open answer`. `RET` on
   **Open answer** opens the report in Jobs, as does
-  `M-x pichat-subagent-open-answer`. Nothing is sent to Pi, no window
+  `M-x pichat-subagent-open-answer`. A run that may still be working
+  says **Inspect in Jobs** instead. Nothing is sent to Pi, no window
   opens and your draft is untouched.
 - `pichat_subagent_status` without a `run_id` returns the newest question
   with its answer and lists earlier ones, so “What did you find?” needs no

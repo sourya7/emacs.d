@@ -41,11 +41,12 @@ registered tools are never declared."
   (pichat-tools-approval-required-json-p
    json session (pichat-tool-bridge-selected-names session)))
 
-(defun pichat-tool-bridge-execute-json (json &optional session)
+(defun pichat-tool-bridge-execute-json (json &optional session later)
   "Execute an Emacs tool request JSON from the Pi bridge for SESSION.
-Calls to tools outside SESSION's selection fail before approval."
+Calls to tools outside SESSION's selection fail before approval.  LATER
+lets the tool answer later, as in `pichat-tools-call'; then return nil."
   (pichat-tools-execute-json
-   json session (pichat-tool-bridge-selected-names session)))
+   json session (pichat-tool-bridge-selected-names session) later))
 
 (provide 'pichat-tool-bridge)
 ;;; pichat-tool-bridge.el ends here

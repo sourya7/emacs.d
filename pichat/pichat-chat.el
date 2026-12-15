@@ -2073,12 +2073,16 @@ matching RESPONSE-SESSION."
     (pichat-backend-abort-session session nil)))
 
 (defun pichat-chat-abort ()
-  "Abort the current run, restoring queued text and matching images."
+  "Abort the current run, restoring queued text and matching images.
+Emacs-defined tools still working for the run are told that you
+aborted it; a question asked to wait for its answer is cancelled."
   (interactive)
   (unless pichat-chat-session (user-error "No PiChat session"))
   (when (or pichat-chat--held-submissions pichat-chat--held-release)
     (pichat-chat-input-abandon-in-flight))
   (let ((session pichat-chat-session))
+    ;; Before Pi stops waiting, which looks the same for every reason.
+    (pichat-tools-abandon session 'abort)
     (cond
      ((pichat-session-retrying-p session)
       (pichat-backend-abort-session session t))
@@ -2888,10 +2892,12 @@ parent retain their independent explicit state."
     (or (next-single-property-change position 'pichat-node-key nil end)
         end)))
 
-(defun pichat-chat--notification-insertion (record position start _end)
-  "Return insertion text for RECORD at POSITION after START."
+(defun pichat-chat--notification-insertion (record position start end)
+  "Return insertion text for RECORD at POSITION between START and END.
+A notice from before the first node goes first, apart from what follows."
   (concat (when (> position start) "\n\n")
-          (plist-get record :text)))
+          (plist-get record :text)
+          (when (and (= position start) (< position end)) "\n\n")))
 
 (defun pichat-chat--insert-projected-extension-notifications (start end)
   "Insert current source's anchored notifications in START..END.
@@ -4628,7 +4634,9 @@ This acknowledges all active notices, not the draft, attachments or runtime."
 A tool call cannot outlive the agent run that issued it, so any still
 pending when the run settles is stale (typically an abort): the bridge has
 stopped waiting.  An open prompt for one is left to finish, but its tool is
-not run.  Other extensions' dialogs are untouched."
+not run.  Tools answering later are told the run settled.  Other
+extensions' dialogs are untouched."
+  (pichat-tools-abandon session 'settled)
   (when (hash-table-p pichat-chat--pending-ui-requests)
     (let (withdrawn)
       (maphash (lambda (id raw)
@@ -4644,8 +4652,10 @@ not run.  Other extensions' dialogs are untouched."
         (pichat-chat--update-pending-ui-count)
         (pichat-chat--maybe-start-next-ui-request session)))))
 
-(defun pichat-chat--on-session-ended (_session _event _plist)
-  "Cancel pending UI/stats work and display a session-ended status."
+(defun pichat-chat--on-session-ended (session _event _plist)
+  "Cancel pending UI/stats work and display a session-ended status.
+Emacs-defined tools still answering SESSION's calls stop waiting."
+  (pichat-tools-abandon session 'ended)
   (pichat-chat-input-abandon-in-flight)
   (pichat-chat-queue-reset)
   (setq pichat-chat--queue-counts '(0 . 0))

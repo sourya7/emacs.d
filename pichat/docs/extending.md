@@ -328,7 +328,11 @@ Questions (see [Asking about code](./jobs.md#asking-about-code)):
 - `pichat-subagent-submit`: ask a question in a new job run and return its
   ID; `pichat-subagent-model` is the model it uses without asking.
 - `pichat-subagent-delegate`: ask a question from a chat, as the
-  Questions tools do, optionally with changes;
+  Questions tools do, optionally with changes, or with a reply function
+  that gets the answer while the chat's agent waits for it;
+  `pichat-subagent-stop-waiting` ends that wait, cancelling the question
+  only for an abort, and `pichat-subagent-waiting-reason` says why a
+  queued question has not started;
   `pichat-subagent-chat-context` and `pichat-subagent-delegation-model`
   give what it shares and the model it uses,
   `pichat-subagent-resolve-model` looks a model name up.

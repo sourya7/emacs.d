@@ -35,6 +35,15 @@
 ;; or cancel it, and only there does its end add a notice with a link to
 ;; the job run (`pichat-chat-add-notice').  Nothing is sent to Pi when it
 ;; ends.  Closing the chat leaves the job run in Jobs.
+;;
+;; A chat's agent may instead wait for the answer, for a second opinion
+;; within its current answer: `pichat-subagent-delegate' with a REPLY
+;; function.  The chat shows a status line while it waits; the answer
+;; goes to REPLY once, instead of the notice.  After
+;; `pichat-subagent-wait-seconds' REPLY learns that the question went on
+;; in the background, and the notice follows when it ends.  When the
+;; chat stops waiting first (`pichat-subagent-stop-waiting'), an explicit
+;; abort cancels the job run; otherwise it goes on in the background.
 
 ;;; Code:
 
@@ -66,6 +75,14 @@ the preset names is used before `pichat-default-model'."
 (defcustom pichat-subagent-max-selection 40000
   "Largest selection, in characters, that `pichat-subagent-ask' sends.
 A larger region is refused before anything starts."
+  :type 'natnum
+  :group 'pichat)
+
+(defcustom pichat-subagent-wait-seconds 300
+  "Seconds a chat's agent waits for the answer to a question.
+This applies when the agent asked to wait for it.  After that the
+question goes on in the background, the agent learns so and goes on
+with its answer, and the chat shows a notice when the question ends."
   :type 'natnum
   :group 'pichat)
 
@@ -105,7 +122,9 @@ the diff only from instructions that end with it.")
   "Questions asked from chats, by job run ID; memory only.
 Each value is a plist with :id, :seq (order of asking), :label,
 :question, :model, :executor and :chat, the address of the asking chat
-from `pichat-job-conversation-address'.")
+from `pichat-job-conversation-address'.  While the chat's agent waits
+for the answer, :reply is the function that delivers it and :timer
+ends the wait.")
 
 (defvar pichat-subagent--request-seq 0
   "Number of the last question asked from a chat.")
@@ -378,7 +397,8 @@ CONTEXT comes from `pichat-subagent-capture-context' or
 uses `pichat-subagent-preset' in the context's directory and is queued
 in EXECUTOR, by default that of Jobs.  It shows no window; a message
 says when it ends, and for a question from a chat a notice in that chat
-links to it."
+links to it.  A chat's context with :reply makes its agent wait for
+the answer instead, as `pichat-subagent-delegate' describes."
   (when (string-blank-p question) (user-error "Type a question"))
   (unless (pichat-presets-model-p model) (user-error "Choose a model as provider/model"))
   (pichat-subagent--check-preset pichat-subagent-preset)
@@ -396,7 +416,8 @@ links to it."
        (when-let* ((chat (plist-get context :chat)))
          (pichat-subagent--remember executor id label question model chat
                                     (when-let* ((changes (plist-get context :changes)))
-                                      (pichat-changes-description changes))))
+                                      (pichat-changes-description changes))
+                                    (plist-get context :reply)))
        (when (plist-get context :changes) (push id pichat-subagent--reviewed))
        (pichat-subagent--watch executor id label)))))
 
@@ -406,15 +427,23 @@ links to it."
   (push (list id executor label) pichat-subagent--watched)
   (add-hook 'pichat-job-executor-changed-functions #'pichat-subagent--check))
 
-(defun pichat-subagent--remember (executor id label question model chat &optional shared)
+(defun pichat-subagent--remember (executor id label question model chat
+                                           &optional shared reply)
   "Remember run ID of EXECUTOR as QUESTION with MODEL from CHAT, an address.
 LABEL is the run's label and SHARED describes the changes it shares.
-Forget the oldest finished questions beyond
-`pichat-subagent--request-limit'; unfinished ones are kept."
-  (puthash id (list :id id :seq (cl-incf pichat-subagent--request-seq) :label label
-                    :question question :model model :executor executor :chat chat
-                    :shared shared)
+REPLY, when non-nil, delivers the answer to the waiting agent.  Forget
+the oldest finished questions beyond `pichat-subagent--request-limit';
+unfinished ones are kept."
+  (puthash id (append
+               (list :id id :seq (cl-incf pichat-subagent--request-seq) :label label
+                     :question question :model model :executor executor :chat chat
+                     :shared shared)
+               (when reply
+                 (list :reply reply
+                       :timer (run-at-time pichat-subagent-wait-seconds nil
+                                           #'pichat-subagent--wait-ended id))))
            pichat-subagent--requests)
+  (when reply (pichat-subagent--show-waiting (plist-get chat :buffer)))
   (let ((excess (- (hash-table-count pichat-subagent--requests)
                    pichat-subagent--request-limit)))
     (when (> excess 0)
@@ -447,10 +476,19 @@ Forget the oldest finished questions beyond
                     (member (plist-get run :state) '("finished" "uncertain")))
             (setq pichat-subagent--watched (delq entry pichat-subagent--watched))
             (if (not run)
-                (remhash (car entry) pichat-subagent--requests)
+                (let ((reply (pichat-subagent--stop-wait (car entry))))
+                  (remhash (car entry) pichat-subagent--requests)
+                  (when reply
+                    (condition-case err (funcall reply 'missing)
+                      (error (message "Question's loss not reported: %s"
+                                      (error-message-string err))))))
               (message "%s" (pichat-subagent--notice run (nth 2 entry)))
               (when-let* ((request (gethash (car entry) pichat-subagent--requests)))
-                (pichat-subagent--deliver request run))))))))
+                ;; The user needs the Jobs link of an uncertain run in any case.
+                (unless (and (pichat-subagent--answer-waiting request run)
+                             (not (equal (plist-get run :state) "uncertain")))
+                  (pichat-subagent--deliver request run)))))))))
+  (pichat-subagent--refresh-waiting)
   (unless pichat-subagent--watched
     (remove-hook 'pichat-job-executor-changed-functions #'pichat-subagent--check)))
 
@@ -480,15 +518,114 @@ Pi session since."
        (pichat-subagent--notice-text run (plist-get request :label))))))
 
 (defun pichat-subagent--notice-text (run label)
-  "Return the chat notice that RUN, labelled LABEL, ended, with a link."
+  "Return the chat notice that RUN, labelled LABEL, ended, with a link.
+The link of a run that needs inspection says so: Jobs releases it."
   (let ((id (plist-get run :id)))
     (concat (propertize (format "[PiChat] %s: %s · " (pichat-subagent--outcome run) label)
                         'font-lock-face 'shadow)
-            (make-text-button "Open answer" nil
+            (make-text-button (if (equal (plist-get run :state) "uncertain")
+                                  "Inspect in Jobs"
+                                "Open answer")
+                              nil
                               'action (lambda (_button) (pichat-subagent-open-answer id))
                               'follow-link t
                               'pichat-job-run-id id
                               'help-echo "Open this job run's report in Jobs"))))
+
+;;; Waiting for the answer
+
+(defun pichat-subagent--stop-wait (id)
+  "Stop waiting for question ID's answer; return its reply function, or nil."
+  (when-let* ((request (gethash id pichat-subagent--requests))
+              (reply (plist-get request :reply)))
+    (when (timerp (plist-get request :timer))
+      (cancel-timer (plist-get request :timer)))
+    (puthash id (cl-loop for (key value) on request by #'cddr
+                         unless (memq key '(:reply :timer)) append (list key value))
+             pichat-subagent--requests)
+    (pichat-subagent--show-waiting (plist-get (plist-get request :chat) :buffer))
+    reply))
+
+(defun pichat-subagent--answer-waiting (request run)
+  "Give ended RUN to the agent waiting for REQUEST's answer.
+Return non-nil if the answer reached it; then the chat needs no notice,
+unless RUN needs inspection."
+  (when-let* ((reply (pichat-subagent--stop-wait (plist-get request :id))))
+    (condition-case err (funcall reply run)
+      (error (message "Answer not delivered: %s" (error-message-string err))
+             nil))))
+
+(defun pichat-subagent--wait-ended (id)
+  "Tell the agent waiting for question ID that it goes on in the background."
+  (when-let* ((reply (pichat-subagent--stop-wait id)))
+    (condition-case err (funcall reply nil)
+      (error (message "Question not handed over: %s" (error-message-string err))))))
+
+(defun pichat-subagent-stop-waiting (id reason)
+  "Stop the wait for the answer to question ID, for REASON.
+REASON `abort' means the user aborted the waiting agent's run: the job
+run is cancelled.  Otherwise, such as `settled' or `ended' when the
+agent stopped waiting by itself, the job run goes on in the background.
+Either way the chat gets the usual notice when it ends."
+  (when (pichat-subagent--stop-wait id)
+    (when-let* ((request (gethash id pichat-subagent--requests)))
+      (when (and (eq reason 'abort) (pichat-subagent--unfinished-p request))
+        (condition-case err
+            (pichat-job-executor-cancel (plist-get request :executor) id)
+          (error (message "Question not cancelled: %s; see Jobs"
+                          (error-message-string err))))))))
+
+(defun pichat-subagent-waiting-reason (request run)
+  "Return why REQUEST's queued RUN has not started, or nil."
+  (when (equal (plist-get run :state) "queued")
+    (let ((admission (pichat-job-admission
+                      (pichat-job-executor-store (plist-get request :executor))
+                      (plist-get run :id) pichat-jobs-max-concurrency)))
+      (unless (eq (plist-get admission :ready) t)
+        (plist-get admission :reason)))))
+
+(defun pichat-subagent--waiting-line (request)
+  "Return the status line of REQUEST while its chat waits for it."
+  (let* ((run (pichat-subagent--run request))
+         (state (plist-get run :state))
+         (reason (pichat-subagent-waiting-reason request run)))
+    (format "[Waiting for the answer: %s · %s]"
+            (plist-get request :label)
+            (cond (reason (format "queued (%s)" (downcase reason)))
+                  ((member state '("starting" "running" "settling")) "running")
+                  (t (or state "queued"))))))
+
+(defun pichat-subagent--show-waiting (buffer)
+  "Show in chat BUFFER the questions its agent waits for, or nothing."
+  (when (buffer-live-p buffer)
+    (let (lines)
+      (maphash (lambda (_id request)
+                 (when (and (plist-get request :reply)
+                            (eq buffer (plist-get (plist-get request :chat) :buffer))
+                            (not (pichat-job-conversation-address-lost
+                                  (plist-get request :chat))))
+                   (push (cons (plist-get request :seq)
+                               (pichat-subagent--waiting-line request))
+                         lines)))
+               pichat-subagent--requests)
+      (with-current-buffer buffer
+        (when (derived-mode-p 'pichat-chat-mode)
+          (if lines
+              (condition-case nil
+                  (pichat-chat-set-status
+                   'pichat-subagent-waiting
+                   (mapconcat #'cdr (sort lines (lambda (a b) (< (car a) (car b)))) "\n"))
+                (error nil))
+            (pichat-chat-clear-status 'pichat-subagent-waiting)))))))
+
+(defun pichat-subagent--refresh-waiting ()
+  "Update the status line of every chat whose agent waits for an answer."
+  (let (buffers)
+    (maphash (lambda (_id request)
+               (when (plist-get request :reply)
+                 (cl-pushnew (plist-get (plist-get request :chat) :buffer) buffers)))
+             pichat-subagent--requests)
+    (mapc #'pichat-subagent--show-waiting buffers)))
 
 ;;; Questions from chats
 
@@ -591,7 +728,8 @@ directories, any provider/model are taken as given."
      (t (pichat-subagent-resolve-model
          name (pichat-subagent--available-models directory))))))
 
-(defun pichat-subagent-delegate (session question &optional model executor scope files)
+(defun pichat-subagent-delegate (session question &optional model executor scope files
+                                         reply)
   "Ask QUESTION from chat SESSION in a background job run; return its ID.
 The run shares nothing from the editor and works in the chat's project
 with MODEL (see `pichat-subagent-delegation-model'), else the chat's
@@ -603,7 +741,14 @@ before the run is queued.  The chat's agent may ask
 only `pichat-jobs-max-notified-runs' questions and job runs between two
 of the user's messages, and a job run may not ask.  When the run ends, a
 notice in the chat links to it, if the chat still shows the same Pi
-session; nothing is sent to Pi."
+session; nothing is sent to Pi.
+
+With REPLY, the chat's agent waits for the answer and the chat shows
+that.  REPLY is called once: with the ended job run, with nil after
+`pichat-subagent-wait-seconds', when the run goes on in the background,
+or with `missing' when the run's record was deleted before it ended.
+It returns non-nil if the agent got it; otherwise the notice follows.
+See `pichat-subagent-stop-waiting' for an agent that stops waiting."
   (let ((executor (or executor (pichat-jobs-executor t))))
     (when (pichat-job-executor-session-run executor session)
       (user-error "A job run cannot ask another question in the background; answer from your own work"))
@@ -618,7 +763,8 @@ session; nothing is sent to Pi."
                       (pichat-subagent-changes-context
                        (pichat-changes-capture (plist-get context :directory) scope files)
                        (plist-get context :chat))))
-           (id (pichat-subagent-submit question context model executor)))
+           (id (pichat-subagent-submit question (append context (list :reply reply))
+                                       model executor)))
       (pichat-job-executor-chat-run-started executor session)
       id)))
 

@@ -58,7 +58,10 @@
               (let ((text (pichat-test-buffer-text buffer)))
                 (should (< (string-match "Sandbox Configuration" text)
                            (string-match "second notice" text)
-                           (string-match "later response" text))))
+                           (string-match "later response" text)))
+                ;; Notices from before the first node stay apart from it.
+                (should (string-match-p "Active mode: default\n\n\\[extension warning\\]\nsecond notice\n\n"
+                                        text)))
               (pichat-chat--on-extension-ui-request
                session 'extension-ui-request
                '(:raw (:method "setStatus" :statusKey "build"

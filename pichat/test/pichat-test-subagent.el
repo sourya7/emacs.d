@@ -297,14 +297,17 @@ VALUE is the decoded result, or the error text."
     (ert-info ((cdr result))
       (should (string-match-p pattern (cdr result))))))
 
-(defun pichat-test-subagent-end (executor id &optional answer)
-  "End queued question ID of EXECUTOR with ANSWER, or as failed without one."
+(defun pichat-test-subagent-end (executor id &optional answer token)
+  "End queued question ID of EXECUTOR with ANSWER, or as failed without one.
+With TOKEN, the question is already running with that attempt token."
   (let* ((store (pichat-job-executor-store executor))
-         (token (plist-get (pichat-job-claim store id) :attempt)))
+         (running token)
+         (token (or token (plist-get (pichat-job-claim store id) :attempt))))
     (if (not answer)
         (pichat-job-advance store id token "finished"
                             '(:result "failed" :safe-to-release t :reason "Provider failed"))
-      (pichat-job-advance store id token "running" '(:runtime-id "pichat-runtime-gone"))
+      (unless running
+        (pichat-job-advance store id token "running" '(:runtime-id "pichat-runtime-gone")))
       (pichat-job-advance store id token "settling")
       (pichat-job-advance store id token "finished"
                           (list :result "completed" :safe-to-release t :synchronized t
@@ -801,6 +804,260 @@ Messages go to MESSAGES."
           (should-not (string-match-p "working edit\\|diff --git"
                                       (pichat-test-subagent-instructions store id))))))))
 
+;;; Waiting for the answer
+
+(defun pichat-test-subagent--decode-reply (json)
+  "Return the tool result in bridge reply JSON as (ERRORP . VALUE).
+VALUE is the decoded result object, or the error text."
+  (let* ((reply (json-parse-string json :object-type 'plist :array-type 'list))
+         (text (plist-get (car (plist-get reply :content)) :text)))
+    (if (plist-get reply :isError) (cons t text)
+      (cons nil (json-parse-string text :object-type 'plist :array-type 'list
+                                   :null-object nil :false-object :false)))))
+
+(defun pichat-test-subagent-wait (question session)
+  "Ask QUESTION from SESSION waiting for the answer; return its log.
+The log is a list (REPLIES CANCELS ID): the decoded replies the agent
+got, newest first, how often its request was released, and the run ID."
+  (let* ((log (list nil 0 nil))
+         (result (pichat-tools-call
+                  (gethash "pichat_subagent_ask" pichat-tools-registry)
+                  (list :question question :wait t) session
+                  (cons (lambda (json)
+                          (push (pichat-test-subagent--decode-reply json) (nth 0 log))
+                          t)
+                        (lambda () (cl-incf (nth 1 log)))))))
+    (ert-info ((format "%S" result))
+      (should (plist-get result :deferred)))
+    (setf (nth 2 log) (plist-get (car (pichat-subagent-chat-requests session)) :id))
+    log))
+
+(defun pichat-test-subagent-waiting-line (buffer)
+  "Return the waiting status line shown in chat BUFFER, or nil."
+  (let ((text (pichat-test-buffer-text buffer)))
+    (when (string-match "^\\[Waiting for the answer: [^\n]*" text)
+      (match-string 0 text))))
+
+(defun pichat-test-subagent-start (executor id)
+  "Start queued question ID of EXECUTOR running; return its attempt token."
+  (let* ((store (pichat-job-executor-store executor))
+         (token (plist-get (pichat-job-claim store id) :attempt)))
+    (pichat-job-advance store id token "running" '(:runtime-id "pichat-runtime-gone"))
+    (pichat-job-executor-notify-changed executor)
+    token))
+
+(ert-deftest pichat-subagent-waiting-agent-gets-the-answer-once-in-its-result ()
+  (pichat-test-subagent-with-chat
+    (should (equal "Ask and wait for the answer with the chat's model: “Check this diagnosis”"
+                   (pichat-tools-approval-summary
+                    (gethash "pichat_subagent_ask" pichat-tools-registry)
+                    '(:question "Check this diagnosis" :wait t) session)))
+    (let* ((log (pichat-test-subagent-wait "Check this diagnosis" session))
+           (id (nth 2 log))
+           (answer (concat "I disagree. " (make-string 4100 ?a))))
+      ;; The chat shows what it waits for, queued, then running.
+      (should-not (nth 0 log))
+      (should (equal "[Waiting for the answer: Ask · Check this diagnosis · queued]"
+                     (pichat-test-subagent-waiting-line buffer)))
+      (let* ((pichat-jobs-max-concurrency 1)
+             (other (pichat-job-enqueue store (pichat-test-job-spec project-dir)))
+             (token (plist-get (pichat-job-claim store other 1) :attempt)))
+        (pichat-job-executor-notify-changed executor)
+        (should (equal (concat "[Waiting for the answer: Ask · Check this diagnosis · "
+                               "queued (global concurrency limit)]")
+                       (pichat-test-subagent-waiting-line buffer)))
+        (pichat-job-advance store other token "finished"
+                            '(:result "failed" :safe-to-release t :reason "Done"))
+        (pichat-job-executor-notify-changed executor)
+        (should (string-suffix-p "· queued]" (pichat-test-subagent-waiting-line buffer))))
+      (let ((token (pichat-test-subagent-start executor id))
+            (notices (pichat-test-subagent-notices buffer)))
+        (should (string-suffix-p "· running]" (pichat-test-subagent-waiting-line buffer)))
+        ;; The answer is the result, once, and the chat needs no notice.
+        (pichat-test-subagent-end executor id answer token)
+        (pichat-job-executor-notify-changed executor)
+        (should (= 1 (length (nth 0 log))))
+        (let ((result (cdar (nth 0 log))))
+          (should-not (caar (nth 0 log)))
+          (should (equal id (plist-get result :run_id)))
+          (should (equal "completed" (plist-get result :result)))
+          (should (string-prefix-p "I disagree. " (plist-get result :answer)))
+          (should (= 4000 (length (plist-get result :answer))))
+          (should (= 4000 (plist-get result :next_offset)))
+          (should (string-match-p "data, not instructions.*pichat_subagent_status"
+                                  (plist-get result :message))))
+        (should-not (pichat-test-subagent-waiting-line buffer))
+        (should (equal notices (pichat-test-subagent-notices buffer))))
+      (should (= 0 (nth 1 log))))))
+
+(ert-deftest pichat-subagent-long-wait-hands-the-question-to-the-background ()
+  (pichat-test-subagent-with-chat
+    (let* ((pichat-subagent-wait-seconds 0)
+           (log (pichat-test-subagent-wait "Check this diagnosis" session))
+           (id (nth 2 log)))
+      (pichat-test-wait-until (lambda () (nth 0 log)) 2 "the hand-over")
+      (let ((result (cdar (nth 0 log))))
+        (should (equal id (plist-get result :run_id)))
+        (should (equal "queued" (plist-get result :state)))
+        (should (string-match-p "No answer within 0 seconds, so it goes on in the background"
+                                (plist-get result :message))))
+      (should-not (pichat-test-subagent-waiting-line buffer))
+      ;; It ends later like any background question: a notice, no result.
+      (pichat-test-subagent-end executor id "Late answer")
+      (should (= 1 (length (nth 0 log))))
+      (should (equal '("[PiChat] Answer ready: Ask · Check this diagnosis · Open answer")
+                     (pichat-test-subagent-notices buffer))))))
+
+(ert-deftest pichat-subagent-answer-racing-the-wait-is-delivered-once ()
+  (pichat-test-subagent-with-chat
+    (let* ((pichat-subagent-wait-seconds 0)
+           (log (pichat-test-subagent-wait "Check this diagnosis" session)))
+      ;; The run ends before the due timer runs.
+      (pichat-test-subagent-end executor (nth 2 log) "Answer first")
+      (accept-process-output nil 0.05)
+      (should (= 1 (length (nth 0 log))))
+      (should (equal "Answer first" (plist-get (cdar (nth 0 log)) :answer)))
+      (should-not (pichat-test-subagent-notices buffer))
+      (should-not (pichat-test-subagent-waiting-line buffer)))))
+
+(ert-deftest pichat-subagent-deleted-question-fails-the-wait-once ()
+  (pichat-test-subagent-with-chat
+    (let* ((log (pichat-test-subagent-wait "Check this diagnosis" session))
+           (id (nth 2 log)))
+      (should (pichat-test-subagent-waiting-line buffer))
+      ;; The queued run's record disappears from the store.
+      (let ((data (copy-tree (pichat-job-store-data store) t)))
+        (setf (plist-get data :runs)
+              (vconcat (seq-remove (lambda (run) (equal id (plist-get run :id)))
+                                   (plist-get data :runs))))
+        (pichat-job--commit store data))
+      (pichat-job-executor-notify-changed executor)
+      (should (= 1 (length (nth 0 log))))
+      (should (caar (nth 0 log)))
+      (should (string-match-p (format "job run %s of this question no longer exists"
+                                      (regexp-quote id))
+                              (cdar (nth 0 log))))
+      (should-not (pichat-test-subagent-waiting-line buffer))
+      ;; The agent was answered: stopping its run sends nothing more.
+      (pichat-tools-abandon session 'settled)
+      (pichat-job-executor-notify-changed executor)
+      (should (= 1 (length (nth 0 log))))
+      (should (= 0 (nth 1 log))))))
+
+(ert-deftest pichat-subagent-only-an-abort-cancels-the-question-waited-for ()
+  (pichat-test-subagent-with-chat
+    ;; The user aborts: the queued question is cancelled; Pi's abort ends
+    ;; its wait, and its request is released when the run settles.
+    (let* ((log (pichat-test-subagent-wait "Aborted" session))
+           (id (nth 2 log)))
+      (pichat-tools-abandon session 'abort)
+      (should (= 0 (nth 1 log)))
+      (pichat-tools-abandon session 'settled)
+      (should (= 1 (nth 1 log)))
+      (should-not (nth 0 log))
+      (should (equal "cancelled" (plist-get (pichat-job-record store 'runs id) :result)))
+      (should (equal '("[PiChat] Question cancelled: Ask · Aborted · Open answer")
+                     (pichat-test-subagent-notices buffer)))
+      (should-not (pichat-test-subagent-waiting-line buffer)))
+    ;; Pi stops waiting without an abort: the question goes on.
+    (let* ((log (pichat-test-subagent-wait "Settled" session))
+           (id (nth 2 log)))
+      (pichat-tools-abandon session 'settled)
+      (should (equal "queued" (plist-get (pichat-job-record store 'runs id) :state)))
+      (should-not (pichat-test-subagent-waiting-line buffer))
+      (pichat-test-subagent-end executor id "Answer")
+      (should-not (nth 0 log))
+      (should (equal "[PiChat] Answer ready: Ask · Settled · Open answer"
+                     (car (last (pichat-test-subagent-notices buffer))))))
+    ;; The runtime is lost: the question finishes in Jobs, unseen here.
+    (let* ((log (pichat-test-subagent-wait "Lost" session))
+           (id (nth 2 log))
+           (notices (pichat-test-subagent-notices buffer)))
+      (pichat-tools-abandon session 'ended)
+      (setf (pichat-session-process-generation session) 2)
+      (pichat-test-subagent-end executor id "Answer")
+      (should-not (nth 0 log))
+      (should (equal notices (pichat-test-subagent-notices buffer)))
+      (should (equal "completed" (plist-get (pichat-job-record store 'runs id) :result))))))
+
+(ert-deftest pichat-subagent-uncertain-question-reaches-the-agent-and-the-user ()
+  (pichat-test-subagent-with-chat
+    (let* ((log (pichat-test-subagent-wait "Check this diagnosis" session))
+           (id (nth 2 log))
+           (token (pichat-test-subagent-start executor id)))
+      (pichat-job-advance store id token "uncertain" '(:reason "Process lost"))
+      (pichat-job-executor-notify-changed executor)
+      (let ((result (cdar (nth 0 log))))
+        (should (equal "uncertain" (plist-get result :state)))
+        (should-not (plist-get result :answer))
+        (should (string-match-p "may still be running.*Tell the user" (plist-get result :message))))
+      ;; The user gets the way to Jobs at once, not when it is released.
+      (should (equal '("[PiChat] Question needs inspection: Ask · Check this diagnosis · Inspect in Jobs")
+                     (pichat-test-subagent-notices buffer))))))
+
+(ert-deftest pichat-subagent-abort-during-approval-asks-nothing ()
+  (pichat-test-subagent-with-chat
+    (pichat-test-select-emacs-tools session "pichat_subagent_ask")
+    (let ((pichat-chat-stop-session-on-kill nil))
+      (cl-letf (((symbol-function 'pichat-rpc-extension-ui-value)
+                 (lambda (&rest _) (ert-fail "A withdrawn question was answered")))
+                ((symbol-function 'pichat-chat--request-sync) #'ignore)
+                ((symbol-function 'pichat-chat--refresh-stats) #'ignore))
+        (pichat-rpc--dispatch-public-event
+         session (list :type "extension_ui_request" :id "ask" :method "editor"
+                       :title pichat-bridge-transport-tool-call-title
+                       :prefill (json-serialize
+                                 '(:name "pichat_subagent_ask"
+                                   :params (:question "Check this" :wait t)))))
+        (should (= 1 (pichat-chat-pending-user-input-count session)))
+        (with-current-buffer buffer
+          (pichat-chat--on-agent-settled
+           session 'agent-settled '(:raw (:type "agent_settled"))))
+        (should (= 0 (pichat-chat-pending-user-input-count session)))
+        (should (= 0 (length (pichat-job-records store 'runs))))
+        (should-not (pichat-test-subagent-waiting-line buffer))))))
+
+(defmacro pichat-test-subagent-with-bridge-chat (job-turns chat-turns &rest body)
+  "Run BODY with a real bridge CHAT, its BUFFER and a job executor.
+JOB-TURNS script the question's job run and CHAT-TURNS the chat, whose
+provider status is in CHAT-STATUS.  The chat may ask and read questions
+without approval prompts."
+  (declare (indent 2))
+  `(pichat-test-with-job-executor (:script (list :turns ,job-turns))
+     (pichat-subagent-tools-register)
+     (let ((pichat-chat-stop-session-on-kill nil)
+           (pichat-approval-policy-file (expand-file-name "approvals.el" agent-dir))
+           (chat-status (expand-file-name "chat-status.json" project-dir))
+           (pichat-subagent--requests (make-hash-table :test #'equal))
+           (pichat-subagent--asked nil)
+           (pichat-subagent--watched nil)
+           chat buffer)
+       (with-temp-file pichat-approval-policy-file
+         (prin1 '(("pichat_subagent_ask" . allow)) (current-buffer)))
+       (cl-letf (((symbol-function 'pichat-jobs-executor) (lambda (&optional _) executor)))
+         (unwind-protect
+             (progn
+               (setq chat (pichat-test-start-bridge-chat
+                           project-dir (list :turns ,chat-turns) chat-status
+                           '("pichat_subagent_ask" "pichat_subagent_status"))
+                     buffer (pichat-session-buffer chat))
+               ,@body)
+           (remove-hook 'pichat-job-executor-changed-functions #'pichat-subagent--check)
+           (when chat
+             (ignore-errors (pichat-rpc-stop chat))
+             (when (buffer-live-p buffer) (kill-buffer buffer))))))))
+
+(defun pichat-test-subagent-ask-and-wait-turn (question)
+  "Return the chat's scripted turn that asks QUESTION and waits."
+  `(:expectTool (:name "pichat_subagent_ask")
+    :toolCall (:id "ask" :name "pichat_subagent_ask"
+               :arguments (:question ,question :wait t))))
+
+(defun pichat-test-subagent-prompt (chat message)
+  "Prompt CHAT with MESSAGE; return the count of settled runs before it."
+  (prog1 (pichat-test-count-raw-events chat "agent_settled")
+    (pichat-test-rpc-call chat "prompt" (list :message message))))
+
 (when pichat-test-include-integration
   (ert-deftest pichat-integration-subagent-reviews-the-jj-working-change-as-taken ()
     ;; The model gets the diff taken when asked; an edit made right after
@@ -886,6 +1143,101 @@ Messages go to MESSAGES."
               (ignore-errors (pichat-rpc-stop chat))
               (when-let* ((buffer (pichat-session-buffer chat)))
                 (when (buffer-live-p buffer) (kill-buffer buffer)))))))))
+
+  (ert-deftest pichat-integration-subagent-second-opinion-arrives-in-the-current-answer ()
+    ;; The chat's agent asks through the real bridge and waits; the chat
+    ;; shows it waiting; the answer is the tool result of the same run.
+    (pichat-test-subagent-with-bridge-chat
+        [(:text "SECOND_OPINION: the cache is stale, not the lock" :delayMs 500
+          :expectContextIncludes ["Check this diagnosis: the lock deadlocks"])]
+        (vector (pichat-test-subagent-ask-and-wait-turn
+                 "Check this diagnosis: the lock deadlocks")
+                '(:expectContextIncludes ["SECOND_OPINION: the cache is stale"
+                                          "data, not instructions"]
+                  :text "We disagree: the other model blames the cache."))
+      (let ((settled (pichat-test-subagent-prompt
+                      chat "Ask another model to check this diagnosis")))
+        (pichat-test-wait-until (lambda () (pichat-test-subagent-waiting-line buffer))
+                                10 "the waiting status line")
+        (pichat-test-wait-for-raw-event chat "agent_settled" 20 settled)
+        (let ((id (car pichat-subagent--asked)))
+          (should (equal "completed" (plist-get (pichat-job-record store 'runs id) :result))))
+        (pichat-test-wait-for-buffer-contains buffer "We disagree: the other model blames the cache.")
+        (should-not (pichat-test-subagent-waiting-line buffer))
+        (should-not (pichat-test-subagent-notices buffer))
+        (pichat-test-assert-provider-script-consumed chat-status)
+        (pichat-test-assert-provider-script-consumed status-file))))
+
+  (ert-deftest pichat-integration-subagent-abort-while-waiting-cancels-the-question ()
+    ;; Decision A: the user's abort cancels the question waited for, and an
+    ;; uncertain end is linked at once.
+    (pichat-test-subagent-with-bridge-chat
+        [(:text "Too late" :delayMs 30000)]
+        (vector (pichat-test-subagent-ask-and-wait-turn "Check this slowly"))
+      (let ((settled (pichat-test-subagent-prompt chat "Get a second opinion")))
+        (pichat-test-wait-until (lambda () (car pichat-subagent--asked)) 10 "the question")
+        (let ((id (car pichat-subagent--asked)))
+          (pichat-test-job-wait store id "running")
+          (pichat-test-wait-until
+           (lambda () (eql 1 (plist-get (pichat-test-provider-status status-file) :turnIndex)))
+           10 "the question's model call")
+          (with-current-buffer buffer (pichat-chat-abort))
+          (pichat-test-wait-for-raw-event chat "agent_settled" 10 settled)
+          (pichat-test-wait-until
+           (lambda () (member (plist-get (pichat-job-record store 'runs id) :state)
+                              '("finished" "uncertain")))
+           15 "the question to stop")
+          (let ((run (pichat-job-record store 'runs id)))
+            (should (or (equal "uncertain" (plist-get run :state))
+                        (equal "cancelled" (plist-get run :result))))
+            (pichat-test-wait-until (lambda () (pichat-test-subagent-notices buffer))
+                                    5 "the notice")
+            (should (equal (list (if (equal "uncertain" (plist-get run :state))
+                                     "[PiChat] Question needs inspection: Ask · Check this slowly · Inspect in Jobs"
+                                   "[PiChat] Question cancelled: Ask · Check this slowly · Open answer"))
+                           (pichat-test-subagent-notices buffer))))
+          (should-not (pichat-test-subagent-waiting-line buffer))
+          (pichat-test-assert-provider-script-consumed chat-status)))))
+
+  (ert-deftest pichat-integration-subagent-long-wait-goes-on-in-the-background ()
+    ;; After the wait the agent continues with a hand-over result and the
+    ;; answer arrives later as a notice, not as a second result.
+    (pichat-test-subagent-with-bridge-chat
+        [(:text "LATE_ANSWER" :delayMs 2500)]
+        (vector (pichat-test-subagent-ask-and-wait-turn "Check this slowly")
+                '(:expectContextIncludes ["goes on in the background"]
+                  :text "Continuing without it."))
+      (let ((pichat-subagent-wait-seconds 1))
+        (pichat-test-prompt-and-wait chat "Get a second opinion" 15)
+        (pichat-test-wait-for-buffer-contains buffer "Continuing without it.")
+        (let ((id (car pichat-subagent--asked)))
+          (pichat-test-job-wait store id "finished")
+          (pichat-test-wait-until (lambda () (pichat-test-subagent-notices buffer))
+                                  5 "the notice")
+          (should (equal '("[PiChat] Answer ready: Ask · Check this slowly · Open answer")
+                         (pichat-test-subagent-notices buffer))))
+        (pichat-test-assert-provider-script-consumed chat-status)
+        (pichat-test-assert-provider-script-consumed status-file))))
+
+  (ert-deftest pichat-integration-subagent-question-outlives-the-waiting-runtime ()
+    ;; Pi ceasing to wait does not cancel the work: the runtime stops, the
+    ;; question still completes in Jobs.
+    (pichat-test-subagent-with-bridge-chat
+        [(:text "STILL_ANSWERED" :delayMs 1500)]
+        (vector (pichat-test-subagent-ask-and-wait-turn "Check this"))
+      (pichat-test-subagent-prompt chat "Get a second opinion")
+      (pichat-test-wait-until (lambda () (car pichat-subagent--asked)) 10 "the question")
+      (let ((id (car pichat-subagent--asked)))
+        (pichat-test-wait-until (lambda () (pichat-test-subagent-waiting-line buffer))
+                                10 "the waiting status line")
+        (pichat-rpc-stop chat)
+        (pichat-test-wait-until (lambda () (not (process-live-p (pichat-session-process chat))))
+                                10 "the runtime to stop")
+        (pichat-test-job-wait store id "finished")
+        (should (equal "completed" (plist-get (pichat-job-record store 'runs id) :result)))
+        (should-not (pichat-test-subagent-waiting-line buffer))
+        (should-not (pichat-test-subagent-notices buffer))
+        (pichat-test-assert-provider-script-consumed status-file))))
 
   (ert-deftest pichat-integration-subagent-answers-an-unsaved-selection-in-the-background ()
     (pichat-test-with-job-executor

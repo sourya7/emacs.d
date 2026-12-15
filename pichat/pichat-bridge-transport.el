@@ -7,6 +7,8 @@
 ;; `pichat-bridge-transport-dispatch', which answers definitions and every
 ;; tool call that needs no prompt.  Only a call that needs approval reaches the
 ;; chat, which queues it and answers it with `pichat-bridge-transport-handle'.
+;; A tool that answers later (`pichat-tools-defer') replies through
+;; `pichat-bridge-transport--later', only to the process that asked.
 
 ;;; Code:
 
@@ -76,6 +78,24 @@ return nil too."
        (pichat-bridge-transport-handle session raw)
        'answered))))
 
+(defun pichat-bridge-transport--later (session id)
+  "Return how a tool answers SESSION's bridge request ID later.
+The value is (SEND . CANCEL) for `pichat-tools-call'.  Both reach only
+the process that asked; once it is gone they do nothing, and SEND
+returns nil."
+  (let* ((process (pichat-session-process session))
+         (current (lambda ()
+                    (and process (process-live-p process)
+                         (eq process (pichat-session-process session))))))
+    (cons (lambda (json)
+            (when (funcall current)
+              (pichat-rpc-extension-ui-value session id json)
+              t))
+          ;; Pi keeps an unanswered editor request until it gets a reply.
+          (lambda ()
+            (when (funcall current)
+              (pichat-rpc-extension-ui-cancel session id))))))
+
 (defun pichat-bridge-transport-handle (session raw)
   "Answer bridge request RAW for SESSION now.  Return non-nil if handled.
 A tool call runs here, prompting first when it needs approval; use
@@ -102,23 +122,25 @@ A tool call runs here, prompting first when it needs approval; use
      (startup-reply
       (pichat-rpc-extension-ui-value session id startup-reply) t)
      ((eq 'tool-call (pichat-bridge-transport--kind raw t))
-      (pichat-rpc-extension-ui-value
-       session id
-       (if operation
-           (json-serialize
-            '(:isError t :content [(:type "text"
-                                     :text "PiChat runtime is restarting")]))
-         (condition-case err
-             (pichat-tool-bridge-execute-json
-              (or (plist-get raw :prefill) "{}") session)
-           ;; Even a malformed/unencodable result must resolve Pi's dialog.
-           ;; Do not retry the tool: it may already have changed state.
-           (error
-            (json-serialize
-             (list :isError t
-                   :content (vector (list :type "text"
-                                          :text (format "Emacs tool reply failed: %s"
-                                                        (error-message-string err))))))))))
+      (when-let* ((reply
+                   (if operation
+                       (json-serialize
+                        '(:isError t :content [(:type "text"
+                                                 :text "PiChat runtime is restarting")]))
+                     (condition-case err
+                         ;; nil: the tool answers later through the process.
+                         (pichat-tool-bridge-execute-json
+                          (or (plist-get raw :prefill) "{}") session
+                          (pichat-bridge-transport--later session id))
+                       ;; Even a malformed/unencodable result must resolve Pi's dialog.
+                       ;; Do not retry the tool: it may already have changed state.
+                       (error
+                        (json-serialize
+                         (list :isError t
+                               :content (vector (list :type "text"
+                                                      :text (format "Emacs tool reply failed: %s"
+                                                                    (error-message-string err)))))))))))
+        (pichat-rpc-extension-ui-value session id reply))
       t)
      (t nil))))
 

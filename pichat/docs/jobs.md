@@ -82,7 +82,8 @@ keep editing while it works. No chat or saved job is needed, and none opens.
   continues the conversation.
 
 A chat's agent can ask the same way with the **Questions** tools, while
-you keep talking to it; see [Questions tools](./emacs-tools.md#questions-tools).
+you keep talking to it, or wait for the answer as a second opinion in its
+current reply; see [Questions tools](./emacs-tools.md#questions-tools).
 
 ### Reviewing changes
 

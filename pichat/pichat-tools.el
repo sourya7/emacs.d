@@ -5,11 +5,19 @@
 ;; Register Emacs-defined tools and encode their definitions for the bridge.
 ;; Dispatch bridge calls to the tools selected for a runtime, with approval
 ;; policy for mutating calls.
+;;
+;; A tool answers when its body returns, or later: the body calls
+;; `pichat-tools-defer' and returns the deferral, and something else
+;; answers it once with `pichat-tools-answer'.  Pi waits meanwhile.  When
+;; the chat stops waiting first (an abort, the agent run ending or the
+;; runtime stopping) it calls `pichat-tools-abandon', which tells the tool
+;; why; the tool decides what to do with its work.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'json)
+(require 'seq)
 (require 'subr-x)
 (require 'pichat-approval)
 
@@ -41,6 +49,24 @@ is not called.")
 
 (defvar pichat-tools-registry (make-hash-table :test #'equal)
   "Registered Emacs tools keyed by tool name.")
+
+(cl-defstruct (pichat-tools-deferral (:constructor pichat-tools--make-deferral)
+                                     (:copier nil))
+  "A tool call that answers after its body returned."
+  session name send cancel on-abandon done)
+
+(defvar pichat-tools--deferrals nil
+  "Deferred tool calls that have not answered or been abandoned.")
+
+(defvar pichat-tools--unreleased nil
+  "Deferred tool calls abandoned for an abort whose caller still waits.")
+
+(defvar pichat-tools--later nil
+  "How the running tool call answers later, or nil when it cannot.
+Bound by `pichat-tools-call' to (SESSION NAME SEND CANCEL), see there.")
+
+(defvar pichat-tools--deferred nil
+  "Deferrals made by the running tool call.")
 
 (defconst pichat-tools-name-regexp "\\`[A-Za-z0-9_-]+\\'"
   "Names the Pi bridge accepts for an Emacs-defined tool.")
@@ -82,7 +108,7 @@ definition is invalid, so refuse such a tool before it can be selected."
       (error "Emacs tool parameters must be a JSON object schema: %s" name))))
 
 (defun pichat-tools-register (tool)
-  "Register synchronous Emacs TOOL after validating its contract.
+  "Register Emacs TOOL after validating its contract.
 The name must match `pichat-tools-name-regexp' and the definition must
 encode as JSON, so a registered tool can always be declared to Pi."
   (unless (pichat-tool-p tool)
@@ -118,8 +144,9 @@ never approval.  :approval-summary is evaluated to a function (for example
 #\='my-summary) called with the call's params; it returns a short human
 description shown in the approval prompt beside the raw arguments, or nil.
 BODY receives the call arguments as `params' and must return a string, usually
-`pichat-tools-json' text; any other value becomes a tool error.  The calling
-runtime is `pichat-tools-calling-session'."
+`pichat-tools-json' text, or the deferral of `pichat-tools-defer' to answer
+later; any other value becomes a tool error.  The calling runtime is
+`pichat-tools-calling-session'."
   (declare (indent 2))
   (let ((fn (intern (format "pichat-tool/%s" name))))
     `(progn
@@ -199,29 +226,117 @@ produce its error response without prompting."
                   name (pichat-tool-mutating-p tool)))))
     (error nil)))
 
-(defun pichat-tools-call (tool params &optional session)
+(defun pichat-tools-call (tool params &optional session later)
   "Call registered TOOL with structured PARAMS and return a result plist.
 The returned plist contains =:is-error= and =:value=, always a string: a
 body returning anything but a string yields an error.  When SESSION supplies an
 Emacs working directory, bind it for the call.  Approval is deliberately outside
-this function so transports can apply their own asynchronous gate."
+this function so transports can apply their own asynchronous gate.
+
+LATER, a cons (SEND . CANCEL), lets the body answer later with
+`pichat-tools-defer': SEND is called with the reply's JSON text and
+returns non-nil if it reached the caller, CANCEL with no arguments when
+the caller stops waiting.  A body that returns its deferral yields
+\=(:deferred DEFERRAL) instead of a value."
   (unless (pichat-tool-p tool)
     (error "Invalid Emacs tool"))
-  (condition-case err
-      (let ((default-directory
-             (or (and session
-                      (fboundp 'pichat-session-emacs-cwd)
-                      (pichat-session-emacs-cwd session))
-                 default-directory))
-            (pichat-tools-calling-session session))
-        (let ((value (funcall (pichat-tool-function tool) params)))
-          (if (stringp value)
-              (list :is-error nil :value value)
-            (list :is-error t
-                  :value (format "Emacs tool %s returned no text"
-                                 (pichat-tool-name tool))))))
-    (error
-     (list :is-error t :value (error-message-string err)))))
+  (let ((pichat-tools--deferred nil) result)
+    (setq result
+          (condition-case err
+              (let ((default-directory
+                     (or (and session
+                              (fboundp 'pichat-session-emacs-cwd)
+                              (pichat-session-emacs-cwd session))
+                         default-directory))
+                    (pichat-tools-calling-session session)
+                    (pichat-tools--later
+                     (and later (list session (pichat-tool-name tool)
+                                      (car later) (cdr later)))))
+                (let ((value (funcall (pichat-tool-function tool) params)))
+                  (cond
+                   ((stringp value) (list :is-error nil :value value))
+                   ((and (pichat-tools-deferral-p value)
+                         (memq value pichat-tools--deferred))
+                    (list :deferred value))
+                   (t (list :is-error t
+                            :value (format "Emacs tool %s returned no text"
+                                           (pichat-tool-name tool)))))))
+            (error
+             (list :is-error t :value (error-message-string err)))))
+    ;; A deferral the body did not return will never be answered.
+    (dolist (deferral pichat-tools--deferred)
+      (unless (eq deferral (plist-get result :deferred))
+        (pichat-tools--finish deferral)))
+    result))
+
+(defun pichat-tools-defer (&optional on-abandon)
+  "Answer the running tool call later; return its deferral.
+The tool's body returns the deferral, and the answer comes once from
+`pichat-tools-answer'.  ON-ABANDON, when non-nil, is called with a
+reason if the caller stops waiting first: `abort' when the user aborted
+the agent run in its chat, `settled' when the agent run ended without
+waiting, `ended' when the runtime stopped.  Stopping to wait cancels
+nothing by itself.  Signal an error when this call cannot answer later,
+for example outside the Pi bridge."
+  (unless pichat-tools--later
+    (error "This tool call cannot wait for its answer here"))
+  (pcase-let* ((`(,session ,name ,send ,cancel) pichat-tools--later)
+               (deferral (pichat-tools--make-deferral
+                          :session session :name name :send send :cancel cancel
+                          :on-abandon on-abandon)))
+    (push deferral pichat-tools--deferred)
+    (push deferral pichat-tools--deferrals)
+    deferral))
+
+(defun pichat-tools--finish (deferral)
+  "Mark DEFERRAL answered or abandoned.  Return non-nil if it was waiting."
+  (unless (pichat-tools-deferral-done deferral)
+    (setf (pichat-tools-deferral-done deferral) t)
+    (setq pichat-tools--deferrals (delq deferral pichat-tools--deferrals))
+    t))
+
+(defun pichat-tools-waiting-p (deferral)
+  "Return non-nil if DEFERRAL's caller still waits for its answer."
+  (not (pichat-tools-deferral-done deferral)))
+
+(defun pichat-tools-answer (deferral result)
+  "Answer DEFERRAL's tool call with RESULT, once.
+RESULT is the tool's text, or a plist (:is-error t :value TEXT) for a
+failure.  Return non-nil if the answer reached the caller; nil when it
+was answered or abandoned before, or the runtime is gone."
+  (when (pichat-tools--finish deferral)
+    (let ((json (json-serialize
+                 (pichat-tools-result-wire
+                  (if (stringp result) (list :is-error nil :value result) result))
+                 :false-object :json-false :null-object nil)))
+      (condition-case nil
+          (and (funcall (pichat-tools-deferral-send deferral) json) t)
+        (error nil)))))
+
+(defun pichat-tools-abandon (session reason)
+  "Stop waiting for SESSION's deferred tool calls, for REASON.
+REASON is `abort', `settled' or `ended', as `pichat-tools-defer'
+describes.  Each call's tool is told REASON; a failing tool is reported
+and skipped.  The caller is told to stop waiting, except for `abort':
+then Pi's own abort ends its wait, because an answer could let the run
+go on before the abort arrives, and the next `settled' or `ended'
+releases it.  Return the number of calls abandoned."
+  (let* ((mine (lambda (deferral) (eq session (pichat-tools-deferral-session deferral))))
+         (abandoned (seq-filter mine pichat-tools--deferrals)))
+    (dolist (deferral abandoned)
+      (pichat-tools--finish deferral)
+      (push deferral pichat-tools--unreleased)
+      (when-let* ((function (pichat-tools-deferral-on-abandon deferral)))
+        (condition-case err (funcall function reason)
+          (error (message "Emacs tool %s failed to stop waiting: %s"
+                          (pichat-tools-deferral-name deferral)
+                          (error-message-string err))))))
+    (unless (eq reason 'abort)
+      (dolist (deferral (seq-filter mine pichat-tools--unreleased))
+        (setq pichat-tools--unreleased (delq deferral pichat-tools--unreleased))
+        (condition-case nil (funcall (pichat-tools-deferral-cancel deferral))
+          (error nil))))
+    (length abandoned)))
 
 (defun pichat-tools-approval-summary (tool params &optional session)
   "Return TOOL's bounded one-line approval summary for PARAMS, or nil.
@@ -318,10 +433,12 @@ A non-string value, which `pichat-tools-call' never returns, is an error."
             :content (vector (list :type "text"
                                    :text "Emacs tool returned no text"))))))
 
-(cl-defun pichat-tools-execute-json (json &optional session allowed)
+(cl-defun pichat-tools-execute-json (json &optional session allowed later)
   "Execute tool call described by JSON for optional SESSION and return JSON.
 ALLOWED restricts executable names as in `pichat-tools-allowed-p'; a call
-outside it is rejected before approval or execution."
+outside it is rejected before approval or execution.  LATER lets the
+tool answer later, as in `pichat-tools-call'; then return nil, and the
+reply goes through LATER."
   (let* ((req (json-parse-string json :object-type 'plist :array-type 'list
                                  :false-object nil :null-object nil))
          (name (plist-get req :name))
@@ -349,7 +466,10 @@ outside it is rejected before approval or execution."
        (list :isError t
              :content (vector (list :type "text"
                                     :text "Not run: the agent turn ended before approval"))))
-      (t (pichat-tools-result-wire (pichat-tools-call tool params session))))
+      (t (let ((result (pichat-tools-call tool params session later)))
+           (when (plist-get result :deferred)
+             (cl-return-from pichat-tools-execute-json nil))
+           (pichat-tools-result-wire result))))
      :false-object :json-false :null-object nil)))
 
 (provide 'pichat-tools)

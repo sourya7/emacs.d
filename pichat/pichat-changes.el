@@ -28,6 +28,14 @@
 ;; read, up to a bound and a timeout, and it is killed past either, so a
 ;; capture may run from another process's output, as a tool call does.
 ;; Remote directories are refused.
+;;
+;; `pichat-changes-workspace-add' gives a jj capture a checkout of its
+;; own: a new jj workspace with the files of the recorded commit, for
+;; work that must read them while the user goes on editing.  Its
+;; working-copy commit is a new change on the recorded commit's parents,
+;; so the user's change gains no child and never diverges.
+;; `pichat-changes-workspace-remove' forgets such a workspace and deletes
+;; its directory only while it still holds exactly those files.
 
 ;;; Code:
 
@@ -316,8 +324,10 @@ since the fork point with trunk.  FILES, names relative to the
 repository root, limit the diff to them.
 
 The value is a plist: :vcs (`jj' or `git'), :root, :scope,
-:description (what was compared, with commits), :files (the changed
-files in the diff), :chosen (non-nil when FILES limited it),
+:description (what was compared, with commits), :commit (in jj, the
+recorded working-copy commit the diff leads to; nil in Git, whose diff
+leads to the working tree), :files (the changed files in the diff),
+:chosen (non-nil when FILES limited it),
 :untracked (the number of untracked Git files left out), :binary (the
 number of files shown by name only) and :diff.  Signal a `user-error'
 when there is no repository, commit or trunk, a command fails, or the
@@ -337,6 +347,7 @@ diff is empty, not UTF-8 text or longer than `pichat-changes-max-diff'."
       (user-error "The diff of %s is not UTF-8 text; choose other files" description))
     (list :vcs (plist-get resolved :vcs) :root (plist-get resolved :root)
           :scope scope :description description
+          :commit (and (eq (plist-get resolved :vcs) 'jj) (plist-get resolved :to))
           :files (pichat-changes--names resolved files)
           :chosen (and files t)
           :untracked (pichat-changes--untracked resolved)
@@ -350,6 +361,102 @@ CHANGES comes from `pichat-changes-capture'."
     (format "%s, %d %s%s" (plist-get changes :description) count
             (if (= count 1) "file" "files")
             (if (plist-get changes :chosen) " chosen" ""))))
+
+;;; Separate workspaces
+
+(defconst pichat-changes--workspace-message "PiChat review workspace"
+  "Description of the working-copy commit of a workspace PiChat adds.")
+
+(defun pichat-changes--jj-lines (repository &rest arguments)
+  "Return the nonblank lines of jj ARGUMENTS in REPOSITORY."
+  (split-string (apply #'pichat-changes--call repository arguments) "\n" t))
+
+(defun pichat-changes-workspace-add (changes directory name)
+  "Add jj workspace NAME at DIRECTORY with the files CHANGES lead to.
+CHANGES comes from `pichat-changes-capture' in a jj repository.  The
+workspace's working-copy commit is a new change on the parents of the
+recorded commit, holding that commit's files, so the user's own change
+gains no child and does not diverge.  DIRECTORY must not exist and must
+lie outside the repository.
+
+Return the workspace as a plist: :root (the repository root), :name,
+:directory, :commit (the recorded commit) and :change (the change ID of
+the workspace's working-copy commit).  Signal a `user-error' when
+CHANGES are not jj's or jj fails; a half-made workspace is removed."
+  (let ((commit (plist-get changes :commit))
+        (root (plist-get changes :root))
+        (directory (file-name-as-directory (expand-file-name directory))))
+    (unless (and (eq (plist-get changes :vcs) 'jj) commit)
+      (user-error "Only jj changes can have a workspace of their own"))
+    (when (file-in-directory-p directory root)
+      (user-error "A workspace at %s would be inside the repository; choose a directory outside it"
+                  (abbreviate-file-name directory)))
+    (when (file-exists-p directory)
+      (user-error "%s already exists; choose another directory"
+                  (abbreviate-file-name directory)))
+    (let* ((repository (list :vcs 'jj :root root))
+           (parents (pichat-changes--jj-lines
+                     repository "log" "--no-graph" "-r" (format "parents(%s)" commit)
+                     "-T" "commit_id ++ \"\\n\""))
+           (workspace (list :root root :name name :directory directory :commit commit))
+           (inside (list :vcs 'jj :root directory))
+           added)
+      (make-directory (file-name-directory (directory-file-name directory)) t)
+      (condition-case err
+          (progn
+            ;; jj records the user's working copy first, as every jj
+            ;; command run there does; it changes none of its files.
+            (apply #'pichat-changes--call repository :snapshot "workspace" "add"
+                   "--name" name "--message" pichat-changes--workspace-message
+                   (append (mapcan (lambda (parent) (list "-r" parent)) parents)
+                           (list (directory-file-name directory))))
+            (setq added t)
+            (pichat-changes--call inside :snapshot "restore" "--from" commit)
+            (append workspace
+                    (list :change (car (pichat-changes--jj-lines
+                                        inside "log" "--no-graph" "-r" "@"
+                                        "-T" "change_id ++ \"\\n\"")))))
+        (error
+         (when added
+           (ignore-errors (pichat-changes--workspace-delete workspace)))
+         (signal (car err) (cdr err)))))))
+
+(defun pichat-changes--workspace-delete (workspace)
+  "Abandon WORKSPACE's working-copy commit, forget it and delete its directory."
+  (let ((inside (list :vcs 'jj :root (plist-get workspace :directory))))
+    (pichat-changes--call inside :snapshot "abandon" "@")
+    ;; Forgetting abandons the new empty working-copy commit as well.
+    (pichat-changes--call inside :snapshot "workspace" "forget" (plist-get workspace :name))
+    (delete-directory (plist-get workspace :directory) t)))
+
+(defun pichat-changes-workspace-changed (workspace)
+  "Return why jj WORKSPACE no longer holds only its recorded files, or nil.
+WORKSPACE comes from `pichat-changes-workspace-add'.  jj records its
+working copy first.  The reason is short text, such as the files that
+differ."
+  (let ((inside (list :vcs 'jj :root (plist-get workspace :directory))))
+    (if (not (file-directory-p (plist-get workspace :directory)))
+        "its directory is gone"
+      (let ((change (pichat-changes--jj-lines
+                     inside :snapshot "log" "--no-graph" "-r" "@"
+                     "-T" "change_id ++ \"\\n\"")))
+        (if (not (equal change (list (plist-get workspace :change))))
+            "its working copy is on another change"
+          (when-let* ((files (pichat-changes--jj-lines
+                              inside "diff" "--name-only" "--from"
+                              (plist-get workspace :commit) "--to" "@")))
+            (format "%s changed" (string-join files ", "))))))))
+
+(defun pichat-changes-workspace-remove (workspace)
+  "Remove jj WORKSPACE if it still holds only its recorded files.
+WORKSPACE comes from `pichat-changes-workspace-add'.  Abandon its
+working-copy commit, forget the workspace and delete its directory.
+Return nil when it was removed, else the reason it was kept, from
+`pichat-changes-workspace-changed' or a failing jj command."
+  (condition-case err
+      (or (pichat-changes-workspace-changed workspace)
+          (progn (pichat-changes--workspace-delete workspace) nil))
+    (error (error-message-string err))))
 
 (provide 'pichat-changes)
 ;;; pichat-changes.el ends here

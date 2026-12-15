@@ -195,15 +195,16 @@ The **Chats** group is read-only and never changes a chat or runtime.
 The **Questions** group lets a chat's agent hand off research to a
 background job run and keep working with you, as `M-x pichat-subagent-ask`
 does for you (see [Asking about code](./jobs.md#asking-about-code)), or get
-a second opinion within its current answer. Select it in the chat's Tools,
-then ask, for example, “In the background, find how we handle undo in this
-project.”
+a second opinion within its current answer, or compare independent
+answers. Select it in the chat's Tools, then ask, for example, “In the
+background, find how we handle undo in this project.”
 
-| Tool                     | Does                                      |
-|--------------------------|-------------------------------------------|
-| `pichat_subagent_ask`    | ask a question in a job run, or wait      |
-| `pichat_subagent_status` | a question's state and answer             |
-| `pichat_subagent_cancel` | cancel a question that has not finished   |
+| Tool                      | Does                                      |
+|---------------------------|-------------------------------------------|
+| `pichat_subagent_ask`     | ask a question in a job run, or wait      |
+| `pichat_subagent_compare` | ask several at once and wait for all      |
+| `pichat_subagent_status`  | a question's state and answer             |
+| `pichat_subagent_cancel`  | cancel a question that has not finished   |
 
 - `pichat_subagent_ask` returns at once with the job run queued or
   running. The run gets only the question, shares nothing from the editor,
@@ -232,8 +233,24 @@ project.”
   then may still be working, the notice says **Inspect in Jobs**, where
   you release it. Stopping the runtime leaves the question running in
   Jobs.
-- Asking and cancelling ask approval. Questions count toward
-  `pichat-jobs-max-notified-runs`. A job run cannot ask.
+- `pichat_subagent_compare` asks two to four questions about the same
+  input at once, each in a job run of its own, and waits for all of them,
+  for example “Have one reviewer check correctness and another check
+  design.” `changes`, `files` and `model` work as for
+  `pichat_subagent_ask`, and the input is taken once. With jj changes,
+  each question works in a jj workspace of its own, as
+  `M-x pichat-subagent-compare` does (see
+  [Comparing answers](./jobs.md#comparing-answers)). The chat shows a
+  waiting line for each question. The result lists every answer in the
+  order asked, with the state and reason of those without one, each
+  question's `workspace`, `base` and `workspace_state`, and `isolation`,
+  which says whether the questions had workspaces of their own or read
+  the live Git working tree. Cancelling one in Jobs leaves the others.
+  Aborting the agent's run cancels those that have not ended, and those
+  that ended get notices. After `pichat-subagent-wait-seconds` the rest
+  go on in the background with the usual notices.
+- Asking, comparing and cancelling ask approval. Each question counts
+  toward `pichat-jobs-max-notified-runs`. A job run cannot ask.
 - When the run ends, the echo area says so and the chat shows one notice,
   `[PiChat] Answer ready: Ask · QUESTION · Open answer`. `RET` on
   **Open answer** opens the report in Jobs, as does

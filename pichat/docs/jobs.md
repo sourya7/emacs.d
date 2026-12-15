@@ -123,8 +123,61 @@ review.
   shows the diff the run got in `diff-mode`, for the latest review, or
   in Jobs for the run at point; with `C-u`, choose a run. Compare it with
   the diff you see.
-- **Repeat** sends the same diff again. To review newer changes, run
-  `pichat-subagent-review` again.
+- **Repeat** sends the same diff again, except for compared runs whose
+  workspace is gone (see [Comparing answers](#comparing-answers)). To
+  review newer changes, run `pichat-subagent-review` again.
+
+### Comparing answers
+
+`M-x pichat-subagent-compare` asks several questions about the same
+input at once, each in a job run of its own, so you can compare
+independent answers, such as one review for correctness and one for
+design.
+
+- With an active region, the questions share the selected text.
+  Otherwise choose **working change** (`w`) or **since trunk** (`s`), as
+  in [Reviewing changes](#reviewing-changes), or **project** (`p`), which
+  shares nothing. With `C-u`, choose files among the changed ones.
+- Type one question per prompt, up to four. After the second, `RET`
+  alone starts them.
+- The input is taken once, before anything is queued, and every
+  question gets the same.
+- With jj changes, each question works in a jj workspace of its own
+  under `pichat-subagent-workspace-directory`, with the files the diff
+  leads to. None of them sees your later edits or another's work. Your
+  checkout keeps its files and its working-copy change: a workspace is a
+  new change on the same parents, not a child of yours. The echo area
+  names the commit and the workspaces; `jj workspace list` shows them
+  as `pichat-…`.
+- Questions about selected text or the project need no checkout and get
+  none. In Git, questions about changes share your live working tree,
+  and the echo area says so.
+- Jobs runs as many at once as `pichat-jobs-max-concurrency` allows; the
+  others wait in Runs. Cancel one there and the others go on.
+- The echo area says when each ends, then `Comparison ended, 1 of 2
+  answers ready`. `M-x pichat-subagent-show-answers` shows the reports
+  of the latest comparison side by side, each in a window of its own
+  with the display category `pichat-report`; the report of a question
+  without an answer says why. With `C-u`, choose two runs. `q` leaves
+  each.
+- When a run has finished, its workspace is removed if it holds only the
+  files it was made with. A workspace whose files changed, or whose run
+  needs inspection or was deleted, stays, and the echo area names it and
+  its directory, as in `Workspace pichat-1a2b3c4d kept: DIR (REASON)`.
+  Workspaces of questions unfinished when Emacs exits stay as well;
+  `jj workspace list` shows them all.
+- To remove a kept workspace, first take any of its work you want. Then,
+  in your checkout, run `jj abandon NAME@` to drop its commit, described
+  `PiChat review workspace`, and `jj workspace forget NAME`; delete its
+  directory last. `jj workspace forget` alone would leave that commit in
+  `jj log`.
+- **Repeat**, **Continue work** and **Continue in chat** of a compared
+  run whose workspace is gone are refused: the run's instructions name
+  that workspace and its commit. Run `pichat-subagent-compare` again
+  instead.
+
+A chat's agent compares the same way with `pichat_subagent_compare`; see
+[Questions tools](./emacs-tools.md#questions-tools).
 
 To keep a run that you started once, use **Save as job…** in its report.
 Give the job a run input prompt (`u`) if each run should ask for new input.
@@ -472,6 +525,8 @@ run chain, `m` and `u` (Evil `g m`, `g u`) select and deselect the run, `j`
 (Evil `g r`) refreshes.
 
 - **Repeat** may repeat file changes and other effects of the first run.
+- **Repeat**, **Continue work** and **Continue in chat** need the run's
+  local directory; once it is removed they are refused and name it.
 - **Preview conversation** shows the conversation as it was when the run
   ended, without starting Pi.
 - **Continue in chat** starts an ordinary runtime with the run's preset and

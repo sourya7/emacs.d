@@ -1644,6 +1644,17 @@ stop running tools or verify shutdown.  An empty note cancels."
     (when (not (string-blank-p ack))
       (pichat-job-executor-resolve owner id ack))))
 
+(defun pichat-jobs--check-directory (run action)
+  "Signal a `user-error' when RUN's local directory no longer exists.
+ACTION names what needs the directory, such as \"Repeat\".  A directory
+removed after the run, such as a question's jj workspace that PiChat
+reclaimed, would make the new work start nowhere."
+  (let ((directory (plist-get (plist-get run :spec) :directory)))
+    (when (and directory (not (file-remote-p directory))
+               (not (file-directory-p directory)))
+      (user-error "%s needs the directory of this run, which no longer exists: %s"
+                  action (abbreviate-file-name directory)))))
+
 (defun pichat-jobs--repeat (owner id)
   "Review historical OWNER/ID settings without rerunning automatically."
   (let ((run (pichat-job-record (pichat-job-executor-store owner) 'runs id)))
@@ -1651,6 +1662,7 @@ stop running tools or verify shutdown.  An empty note cancels."
       (user-error "Reschedule from the chat with a fresh conversation capture"))
     (unless (equal (plist-get run :state) "finished")
       (user-error "Previous run must stop and uncertainty must be resolved first"))
+    (pichat-jobs--check-directory run "Repeat")
     (pichat-job--compose owner 'repeat (plist-get run :spec) run)))
 
 (defun pichat-jobs--continue (owner id)
@@ -1658,6 +1670,7 @@ stop running tools or verify shutdown.  An empty note cancels."
   (let ((run (pichat-job-record (pichat-job-executor-store owner) 'runs id)))
     (unless (pichat-job-continuable-p run)
       (user-error "Continue requires interrupted work with uncertainty resolved"))
+    (pichat-jobs--check-directory run "Continue work")
     (pichat-job--compose owner 'continue (plist-get run :spec) run)))
 
 (defun pichat-jobs--diagnostics (owner id)
@@ -2093,6 +2106,7 @@ the saved session.  If another runtime hosts it, report that runtime
 instead of opening a duplicate."
   (let* ((run (pichat-job-record (pichat-job-executor-store owner) 'runs id))
          (spec (plist-get run :spec))
+         (_ (pichat-jobs--check-directory run "Continue in chat"))
          (source (car (pichat-job-launch-prepare spec)))
          (transport (pichat-session-transport source))
          (preset (pichat-session-preset-spec source))

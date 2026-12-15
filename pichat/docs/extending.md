@@ -336,6 +336,20 @@ Questions (see [Asking about code](./jobs.md#asking-about-code)):
   `pichat-subagent-chat-context` and `pichat-subagent-delegation-model`
   give what it shares and the model it uses,
   `pichat-subagent-resolve-model` looks a model name up.
+- `pichat-subagent-submit-all`: ask several questions about one context
+  in job runs of their own, as `pichat-subagent-compare` does, with jj
+  changes each in a workspace of its own; `pichat-subagent-isolation`
+  says how they are kept apart, `pichat-subagent-comparison` returns the
+  comparison a run belongs to, `pichat-subagent-run-workspace` a run's
+  workspace and `pichat-subagent-show-answers` shows their reports side
+  by side. `pichat-subagent-delegate-all` asks them from a chat, as
+  `pichat_subagent_compare` does, and may wait for all answers.
+  `pichat-subagent-read-compare-context` and
+  `pichat-subagent-read-questions` read what the command asks.
+- `pichat-changes-workspace-add`: a jj workspace with the files of a
+  capture's recorded commit, which does not touch the user's change;
+  `pichat-changes-workspace-changed` says whether it still holds only
+  them, and `pichat-changes-workspace-remove` removes it then.
 - `pichat-subagent-chat-requests`, `pichat-subagent-chat-request`: the
   questions a chat asked in the Pi session it shows now;
   `pichat-subagent-request-run`, `pichat-subagent-answer` and

@@ -6932,6 +6932,29 @@ The later picker, if any, keeps its token and its own Apply/Cancel decides."
           (should (equal (plist-get (plist-get run :trigger) :repeat-of) id))
           (should (equal (plist-get run :input) "plan: a; scope: b")))))))
 
+(ert-deftest pichat-jobs-repeat-refuses-a-run-whose-directory-is-gone ()
+  (pichat-test-with-job-views
+    (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))
+      (let* ((gone (file-name-as-directory (expand-file-name "gone" project-dir)))
+             (_ (make-directory gone))
+             (id (pichat-job-enqueue store (pichat-test-job-spec gone))))
+        (pichat-job-cancel-queued store id)
+        (delete-directory gone)
+        (dolist (action (list #'pichat-jobs--repeat #'pichat-jobs--open-saved))
+          (let ((err (should-error (funcall action executor id) :type 'user-error)))
+            (should (string-suffix-p (format "needs the directory of this run, which no longer exists: %s"
+                                             (abbreviate-file-name gone))
+                                     (cadr err)))))
+        (should (= 1 (length (pichat-job-records store 'runs))))
+        ;; With the directory back, Repeat works as before.
+        (make-directory gone)
+        (pichat-test-job-report executor 'runs id)
+        (pichat-jobs--repeat executor id)
+        (call-interactively #'pichat-job-composer-run)
+        (let ((run (aref (pichat-job-records store 'runs) 1)))
+          (should (equal (plist-get (plist-get run :trigger) :repeat-of) id))
+          (should (equal gone (plist-get (plist-get run :spec) :directory))))))))
+
 (ert-deftest pichat-jobs-repeat-of-a-follow-up-keeps-its-envelope-without-asking ()
   (pichat-test-with-job-views
     (cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))

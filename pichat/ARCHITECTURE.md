@@ -249,11 +249,16 @@ only; the ones meant for other packages are listed in
   (`pichat-chat-add-notice`) require the same chat, process and source
   generation. A question the chat's agent waits for keeps its reply
   function and timer there too, in memory, until it answers, hands over
-  to the notice, or the chat stops waiting. `pichat-subagent-tools.el`
-  registers the Questions tools and loads the module on first call.
-  `pichat-changes.el` captures a jj or Git repository's changes with
-  bounded, synchronous commands that read only their own output; it
-  depends on no other PiChat module.
+  to the notice, or the chat stops waiting; the questions of one
+  comparison share that wait. A comparison queues one inline run per
+  question and leaves scheduling to Jobs' run limit. The jj workspaces
+  added for compared questions are remembered by run in memory and
+  removed only after their run finished, when they still hold exactly
+  the recorded files. `pichat-subagent-tools.el` registers the Questions
+  tools and loads the module on first call. `pichat-changes.el`
+  captures a jj or Git repository's changes, and adds and removes jj
+  workspaces for them, with bounded, synchronous commands that read only
+  their own output; it depends on no other PiChat module.
 - **Optional integrations** (`pichat-evil.el`, `pichat-consult.el`,
   `pichat-artifacts-embark.el`) load only with their dependency and change
   nothing until enabled: `pichat-evil-setup`,

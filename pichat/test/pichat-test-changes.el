@@ -215,5 +215,107 @@ a.txt and adds \"q\\\"uote.txt\"."
                                    "no commit yet"))
       (should-not (pichat-test-changes-processes)))))
 
+;;; Separate workspaces
+
+(defun pichat-test-changes-jj-commits (root)
+  "Return the visible commits of jj repository ROOT, without recording it.
+Each is a line: change ID, divergence and working copies."
+  (split-string (pichat-test-jj root "log" "--no-graph" "--ignore-working-copy" "-r" "all()"
+                                "-T" (concat "change_id ++ \" \" ++ if(divergent, \"divergent\", \"-\")"
+                                             " ++ \" \" ++ working_copies ++ \"\\n\""))
+                "\n" t))
+
+(defun pichat-test-changes-jj-workspaces (root)
+  "Return the names of the workspaces of jj repository ROOT."
+  (split-string (pichat-test-jj root "workspace" "list" "--ignore-working-copy"
+                                "-T" "name ++ \"\\n\"")
+                "\n" t))
+
+(defun pichat-test-changes-read (directory file)
+  "Return the text of FILE in DIRECTORY."
+  (with-temp-buffer
+    (insert-file-contents (expand-file-name file directory))
+    (buffer-string)))
+
+(ert-deftest pichat-changes-workspace-holds-the-recorded-files-and-leaves-the-checkout ()
+  (pichat-test-with-temp-dir directory
+    (pichat-test-with-vcs-environment
+      (let* ((root (pichat-test-changes-jj (expand-file-name "repo/" directory)))
+             (changes (pichat-changes-capture root 'working))
+             (change (string-trim (pichat-test-jj root "log" "--no-graph" "--ignore-working-copy"
+                                                  "-r" "@" "-T" "change_id")))
+             (commits (pichat-test-changes-jj-commits root))
+             (target (expand-file-name "ws/one/" directory)))
+        (should (equal (string-trim (pichat-test-jj root "log" "--no-graph" "--ignore-working-copy"
+                                                    "-r" "@" "-T" "commit_id"))
+                       (plist-get changes :commit)))
+        ;; The user edits after the capture; the workspace has the files
+        ;; as recorded, the user's checkout keeps the edit.
+        (pichat-test-write-file root "a.txt" "a\nlater edit\n")
+        (let ((workspace (pichat-changes-workspace-add changes target "pichat-one")))
+          (should (equal target (plist-get workspace :directory)))
+          (should (equal "a\nworking edit\n" (pichat-test-changes-read target "a.txt")))
+          (should (equal "quoted\n" (pichat-test-changes-read target "q\"uote.txt")))
+          (should (equal "b\n" (pichat-test-changes-read target "b.txt")))
+          (should (equal "a\nlater edit\n" (pichat-test-changes-read root "a.txt")))
+          (should (equal '("default" "pichat-one") (pichat-test-changes-jj-workspaces root)))
+          ;; The user's change neither diverges nor gains a child.
+          (should (equal change (string-trim (pichat-test-jj root "log" "--no-graph" "-r" "@"
+                                                             "-T" "change_id"))))
+          (should-not (seq-some (lambda (line) (string-match-p " divergent " line))
+                                (pichat-test-changes-jj-commits root)))
+          (should (equal "" (pichat-test-jj root "log" "--no-graph" "--ignore-working-copy"
+                                            "-r" "children(@)" "-T" "change_id")))
+          (should-not (pichat-changes-workspace-changed workspace))
+          ;; An edit in the workspace keeps it, with the reason.
+          (pichat-test-write-file target "new.txt" "made by a run\n")
+          (should (equal "new.txt changed" (pichat-changes-workspace-remove workspace)))
+          (should (file-directory-p target))
+          (should (member "pichat-one" (pichat-test-changes-jj-workspaces root)))
+          ;; Unchanged again, it goes, and with it its commit.
+          (delete-file (expand-file-name "new.txt" target))
+          (should-not (pichat-changes-workspace-remove workspace))
+          (should-not (file-exists-p target))
+          (should (equal '("default") (pichat-test-changes-jj-workspaces root)))
+          ;; Only the user's later edit, recorded by jj, rewrote a commit.
+          (should (equal (length commits) (length (pichat-test-changes-jj-commits root))))
+          (should (equal "a\nlater edit\n" (pichat-test-changes-read root "a.txt"))))
+        ;; Neither a directory inside the repository nor Git changes.
+        (pichat-test-changes-error
+         (lambda () (pichat-changes-workspace-add changes (expand-file-name "in/" root) "in"))
+         "inside the repository")
+        (should-not (file-exists-p (expand-file-name "in/" root)))
+        (let ((git (pichat-test-changes-git (expand-file-name "git/" directory))))
+          (pichat-test-changes-error
+           (lambda () (pichat-changes-workspace-add (pichat-changes-capture git 'working)
+                                                    (expand-file-name "ws/git/" directory) "g"))
+           "Only jj changes"))
+        (should-not (pichat-test-changes-processes))))))
+
+(ert-deftest pichat-changes-workspace-that-cannot-be-made-leaves-nothing ()
+  (pichat-test-with-temp-dir directory
+    (pichat-test-with-vcs-environment
+      (let* ((root (pichat-test-changes-jj (expand-file-name "repo/" directory)))
+             (changes (pichat-changes-capture root 'working))
+             (target (expand-file-name "ws/one/" directory)))
+        ;; Restoring the recorded commit fails after the workspace exists.
+        (let ((call (symbol-function 'pichat-changes--call)))
+          (cl-letf (((symbol-function 'pichat-changes--call)
+                     (lambda (repository &rest arguments)
+                       (if (member "restore" arguments)
+                           (user-error "jj restore failed: broken")
+                         (apply call repository arguments)))))
+            (pichat-test-changes-error
+             (lambda () (pichat-changes-workspace-add changes target "pichat-one"))
+             "restore failed")))
+        (should-not (file-exists-p target))
+        (should (equal '("default") (pichat-test-changes-jj-workspaces root)))
+        ;; An existing directory is refused before jj runs.
+        (make-directory target t)
+        (pichat-test-changes-error
+         (lambda () (pichat-changes-workspace-add changes target "pichat-one"))
+         "already exists")
+        (should (equal '("default") (pichat-test-changes-jj-workspaces root)))))))
+
 (provide 'pichat-test-changes)
 ;;; pichat-test-changes.el ends here

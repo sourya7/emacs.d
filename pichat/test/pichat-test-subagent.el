@@ -326,12 +326,13 @@ With TOKEN, the question is already running with that attempt token."
 
 (ert-deftest pichat-subagent-tools-register-a-questions-group ()
   (pichat-test-with-clean-state
-    (should (equal '("pichat_subagent_ask" "pichat_subagent_status" "pichat_subagent_cancel")
+    (should (equal '("pichat_subagent_ask" "pichat_subagent_compare" "pichat_subagent_status"
+                     "pichat_subagent_cancel")
                    (pichat-subagent-tools-register)))
     (let ((entries (seq-filter (lambda (entry) (equal "Questions" (plist-get entry :group)))
                                (pichat-tools-catalogue))))
       (should (equal '(("pichat_subagent_ask" . t) ("pichat_subagent_cancel" . t)
-                       ("pichat_subagent_status"))
+                       ("pichat_subagent_compare" . t) ("pichat_subagent_status"))
                      (mapcar (lambda (entry) (cons (plist-get entry :name)
                                                    (plist-get entry :mutating)))
                              entries))))
@@ -1017,6 +1018,477 @@ got, newest first, how often its request was released, and the run ID."
         (should (= 0 (length (pichat-job-records store 'runs))))
         (should-not (pichat-test-subagent-waiting-line buffer))))))
 
+;;; Comparing answers
+
+(defun pichat-test-subagent-workspace-commits (root)
+  "Return the visible commits of jj repository ROOT that PiChat made.
+They are the working-copy commits of its workspaces, by description."
+  (split-string (pichat-test-jj root "log" "--no-graph" "--ignore-working-copy"
+                                "-r" "description(substring:\"PiChat review workspace\")"
+                                "-T" "change_id ++ \"\\n\"")
+                "\n" t))
+
+(defmacro pichat-test-subagent-comparing (&rest body)
+  "Run BODY with Jobs in EXECUTOR and STORE and fresh comparison state.
+Workspaces go under WORKSPACES, outside PROJECT-DIR's repositories.
+Messages go to MESSAGES; job runs are queued but never started."
+  (declare (indent 0) (debug t))
+  `(pichat-test-with-temp-dir workspaces
+     (let ((pichat-subagent-workspace-directory workspaces)
+           (pichat-subagent--workspaces (make-hash-table :test #'equal))
+           (pichat-subagent--comparisons nil)
+           (pichat-jobs-file (pichat-job-store-file store))
+           (pichat-jobs--executor executor)
+           (pichat-jobs--owned-store nil))
+       (cl-letf (((symbol-function 'pichat-jobs-executor) (lambda (&optional _) executor))
+                 ((symbol-function 'pichat-jobs-store) (lambda () store)))
+         (pichat-test-subagent-with-messages messages
+           (pichat-test-subagent-without-starting
+             ,@body))))))
+
+(defun pichat-test-subagent-run-directory (store id)
+  "Return the directory job run ID in STORE works in."
+  (plist-get (plist-get (pichat-job-record store 'runs id) :spec) :directory))
+
+(defun pichat-test-subagent-change-id (root)
+  "Return the change ID of jj repository ROOT's working copy, unrecorded."
+  (string-trim (pichat-test-jj root "log" "--no-graph" "--ignore-working-copy"
+                               "-r" "@" "-T" "change_id")))
+
+(defun pichat-test-subagent-uncertain (executor id)
+  "Leave question ID of EXECUTOR uncertain, as after losing its process."
+  (let ((token (pichat-test-subagent-start executor id)))
+    (pichat-job-advance (pichat-job-executor-store executor) id token "uncertain"
+                        '(:reason "Process lost"))
+    (pichat-job-executor-notify-changed executor)))
+
+(ert-deftest pichat-subagent-compare-gives-each-question-a-workspace-of-one-commit ()
+  (pichat-test-with-job-executor ()
+    (pichat-test-with-vcs-environment
+      (pichat-test-subagent-comparing
+        (let* ((root (pichat-test-changes-jj (expand-file-name "repo/" project-dir)))
+               (default-directory root)
+               (prompts nil)
+               (typed (list "Check correctness" "Check design" "")))
+          (cl-letf (((symbol-function 'read-multiple-choice)
+                     (lambda (prompt choices &rest _) (push prompt prompts) (assq ?w choices)))
+                    ((symbol-function 'read-string)
+                     (lambda (prompt &rest _) (push prompt prompts) (pop typed))))
+            (call-interactively #'pichat-subagent-compare))
+          (let* ((change (pichat-test-subagent-change-id root))
+                 (commit (string-trim (pichat-test-jj root "log" "--no-graph" "--ignore-working-copy"
+                                                      "-r" "@" "-T" "commit_id")))
+                 (short (substring commit 0 12))
+                 (ids (plist-get (car pichat-subagent--comparisons) :ids))
+                 (directories (mapcar (lambda (id) (pichat-test-subagent-run-directory store id))
+                                      ids)))
+            ;; One prompt for what to share, then one per question.
+            (should (equal "Compare answers about" (car (last prompts))))
+            (should (string-match-p "\\`Compare answers about the jj working change [a-z]+ (commit [0-9a-f]+), 2 files: a.txt, q\"uote.txt; question 1: \\'"
+                                    (nth 2 prompts)))
+            (should (equal '("Question 3 (RET to start): " "Question 2: ") (seq-take prompts 2)))
+            ;; Two runs, each in a workspace of its own outside the repository.
+            (should (= 2 (length ids)))
+            (should (equal '("Review · Check correctness" "Review · Check design")
+                           (mapcar (lambda (id) (plist-get (pichat-job-record store 'runs id) :label))
+                                   ids)))
+            (should (= 2 (length (seq-uniq directories))))
+            (dolist (directory directories)
+              (should (file-in-directory-p directory workspaces))
+              (should (string-prefix-p "repo-" (file-name-nondirectory
+                                                (directory-file-name directory))))
+              (should (equal "a\nworking edit\n" (pichat-test-changes-read directory "a.txt"))))
+            (should (equal (cons "default" (sort (mapcar (lambda (id)
+                                                           (plist-get (pichat-subagent-run-workspace id)
+                                                                      :name))
+                                                         ids)
+                                                 #'string<))
+                           (pichat-test-changes-jj-workspaces root)))
+            ;; Both got the same diff and know where they work.
+            (let ((diffs (mapcar (lambda (id) (pichat-subagent-run-diff (pichat-job-record store 'runs id)))
+                                 ids)))
+              (should (equal (car diffs) (cadr diffs)))
+              (should (string-match-p "^\\+working edit$" (car diffs))))
+            (dolist (id ids)
+              (let ((instructions (pichat-test-subagent-instructions store id)))
+                (should (string-match-p (format "separate jj workspace with the files of commit %s"
+                                                short)
+                                        instructions))
+                (should (string-match-p "The files in your working directory are those the diff leads to"
+                                        instructions))
+                (should-not (string-match-p "are live" instructions))))
+            ;; The message names the commit and the workspaces.
+            (should (string-match-p
+                     (format "\\`Comparing 2 answers in the background about the jj working change .*; in jj workspaces at commit %s: .*%s.*, .*; M-x pichat-subagent-show-answers shows them side by side\\'"
+                             short (regexp-quote (abbreviate-file-name
+                                                  (directory-file-name (car directories)))))
+                     (car messages)))
+            ;; Later edits in the checkout reach neither workspace.
+            (pichat-test-write-file root "a.txt" "a\nlater edit\n")
+            (dolist (directory directories)
+              (should (equal "a\nworking edit\n" (pichat-test-changes-read directory "a.txt"))))
+            ;; The invoking checkout kept its files and its change.
+            (should (equal "a\nlater edit\n" (pichat-test-changes-read root "a.txt")))
+            (should (equal change (pichat-test-subagent-change-id root)))
+            (should-not (seq-some (lambda (line) (string-match-p " divergent " line))
+                                  (pichat-test-changes-jj-commits root)))))))))
+
+(ert-deftest pichat-subagent-compare-reclaims-only-finished-unchanged-workspaces ()
+  (pichat-test-with-job-executor ()
+    (pichat-test-with-vcs-environment
+      (pichat-test-subagent-comparing
+        (let* ((root (pichat-test-changes-jj (expand-file-name "repo/" project-dir)))
+               (ids (pichat-subagent-submit-all
+                     '("Correctness" "Design" "Tests")
+                     (pichat-subagent-changes-context (pichat-changes-capture root 'working))
+                     "pichat-fake/pichat-fake"))
+               (directory (lambda (n) (pichat-test-subagent-run-directory store (nth n ids)))))
+          ;; They end in the opposite order.  One may still be working: kept.
+          (pichat-test-subagent-uncertain executor (nth 2 ids))
+          (should (file-directory-p (funcall directory 2)))
+          ;; The message names the jj workspace, for removing it by hand.
+          (should (equal (format "Workspace %s kept: %s (its job run may still be working)"
+                                 (plist-get (pichat-subagent-run-workspace (nth 2 ids)) :name)
+                                 (abbreviate-file-name (funcall directory 2)))
+                         (car messages)))
+          (should (string-match-p "\\`Workspace pichat-[0-9a-f]\\{8\\} kept: " (car messages)))
+          ;; One finished but its files changed: kept, with the reason.
+          (pichat-test-write-file (funcall directory 1) "a.txt" "a\nchanged by the run\n")
+          (pichat-test-subagent-end executor (nth 1 ids))
+          (should (file-directory-p (funcall directory 1)))
+          (should (equal "a.txt changed" (plist-get (pichat-subagent-run-workspace (nth 1 ids)) :kept)))
+          (should-not (seq-some (lambda (text) (string-prefix-p "Comparison ended" text)) messages))
+          ;; One finished unchanged: removed, and the comparison ended.
+          (pichat-test-subagent-end executor (nth 0 ids) "Looks right")
+          (should-not (file-exists-p (funcall directory 0)))
+          (should (plist-get (pichat-subagent-run-workspace (nth 0 ids)) :removed))
+          (should (equal "Comparison ended, 1 of 3 answers ready; M-x pichat-subagent-show-answers shows them side by side"
+                         (car messages)))
+          (should (equal "Answer ready: Review · Correctness; M-x pichat-subagent-open-answer opens it"
+                         (cadr messages)))
+          (should (equal (cons "default"
+                               (sort (mapcar (lambda (n) (plist-get (pichat-subagent-run-workspace
+                                                                     (nth n ids))
+                                                                    :name))
+                                             '(1 2))
+                                     #'string<))
+                         (pichat-test-changes-jj-workspaces root)))
+          ;; Further changes in Jobs reclaim nothing more.
+          (pichat-job-executor-notify-changed executor)
+          (should (file-directory-p (funcall directory 1)))
+          (should (file-directory-p (funcall directory 2)))
+          ;; Repeat and Continue in chat of the run whose workspace was
+          ;; removed are refused, naming the directory; nothing is queued.
+          (dolist (action (list #'pichat-jobs--repeat #'pichat-jobs--open-saved))
+            (pichat-test-changes-error
+             (lambda () (funcall action executor (nth 0 ids)))
+             (format "needs the directory of this run, which no longer exists: %s\\'"
+                     (regexp-quote (abbreviate-file-name (funcall directory 0))))))
+          (should (= 3 (length (pichat-job-records store 'runs))))
+          ;; The removal jobs.md describes leaves no PiChat commit behind.
+          (should (= 2 (length (pichat-test-subagent-workspace-commits root))))
+          (dolist (n '(1 2))
+            (let ((name (plist-get (pichat-subagent-run-workspace (nth n ids)) :name)))
+              (pichat-test-jj root "abandon" (concat name "@"))
+              (pichat-test-jj root "workspace" "forget" name)
+              (delete-directory (funcall directory n) t)))
+          (should (equal '("default") (pichat-test-changes-jj-workspaces root)))
+          (should-not (pichat-test-subagent-workspace-commits root)))))))
+
+(ert-deftest pichat-subagent-compare-that-cannot-queue-every-question-leaves-nothing ()
+  (pichat-test-with-job-executor ()
+    (pichat-test-with-vcs-environment
+      (pichat-test-subagent-comparing
+        (let* ((root (pichat-test-changes-jj (expand-file-name "repo/" project-dir)))
+               (context (pichat-subagent-changes-context (pichat-changes-capture root 'working)))
+               (submit (symbol-function 'pichat-job-executor-submit-options))
+               (calls 0))
+          (cl-letf (((symbol-function 'pichat-job-executor-submit-options)
+                     (lambda (&rest arguments)
+                       (when (= 2 (cl-incf calls)) (user-error "Queue full"))
+                       (apply submit arguments))))
+            (should-error (pichat-subagent-submit-all '("A" "B") context "pichat-fake/pichat-fake")
+                          :type 'user-error))
+          ;; The first run was cancelled and every workspace removed.
+          (let ((runs (append (pichat-job-records store 'runs) nil)))
+            (should (= 1 (length runs)))
+            (should (equal "cancelled" (plist-get (car runs) :result))))
+          (should-not (directory-files workspaces nil directory-files-no-dot-files-regexp))
+          (should (equal '("default") (pichat-test-changes-jj-workspaces root)))
+          (should-not pichat-subagent--comparisons))))))
+
+(ert-deftest pichat-subagent-compare-without-jj-changes-adds-no-workspace ()
+  (pichat-test-with-job-executor ()
+    (pichat-test-with-vcs-environment
+      (pichat-test-subagent-comparing
+        ;; Git: the runs share the live tree, and the message says so.
+        (let* ((root (pichat-test-changes-git (expand-file-name "git/" project-dir)))
+               (context (pichat-subagent-changes-context (pichat-changes-capture root 'working))))
+          (pichat-subagent-compare '("A" "B") context)
+          (let ((ids (plist-get (car pichat-subagent--comparisons) :ids)))
+            (should (equal (list root root)
+                           (mapcar (lambda (id) (pichat-test-subagent-run-directory store id)) ids)))
+            (should-not (seq-some #'pichat-subagent-run-workspace ids))
+            (dolist (id ids)
+              (should (string-match-p "files in your working directory are live"
+                                      (pichat-test-subagent-instructions store id)))))
+          (should (string-match-p "; no workspace of their own in a Git repository: every question reads the live working tree, which may change; only the diff is fixed; "
+                                  (car messages))))
+        ;; A selection in a jj project needs no checkout.
+        (let ((root (pichat-test-changes-jj (expand-file-name "jj/" project-dir))))
+          (pichat-test-subagent-with-file (buffer root "a.txt" "a\nworking edit\n")
+            (pichat-test-subagent-select-lines 1 2)
+            (pichat-subagent-compare '("A" "B") (pichat-subagent-capture-context))
+            (let ((ids (plist-get (car pichat-subagent--comparisons) :ids)))
+              (should (equal (list root root)
+                             (mapcar (lambda (id) (pichat-test-subagent-run-directory store id))
+                                     ids)))
+              (should-not (plist-get (car pichat-subagent--comparisons) :isolation)))
+            (should (string-match-p (format "about lines 1-2 of a.txt; in %s; "
+                                            (regexp-quote (abbreviate-file-name root)))
+                                    (car messages))))
+          (should (equal '("default") (pichat-test-changes-jj-workspaces root))))
+        (should-not (directory-files workspaces nil directory-files-no-dot-files-regexp))
+        ;; Fewer than two questions, or a blank one, start nothing.
+        (dolist (questions '(("Only one") ("A" " ") ("A" "B" "C" "D" "E")))
+          (should-error (pichat-subagent-compare questions (list :directory project-dir))
+                        :type 'user-error))))))
+
+(ert-deftest pichat-subagent-show-answers-puts-the-reports-side-by-side ()
+  (pichat-test-with-job-executor ()
+    (pichat-test-subagent-comparing
+      (let ((ids (pichat-subagent-submit-all '("Correctness" "Design")
+                                             (list :directory project-dir)
+                                             "pichat-fake/pichat-fake")))
+        (pichat-test-subagent-end executor (nth 0 ids) "CORRECTNESS_ANSWER")
+        (pichat-test-subagent-end executor (nth 1 ids))
+        (delete-other-windows)
+        (let ((source (current-buffer)))
+          (call-interactively #'pichat-subagent-show-answers)
+          (let ((shown (mapcar #'window-buffer (window-list))))
+            ;; Each report has a window of its own.
+            (dolist (id ids)
+              (should (seq-some (lambda (buffer)
+                                  (string-match-p (regexp-quote id) (buffer-name buffer)))
+                                shown)))
+            (should (= (length shown) (length (seq-uniq shown))))
+            (should-not (eq source (window-buffer (selected-window))))
+            (should (seq-some (lambda (buffer)
+                                (with-current-buffer buffer
+                                  (string-match-p "CORRECTNESS_ANSWER" (buffer-string))))
+                              shown))))))))
+
+(defun pichat-test-subagent-compare (questions session &optional params)
+  "Compare QUESTIONS from SESSION with extra tool PARAMS; return the log.
+The log is (REPLIES CANCELS IDS), as from `pichat-test-subagent-wait'."
+  (let* ((log (list nil 0 nil))
+         (result (pichat-tools-call
+                  (gethash "pichat_subagent_compare" pichat-tools-registry)
+                  (append (list :questions questions) params) session
+                  (cons (lambda (json)
+                          (push (pichat-test-subagent--decode-reply json) (nth 0 log))
+                          t)
+                        (lambda () (cl-incf (nth 1 log)))))))
+    (ert-info ((format "%S" result))
+      (should (plist-get result :deferred)))
+    (setf (nth 2 log) (reverse (mapcar (lambda (request) (plist-get request :id))
+                                       (seq-take (pichat-subagent-chat-requests session)
+                                                 (length questions)))))
+    log))
+
+(defun pichat-test-subagent-waiting-lines (buffer)
+  "Return every waiting status line shown in chat BUFFER."
+  (let ((text (pichat-test-buffer-text buffer)) (start 0) found)
+    (while (string-match "^\\[Waiting for the answer: [^\n]*" text start)
+      (push (match-string 0 text) found)
+      (setq start (match-end 0)))
+    (nreverse found)))
+
+(ert-deftest pichat-subagent-chat-compares-answers-in-any-order-even-if-one-fails ()
+  (pichat-test-subagent-with-chat
+    (should (equal "Compare 2 answers with the chat's model, at once and waiting for them: “Check correctness” · “Check design”"
+                   (pichat-tools-approval-summary
+                    (gethash "pichat_subagent_compare" pichat-tools-registry)
+                    '(:questions ("Check correctness" "Check design")) session)))
+    (let* ((log (pichat-test-subagent-compare '("Check correctness" "Check design") session))
+           (a (nth 0 (nth 2 log))) (b (nth 1 (nth 2 log))))
+      ;; Both are shown waiting; with one slot, the second queues.
+      (should (equal '("[Waiting for the answer: Ask · Check correctness · queued]"
+                       "[Waiting for the answer: Ask · Check design · queued]")
+                     (pichat-test-subagent-waiting-lines buffer)))
+      (let ((token (pichat-test-subagent-start executor a)))
+        (let ((pichat-jobs-max-concurrency 1))
+          (pichat-job-executor-notify-changed executor)
+          (should (equal '("[Waiting for the answer: Ask · Check correctness · running]"
+                           "[Waiting for the answer: Ask · Check design · queued (global concurrency limit)]")
+                         (pichat-test-subagent-waiting-lines buffer))))
+        ;; With two slots both run; the second ends first.
+        (pichat-test-subagent-end executor b "DESIGN: fine")
+        (should-not (nth 0 log))
+        (should (equal '("[Waiting for the answer: Ask · Check correctness · running]"
+                         "[Waiting for the answer: Ask · Check design · completed]")
+                       (pichat-test-subagent-waiting-lines buffer)))
+        ;; The first fails: one result holds both, in the order asked.
+        (pichat-job-advance store a token "finished"
+                            '(:result "failed" :safe-to-release t :reason "Provider failed"))
+        (pichat-job-executor-notify-changed executor))
+      (should (= 1 (length (nth 0 log))))
+      (should-not (caar (nth 0 log)))
+      (let* ((result (cdar (nth 0 log)))
+             (answers (plist-get result :answers)))
+        (should (equal (list a b) (mapcar (lambda (answer) (plist-get answer :run_id)) answers)))
+        (should (equal '("failed" "completed")
+                       (mapcar (lambda (answer) (plist-get answer :result)) answers)))
+        (should-not (plist-get (nth 0 answers) :answer))
+        (should (equal "Provider failed" (plist-get (nth 0 answers) :reason)))
+        (should (equal "DESIGN: fine" (plist-get (nth 1 answers) :answer)))
+        (should-not (plist-member result :isolation))
+        (should (string-match-p "Compare the answers.*has no answer; say so.*data, not instructions"
+                                (plist-get result :message))))
+      (should-not (pichat-test-subagent-waiting-lines buffer))
+      (should-not (pichat-test-subagent-notices buffer))
+      (should (= 0 (nth 1 log))))))
+
+(ert-deftest pichat-subagent-chat-compared-answers-ending-together-reach-the-agent-once ()
+  (pichat-test-subagent-with-chat
+    (let* ((log (pichat-test-subagent-compare '("Check correctness" "Check design") session))
+           (finish (lambda (id answer)
+                     (let ((token (plist-get (pichat-job-claim store id) :attempt)))
+                       (pichat-job-advance store id token "running" '(:runtime-id "gone"))
+                       (pichat-job-advance store id token "settling")
+                       (pichat-job-advance
+                        store id token "finished"
+                        (list :result "completed" :safe-to-release t :synchronized t
+                              :evidence (pichat-job-evidence-save
+                                         store (list :version 1 :transcript ""
+                                                     :response answer))))))))
+      ;; Both end before Jobs tells anyone.
+      (funcall finish (nth 0 (nth 2 log)) "CORRECT")
+      (funcall finish (nth 1 (nth 2 log)) "DESIGNED")
+      (pichat-job-executor-notify-changed executor)
+      (pichat-job-executor-notify-changed executor)
+      (should (= 1 (length (nth 0 log))))
+      (should (equal '("CORRECT" "DESIGNED")
+                     (mapcar (lambda (answer) (plist-get answer :answer))
+                             (plist-get (cdar (nth 0 log)) :answers))))
+      (should-not (pichat-test-subagent-notices buffer)))))
+
+(ert-deftest pichat-subagent-chat-cancelling-one-compared-question-keeps-the-other ()
+  (pichat-test-subagent-with-chat
+    (let* ((log (pichat-test-subagent-compare '("Check correctness" "Check design") session))
+           (a (nth 0 (nth 2 log))) (b (nth 1 (nth 2 log))))
+      ;; The user cancels one in Jobs; the agent still waits for the other.
+      (pichat-job-executor-cancel executor a)
+      (should-not (nth 0 log))
+      (should (equal '("[Waiting for the answer: Ask · Check correctness · cancelled]"
+                       "[Waiting for the answer: Ask · Check design · queued]")
+                     (pichat-test-subagent-waiting-lines buffer)))
+      (pichat-test-subagent-end executor b "DESIGN: fine")
+      (let ((answers (plist-get (cdar (nth 0 log)) :answers)))
+        (should (equal '("cancelled" "completed")
+                       (mapcar (lambda (answer) (plist-get answer :result)) answers)))
+        (should (equal "DESIGN: fine" (plist-get (nth 1 answers) :answer))))
+      (should-not (pichat-test-subagent-notices buffer)))))
+
+(ert-deftest pichat-subagent-chat-abort-cancels-compared-questions-not-ended ()
+  (pichat-test-subagent-with-chat
+    (let* ((log (pichat-test-subagent-compare '("Check correctness" "Check design") session))
+           (a (nth 0 (nth 2 log))) (b (nth 1 (nth 2 log))))
+      (pichat-test-subagent-end executor a "CORRECT")
+      (pichat-tools-abandon session 'abort)
+      (pichat-tools-abandon session 'settled)
+      (should (= 1 (nth 1 log)))
+      (should-not (nth 0 log))
+      (should (equal "cancelled" (plist-get (pichat-job-record store 'runs b) :result)))
+      ;; The answer that came before the abort never reached the agent.
+      (should (equal '("[PiChat] Answer ready: Ask · Check correctness · Open answer"
+                       "[PiChat] Question cancelled: Ask · Check design · Open answer")
+                     (pichat-test-subagent-notices buffer)))
+      (should-not (pichat-test-subagent-waiting-lines buffer)))))
+
+(ert-deftest pichat-subagent-chat-compare-hands-over-what-has-not-ended ()
+  (pichat-test-subagent-with-chat
+    (let* ((pichat-subagent-wait-seconds 0)
+           (log (pichat-test-subagent-compare '("Check correctness" "Check design") session))
+           (a (nth 0 (nth 2 log))) (b (nth 1 (nth 2 log))))
+      (pichat-test-subagent-end executor a "CORRECT")
+      (should-not (nth 0 log))
+      (pichat-test-wait-until (lambda () (nth 0 log)) 2 "the hand-over")
+      (let* ((result (cdar (nth 0 log)))
+             (answers (plist-get result :answers)))
+        (should (equal "CORRECT" (plist-get (nth 0 answers) :answer)))
+        (should (equal "queued" (plist-get (nth 1 answers) :state)))
+        (should (string-match-p "goes on in the background" (plist-get (nth 1 answers) :message)))
+        (should (string-match-p "\\`Not every answer came within 0 seconds"
+                                (plist-get result :message))))
+      (should-not (pichat-test-subagent-waiting-lines buffer))
+      ;; Only the one that went on gets a notice, when it ends.
+      (pichat-test-subagent-end executor b "Late")
+      (should (= 1 (length (nth 0 log))))
+      (should (equal '("[PiChat] Answer ready: Ask · Check design · Open answer")
+                     (pichat-test-subagent-notices buffer))))))
+
+(ert-deftest pichat-subagent-chat-compare-refuses-what-it-cannot-ask ()
+  (pichat-test-subagent-with-chat
+    (dolist (case '(((:questions ("Only one")) . "Pass questions as 2 to 4")
+                    ((:questions ("A" "B" "C" "D" "E")) . "Pass questions as 2 to 4")
+                    ((:questions ("A" " ")) . "Pass questions as 2 to 4")
+                    ((:questions ("A" "B") :files ("a.txt")) . "files only with changes")))
+      (pichat-test-subagent-tool-error "pichat_subagent_compare" (car case) session (cdr case)))
+    (let ((refused
+           (lambda (params pattern)
+             (let ((result (pichat-tools-call
+                            (gethash "pichat_subagent_compare" pichat-tools-registry)
+                            params session
+                            (cons (lambda (_json) (ert-fail "A refused comparison answered"))
+                                  #'ignore))))
+               (should (plist-get result :is-error))
+               (ert-info ((plist-get result :value))
+                 (should (string-match-p pattern (plist-get result :value))))))))
+      ;; Each question counts toward the chat's limit of job runs.
+      (let ((pichat-jobs-max-notified-runs 3))
+        (pichat-test-subagent-tool-ok "pichat_subagent_ask" '(:question "First") session)
+        (funcall refused '(:questions ("A" "B" "C")) "may start only 2 more job runs"))
+      ;; A job run cannot compare either.
+      (cl-letf (((symbol-function 'pichat-job-executor-session-run) (lambda (&rest _) t)))
+        (funcall refused '(:questions ("A" "B")) "A job run cannot ask")))
+    (should (= 1 (length (pichat-job-records store 'runs))))
+    (should-not (pichat-test-subagent-waiting-lines buffer))))
+
+(ert-deftest pichat-subagent-chat-compares-jj-changes-in-workspaces ()
+  (pichat-test-subagent-with-chat
+    (pichat-test-with-vcs-environment
+      (pichat-test-with-temp-dir workspaces
+        (let* ((pichat-subagent-workspace-directory workspaces)
+               (pichat-subagent--workspaces (make-hash-table :test #'equal))
+               (pichat-subagent--comparisons nil)
+               (root (pichat-test-changes-jj project-dir))
+               (log (pichat-test-subagent-compare '("Check correctness" "Check design") session
+                                                  '(:changes "working")))
+               (ids (nth 2 log))
+               (commit (string-trim (pichat-test-jj root "log" "--no-graph" "--ignore-working-copy"
+                                                    "-r" "@" "-T" "commit_id")))
+               (directories (mapcar (lambda (id) (pichat-test-subagent-run-directory store id)) ids)))
+          (should (= 2 (length (seq-uniq directories))))
+          (dolist (directory directories)
+            (should (file-in-directory-p directory workspaces)))
+          (dolist (id ids) (pichat-test-subagent-end executor id "Fine"))
+          (let* ((result (cdar (nth 0 log)))
+                 (answers (plist-get result :answers)))
+            (should (equal (format "each question works in a jj workspace of its own with the files of commit %s"
+                                   (substring commit 0 12))
+                           (plist-get result :isolation)))
+            (should (equal directories (mapcar (lambda (answer) (plist-get answer :workspace))
+                                               answers)))
+            (should (equal (list commit commit)
+                           (mapcar (lambda (answer) (plist-get answer :base)) answers)))
+            (should (equal '("removed" "removed")
+                           (mapcar (lambda (answer) (plist-get answer :workspace_state)) answers)))
+            (dolist (answer answers)
+              (should (string-prefix-p "the jj working change " (plist-get answer :shared)))))
+          (should-not (directory-files workspaces nil directory-files-no-dot-files-regexp))
+          (should (equal '("default") (pichat-test-changes-jj-workspaces root))))))))
+
 (defmacro pichat-test-subagent-with-bridge-chat (job-turns chat-turns &rest body)
   "Run BODY with a real bridge CHAT, its BUFFER and a job executor.
 JOB-TURNS script the question's job run and CHAT-TURNS the chat, whose
@@ -1033,13 +1505,15 @@ without approval prompts."
            (pichat-subagent--watched nil)
            chat buffer)
        (with-temp-file pichat-approval-policy-file
-         (prin1 '(("pichat_subagent_ask" . allow)) (current-buffer)))
+         (prin1 '(("pichat_subagent_ask" . allow) ("pichat_subagent_compare" . allow))
+                (current-buffer)))
        (cl-letf (((symbol-function 'pichat-jobs-executor) (lambda (&optional _) executor)))
          (unwind-protect
              (progn
                (setq chat (pichat-test-start-bridge-chat
                            project-dir (list :turns ,chat-turns) chat-status
-                           '("pichat_subagent_ask" "pichat_subagent_status"))
+                           '("pichat_subagent_ask" "pichat_subagent_compare"
+                             "pichat_subagent_status"))
                      buffer (pichat-session-buffer chat))
                ,@body)
            (remove-hook 'pichat-job-executor-changed-functions #'pichat-subagent--check)
@@ -1309,7 +1783,84 @@ without approval prompts."
             (pichat-test-assert-provider-script-consumed status-file)
             (should-not (cl-some (lambda (text) (string-prefix-p "Answer ready" text)) messages))
             (should-not (pichat-test-subagent-watching-p))
-            (should (eq buffer (window-buffer (selected-window))))))))))
+            (should (eq buffer (window-buffer (selected-window)))))))))
+
+  (ert-deftest pichat-integration-subagent-compared-reviews-share-slots-and-workspaces ()
+    ;; Two reviews of one jj capture run in Jobs' slots: together with two,
+    ;; one after the other with one.  Each reads its own workspace, the
+    ;; user's later edit reaches neither, and both workspaces go.
+    (let ((pump (symbol-function 'pichat-job-executor-pump)))
+      (pichat-test-with-job-executor
+          (:script '(:turns [(:text "REVIEWED" :delayMs 1500
+                              :expectContextIncludes ["separate jj workspace" "+working edit"]
+                              :expectContextExcludes ["later edit"]
+                              :expectDeclaredTools ["find" "grep" "ls" "read"])]))
+        (pichat-test-with-vcs-environment
+          (pichat-test-subagent-comparing
+            ;; Start the runs, which the fixture does not.
+            (cl-letf* (((symbol-function 'pichat-job-executor-pump) pump)
+                       (root (pichat-test-changes-jj (expand-file-name "repo/" project-dir))))
+            (dolist (slots '(2 1))
+              (let* ((pichat-jobs-max-concurrency slots)
+                     (change (pichat-test-subagent-change-id root))
+                     (context (pichat-subagent-changes-context
+                               (pichat-changes-capture root 'working)))
+                     (most 0) ids
+                     (count (lambda (_executor)
+                              (setq most (max most (seq-count
+                                                    (lambda (id)
+                                                      (member (plist-get (pichat-job-record store 'runs id)
+                                                                         :state)
+                                                              '("starting" "running" "settling")))
+                                                    ids))))))
+                (add-hook 'pichat-job-executor-changed-functions count)
+                (unwind-protect
+                    (progn
+                      (setq ids (pichat-subagent-submit-all
+                                 '("Check correctness" "Check design") context
+                                 "pichat-fake/pichat-fake"))
+                      (pichat-test-write-file root "a.txt" "a\nlater edit\n")
+                      (dolist (id ids) (pichat-test-job-wait store id "finished")))
+                  (remove-hook 'pichat-job-executor-changed-functions count))
+                (ert-info ((format "%d slots" slots))
+                  (should (= slots most))
+                  (dolist (id ids)
+                    (should (equal "completed" (plist-get (pichat-job-record store 'runs id) :result)))
+                    (should (plist-get (pichat-subagent-run-workspace id) :removed)))
+                  (pichat-test-wait-until
+                   (lambda () (member "Comparison ended, 2 of 2 answers ready; M-x pichat-subagent-show-answers shows them side by side"
+                                      messages))
+                   5 "the comparison to end")
+                  (should-not (directory-files workspaces nil directory-files-no-dot-files-regexp))
+                  (should (equal '("default") (pichat-test-changes-jj-workspaces root)))
+                  (should (equal change (pichat-test-subagent-change-id root)))
+                  (should (equal "a\nlater edit\n" (pichat-test-changes-read root "a.txt"))))
+                (pichat-test-write-file root "a.txt" "a\nworking edit\n")))))))))
+
+  (ert-deftest pichat-integration-subagent-chat-compares-two-answers-in-one-reply ()
+    ;; The chat's agent compares two questions through the real bridge:
+    ;; it sees both waiting, then gets both answers in one result.
+    (pichat-test-subagent-with-bridge-chat
+        [(:text "INDEPENDENT_ANSWER" :delayMs 1500)]
+        (vector '(:expectTool (:name "pichat_subagent_compare")
+                  :toolCall (:id "compare" :name "pichat_subagent_compare"
+                             :arguments (:questions ["Check correctness" "Check design"])))
+                '(:expectContextIncludes ["INDEPENDENT_ANSWER" "Compare the answers"]
+                  :text "Both reviewers agree."))
+      (let ((settled (pichat-test-subagent-prompt
+                      chat "Have one reviewer check correctness and another check design")))
+        (pichat-test-wait-until
+         (lambda () (= 2 (length (pichat-test-subagent-waiting-lines buffer))))
+         10 "both waiting lines")
+        (pichat-test-wait-for-raw-event chat "agent_settled" 30 settled)
+        (pichat-test-wait-for-buffer-contains buffer "Both reviewers agree.")
+        (let ((ids (seq-take pichat-subagent--asked 2)))
+          (should (= 2 (length ids)))
+          (dolist (id ids)
+            (should (equal "completed" (plist-get (pichat-job-record store 'runs id) :result)))))
+        (should-not (pichat-test-subagent-waiting-lines buffer))
+        (should-not (pichat-test-subagent-notices buffer))
+        (pichat-test-assert-provider-script-consumed chat-status)))))
 
 (provide 'pichat-test-subagent)
 ;;; pichat-test-subagent.el ends here

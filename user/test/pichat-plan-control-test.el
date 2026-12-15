@@ -249,6 +249,12 @@ parameters arrive as parsed JSON (arrays as lists)."
            (root (file-truename project-dir))
            (default-directory root)
            (_ (should (zerop (call-process "jj" nil nil nil "git" "init"))))
+           ;; A change whose diff takes several pages; jj records it in @.
+           (_ (let ((coding-system-for-write 'utf-8-unix))
+                (write-region (my/test-review-diff-text 200000) nil
+                              (expand-file-name "large.txt" root) nil 'silent)
+                (should (zerop (call-process "jj" nil nil nil "status")))))
+           (my/plan-review--pins (make-hash-table :test #'equal))
            (project (pichat-job-project root))
            (change (my/plan-review-jj root "log" "--no-graph" "-r" "@" "-T" "change_id"))
            (workspace (pichat-job-workspace-key (pichat-job-workspace-identity root)))
@@ -273,6 +279,18 @@ parameters arrive as parsed JSON (arrays as lists)."
                          :binding (list :binding_id "binding" :changes (list (list :change_id change :scope "One")))))))
         (dolist (section '("workspace" "log" "diff"))
           (should (json-parse-string (my/plan-review-read (list :section section)))))
+        (let ((expected (with-temp-buffer
+                          (let ((coding-system-for-read 'utf-8-unix))
+                            (should (zerop (call-process "jj" nil t nil "--ignore-working-copy"
+                                                         "--color=never" "diff" "--git")))
+                            (string-trim-right (buffer-string)))))
+              (result (my/test-review-pages
+                       (lambda (offset)
+                         (json-parse-string
+                          (my/plan-review-read (list :section "diff" :offset offset))
+                          :object-type 'plist :null-object :null)))))
+          (should (> (length expected) my/plan-review-jj-limit))
+          (should (equal expected (car result))))
         (should-error (my/plan-review-read '(:section "log" :revision "all()")))
         (should-error (my/plan-review-read '(:section "diff" :path "/")))
         (setf (plist-get (plist-get review :event) :run-id) "foreign")
@@ -368,6 +386,156 @@ Afterwards no review process or buffer may remain."
   (let ((exec-path (list (make-temp-file "plan-review-empty" t))))
     (unwind-protect (my/test-review-jj-refused "jj could not be started")
       (delete-directory (car exec-path) t))))
+
+(defun my/test-review-diff-text (size)
+  "Return SIZE characters of diff-like text with multibyte characters."
+  (let ((pieces ["+ascii line\n" "+ä ö ü ß €\n" "+漢字かな\n" "+😀 e\u0301 \U0001F468\u200D\U0001F4BB\n"]))
+    (with-temp-buffer
+      (let ((i 0))
+        (while (< (buffer-size) size)
+          (insert (aref pieces (% i (length pieces))))
+          (setq i (1+ i))))
+      (buffer-substring (point-min) (+ (point-min) size)))))
+
+(defun my/test-review-pages (fetch)
+  "Return the text of every page FETCH returns from offset 0, and the pages.
+FETCH takes an offset and returns a page plist."
+  (let ((offset 0) pages)
+    (while (integerp offset)
+      (let ((page (funcall fetch offset)))
+        (push page pages)
+        (setq offset (plist-get page :next_offset))))
+    (setq pages (nreverse pages))
+    (cons (mapconcat (lambda (page) (or (plist-get page :text) (plist-get page :content))) pages)
+          pages)))
+
+(defmacro my/with-fake-diff (text &rest body)
+  "Run BODY with a fake jj whose standard output is TEXT in UTF-8."
+  (declare (indent 1))
+  `(let ((file (make-temp-file "plan-review-diff")))
+     (unwind-protect
+         (progn
+           (let ((coding-system-for-write 'utf-8-unix))
+             (write-region ,text nil file nil 'silent))
+           (my/with-fake-jj (format "cat %s" (shell-quote-argument file))
+             ,@body))
+       (delete-file file))))
+
+(ert-deftest pichat-plan-loop-review-pages-reconstruct-large-diffs ()
+  (let* ((text (my/test-review-diff-text 300001))
+         (fetch (lambda (offset) (my/plan-review-jj-page temporary-file-directory '("diff") offset))))
+    ;; Well beyond the old single-read limit, with trailing whitespace.
+    (my/with-fake-diff (concat text " \n\t\n")
+      (should (> (length text) my/plan-review-jj-limit))
+      (let* ((result (my/test-review-pages fetch)) (pages (cdr result)))
+        (should (equal text (car result)))
+        (should (= 5 (length pages)))
+        (dolist (page pages)
+          (should (= (length text) (plist-get page :length)))
+          (should (<= (length (plist-get page :text)) my/plan-review-page-limit)))
+        (should (eq :null (plist-get (car (last pages)) :next_offset)))
+        ;; Any offset up to the end; beyond it the read is refused.
+        (should (equal (substring text 12345 (+ 12345 my/plan-review-page-limit))
+                       (plist-get (funcall fetch 12345) :text)))
+        (should (equal "" (plist-get (funcall fetch (length text)) :text)))
+        (should-error (funcall fetch (1+ (length text))) :type 'user-error)))
+    ;; Page boundaries: empty, exactly one page, one character more, and
+    ;; whitespace that only trails the text beyond a page.
+    (let ((my/plan-review-page-limit 10))
+      (dolist (case '("" "0123456789" "0123456789€" "€€€€€€€€€€          \n\n"))
+        (my/with-fake-diff case
+          (let ((result (my/test-review-pages fetch)))
+            (should (equal (string-trim-right case) (car result)))
+            (should (= (max 1 (ceiling (length (string-trim-right case)) 10))
+                       (length (cdr result))))))))
+    ;; Trailing whitespace that arrives in several chunks is dropped too.
+    (my/with-fake-jj "printf 'ab \\t'; sleep 0.2; printf ' \\n'; sleep 0.2; printf '\\n\\n'"
+      (should (equal '("ab" 2) (let ((page (funcall fetch 0)))
+                                 (list (plist-get page :text) (plist-get page :length))))))
+    ;; Small output reads as before.
+    (let ((small (my/test-review-diff-text 5000)))
+      (my/with-fake-diff small
+        (should (equal (my/plan-review-jj temporary-file-directory "diff")
+                       (plist-get (funcall fetch 0) :text)))
+        (should (eq :null (plist-get (funcall fetch 0) :next_offset)))))
+    ;; Limits and failures fail closed, without a page.
+    (let ((my/plan-review-diff-limit 1000))
+      (my/with-fake-diff (make-string 2000 ?x)
+        (should (string-match-p "\\`STOP: jj output exceeded"
+                                (error-message-string (should-error (funcall fetch 0)))))))
+    (my/with-fake-jj "head -c 200000 /dev/zero | tr '\\0' x; echo 'Error: gone' >&2; exit 1"
+      (should (string-match-p "\\`STOP: jj failed (exit 1): Error: gone"
+                              (error-message-string (should-error (funcall fetch 65536))))))
+    (let ((my/plan-review-jj-seconds 0.3))
+      (my/with-fake-jj "head -c 200000 /dev/zero | tr '\\0' x; exec sleep 5"
+        (should (string-match-p "did not finish"
+                                (error-message-string (should-error (funcall fetch 0)))))))))
+
+(ert-deftest pichat-plan-loop-review-pages-the-diff-of-one-commit ()
+  (let* ((my/plan-review--pins (make-hash-table :test #'equal))
+         (commit (make-string 40 ?a))
+         (context (list :reviewer "review" :commit commit :path temporary-file-directory
+                        :worker '(:id "work" :result "completed")))
+         (text (my/test-review-diff-text 150000))
+         (read (lambda (&rest params)
+                 (json-parse-string (my/plan-review-read params) :object-type 'plist
+                                    :null-object :null)))
+         (refused (lambda (pattern &rest params)
+                    (let ((err (should-error (my/plan-review-read params) :type 'user-error)))
+                      (ert-info ((error-message-string err))
+                        (should (string-match-p pattern (error-message-string err))))))))
+    (cl-letf (((symbol-function 'my/plan-review-context) (lambda () context))
+              ((symbol-function 'my/plan-loop--helper) (lambda (&rest _) '(:org "* Plan")))
+              ((symbol-function 'pichat-jobs-run-answer)
+               ;; The worker always reports the current commit: only the pin can refuse.
+               (lambda (_) (format "Verification: {\"commit\":\"%s\",\"checks\":[{\"name\":\"ERT\",\"passed\":true,\"result\":\"ok\"}]}"
+                                   (plist-get context :commit)))))
+      (my/with-fake-diff text
+        ;; Later pages only follow the last page of this reviewer run.
+        (funcall refused "Pass offset 0" :section "diff" :offset 65536)
+        (funcall refused "Only the diff section" :section "plan" :offset 0)
+        (funcall refused "Pass offset as an integer" :section "diff" :offset -1)
+        (funcall refused "Pass offset as an integer" :section "diff" :offset "1")
+        (let ((first (funcall read :section "diff")))
+          (should (equal commit (plist-get first :commit)))
+          (should (= 150000 (plist-get first :length)))
+          (should (string-match-p "read every page.*offset 65536" (plist-get first :notice)))
+          (funcall refused "Pass offset 65536" :section "diff" :offset 100)
+          ;; Another reviewer run has no position of its own yet.
+          (let ((saved context))
+            (setq context (plist-put (copy-sequence context) :reviewer "other"))
+            (funcall refused "Pass offset 0" :section "diff" :offset 65536)
+            (setq context saved))
+          (should (equal (plist-get first :content)
+                         (plist-get (funcall read :section "diff" :offset 0) :content))))
+        (let ((result (my/test-review-pages
+                       (lambda (offset) (funcall read :section "diff" :offset offset)))))
+          (should (equal text (car result)))
+          (should (string-match-p "Last page" (plist-get (car (last (cdr result))) :notice)))
+          (dolist (page (cdr result))
+            (should (equal commit (plist-get page :commit)))))
+        ;; Other sections keep their shape and the pinned commit.
+        (should (equal '(:commit :content) (seq-filter #'keywordp (funcall read :section "plan")))))
+      ;; Pages that disagree are an incomplete read.
+      (my/with-fake-diff text (funcall read :section "diff"))
+      (my/with-fake-diff (my/test-review-diff-text 140000)
+        (funcall refused "STOP: the diff of a+ changed length" :section "diff" :offset 65536))
+      ;; A rewritten change stops every section and ACCEPT.
+      (my/plan-review-accept "work")
+      (setq context (plist-put context :commit (make-string 40 ?b)))
+      (dolist (section '("diff" "plan" "log" "workspace" "verification"))
+        (funcall refused "STOP: the assigned change was rewritten from a+ to b+" :section section))
+      (should (string-match-p "rewritten" (error-message-string
+                                           (should-error (my/plan-review-accept "work")))))
+      ;; The reviewer's context check runs first: no other run reads a page.
+      (cl-letf (((symbol-function 'my/plan-review-context)
+                 (lambda () (user-error "Not the assigned plan reviewer; reimport the global jobs"))))
+        (funcall refused "Not the assigned plan reviewer" :section "diff" :offset 0)))
+    ;; Old pins expire.
+    (let ((my/plan-review-pin-seconds 0))
+      (puthash "stale" (list :commit commit :time 0) my/plan-review--pins)
+      (my/plan-review--pin "fresh" commit)
+      (should-not (gethash "stale" my/plan-review--pins)))))
 
 (ert-deftest pichat-plan-loop-review-requires-current-verification ()
   (let* ((context '(:commit "current" :worker (:id "work" :result "completed")))

@@ -4,6 +4,12 @@
 ;; The running reviewer identifies one worker and one workspace.  No tool
 ;; parameter selects a checkout, plan, executable or revision.  A worker
 ;; report is evidence from that worker, not an independent test result.
+;;
+;; The diff comes in pages.  Each page reruns jj on the same commit and
+;; keeps only that page's characters, so memory and the response stay
+;; bounded however large the diff is.  The first commit a reviewer run
+;; reads is pinned for that run: a page of another revision, or an
+;; offset other than 0 or the last page's next offset, stops the read.
 
 ;;; Code:
 
@@ -23,7 +29,20 @@ Configure only in personal Emacs settings, never from project files.")
   "Seconds a review may wait for one jj command.")
 
 (defconst my/plan-review-jj-limit 131072
-  "Most characters a review reads from each jj output stream.")
+  "Most characters a review reads from each jj output stream.
+The paged diff has its own limits.")
+
+(defconst my/plan-review-page-limit 65536
+  "Most characters of the diff in one review page.")
+
+(defconst my/plan-review-diff-limit 4194304
+  "Most characters of a diff a review reads in pages.")
+
+(defconst my/plan-review-pin-seconds 86400
+  "Seconds a reviewer run's pinned commit and diff position are kept.")
+
+(defvar my/plan-review--pins (make-hash-table :test #'equal)
+  "Reviewer run ID to plist: pinned :commit, diff :length and :next, :time.")
 
 (defun my/plan-review--diagnostic (text)
   "Return the first nonblank line of TEXT, bounded and printable."
@@ -34,16 +53,16 @@ Configure only in personal Emacs settings, never from project files.")
          (string-trim (replace-regexp-in-string "[[:cntrl:]]" " " line)) 200 nil nil "…")
       "no diagnostic")))
 
-(defun my/plan-review-jj (path &rest args)
-  "Return the complete output of jj in PATH with ARGS, without snapshotting.
-Wait until jj has exited and both output streams are drained.  Standard
-error only explains a failure; it is never part of the result.  A start
-failure, timeout, oversized output or failed exit signals a STOP
-`user-error' that names the read failure."
-  (let ((out (generate-new-buffer " *plan-review-jj*" t))
-        (err (generate-new-buffer " *plan-review-jj-stderr*" t))
+(defun my/plan-review--jj-read (path args consume)
+  "Run jj in PATH with ARGS, without snapshotting, passing output to CONSUME.
+CONSUME gets each decoded chunk of standard output in order and returns
+nil once the output exceeds what the caller accepts.  Wait until jj has
+exited and both output streams are drained.  Standard error only
+explains a failure.  A start failure, timeout, oversized output or
+failed exit signals a STOP `user-error' that names the read failure."
+  (let ((err (generate-new-buffer " *plan-review-jj-stderr*" t))
         (deadline (+ (float-time) my/plan-review-jj-seconds))
-        exited closed process diagnostics)
+        exited closed process diagnostics overflow)
     (unwind-protect
         (let ((default-directory (file-name-as-directory path)))
           (setq diagnostics
@@ -52,7 +71,10 @@ failure, timeout, oversized output or failed exit signals a STOP
                                    :sentinel (lambda (_process _event) (setq closed t))))
           (setq process
                 (condition-case nil
-                    (make-process :name "plan-review" :buffer out
+                    (make-process :name "plan-review"
+                                  :filter (lambda (_jj chunk)
+                                            (unless (or overflow (funcall consume chunk))
+                                              (setq overflow t)))
                                   :command (append '("jj" "--ignore-working-copy" "--color=never"
                                                      "--no-pager")
                                                    args)
@@ -64,13 +86,11 @@ failure, timeout, oversized output or failed exit signals a STOP
                                                 (setq exited t))))
                   (error (user-error "STOP: jj could not be started for the review"))))
           (while (and (not (and exited closed)) (< (float-time) deadline)
-                      (<= (buffer-size out) my/plan-review-jj-limit)
-                      (<= (buffer-size err) my/plan-review-jj-limit))
+                      (not overflow) (<= (buffer-size err) my/plan-review-jj-limit))
             ;; Once jj is gone, wait on all processes so its sentinel runs.
             (accept-process-output (and (process-live-p process) process) 0.05))
           (cond
-           ((or (> (buffer-size out) my/plan-review-jj-limit)
-                (> (buffer-size err) my/plan-review-jj-limit))
+           ((or overflow (> (buffer-size err) my/plan-review-jj-limit))
             (user-error "STOP: jj output exceeded the review limit"))
            ((not (and exited closed))
             (user-error "STOP: jj did not finish within %s seconds" my/plan-review-jj-seconds))
@@ -79,12 +99,57 @@ failure, timeout, oversized output or failed exit signals a STOP
             (user-error "STOP: jj failed (%s %s): %s" (process-status process)
                         (process-exit-status process)
                         (my/plan-review--diagnostic
-                         (with-current-buffer err (buffer-string))))))
-          (with-current-buffer out (string-trim-right (buffer-string))))
+                         (with-current-buffer err (buffer-string)))))))
       (dolist (live (list process diagnostics))
         (when (processp live) (delete-process live)))
-      (kill-buffer out)
       (kill-buffer err))))
+
+(defun my/plan-review-jj (path &rest args)
+  "Return the complete output of jj in PATH with ARGS, without snapshotting.
+Standard error is never part of the result.  Output beyond
+`my/plan-review-jj-limit' and every other read failure signal a STOP
+`user-error' that names it; see `my/plan-review--jj-read'."
+  (let ((out (generate-new-buffer " *plan-review-jj*" t)))
+    (unwind-protect
+        (progn
+          (my/plan-review--jj-read
+           path args (lambda (chunk)
+                       (with-current-buffer out (insert chunk))
+                       (<= (buffer-size out) my/plan-review-jj-limit)))
+          (with-current-buffer out (string-trim-right (buffer-string))))
+      (kill-buffer out))))
+
+(defun my/plan-review-jj-page (path args offset)
+  "Return one page of jj's output in PATH with ARGS from character OFFSET.
+The output is the one `my/plan-review-jj' would return, without its
+size limit: trailing whitespace is dropped.  The result is a plist with
+:text (at most `my/plan-review-page-limit' characters), :offset, :length
+of the whole output and :next_offset, `:null' on the last page.  Only the
+page is kept.  An OFFSET past the end and output beyond
+`my/plan-review-diff-limit' signal a `user-error'."
+  (let* ((end (+ offset my/plan-review-page-limit))
+         (seen 0) (blank 0) parts)
+    (my/plan-review--jj-read
+     path args
+     (lambda (chunk)
+       (let* ((size (length chunk))
+              (from (max 0 (- offset seen)))
+              (to (min size (- end seen)))
+              (i size))
+         (when (< from to) (push (substring chunk from to) parts))
+         (while (and (> i 0) (memq (aref chunk (1- i)) '(?\s ?\t ?\n ?\r)))
+           (setq i (1- i)))
+         ;; Trailing whitespace may span chunks, as `string-trim-right' sees it.
+         (setq blank (if (zerop i) (+ blank size) (- size i))
+               seen (+ seen size))
+         (<= seen my/plan-review-diff-limit))))
+    (let ((length (- seen blank)))
+      (when (> offset length)
+        (user-error "Offset %d is past the end of the %d-character diff; start again at 0"
+                    offset length))
+      (list :text (substring (apply #'concat (nreverse parts)) 0 (- (min end length) offset))
+            :offset offset :length length
+            :next_offset (if (< end length) end :null)))))
 
 (defun my/plan-review-context ()
   "Check the calling reviewer against its worker and live workspace."
@@ -170,6 +235,8 @@ failure, timeout, oversized output or failed exit signals a STOP
     (unless (and (equal worker (plist-get (plist-get context :worker) :id))
                  (eq t (plist-get (my/plan-review-verification context) :passed)))
       (user-error "STOP: missing, failed or stale worker verification"))
+    (when (plist-get context :reviewer)
+      (my/plan-review--pin (plist-get context :reviewer) (plist-get context :commit)))
     (when (plist-get policy :independent)
       (unless (and (functionp test)
                    (let ((default-directory (file-name-as-directory (plist-get context :path))))
@@ -178,12 +245,67 @@ failure, timeout, oversized output or failed exit signals a STOP
     (unless (equal context (my/plan-review-context))
       (user-error "STOP: revision or assignment changed during verification"))))
 
+(defun my/plan-review--pin (reviewer commit)
+  "Return REVIEWER's pin, pinning COMMIT on its first read.
+A different COMMIT than the pinned one signals a STOP `user-error'."
+  (let ((now (float-time)))
+    (maphash (lambda (id pin)
+               (when (> (- now (plist-get pin :time)) my/plan-review-pin-seconds)
+                 (remhash id my/plan-review--pins)))
+             my/plan-review--pins)
+    (let ((pin (or (gethash reviewer my/plan-review--pins) (list :commit commit))))
+      (unless (equal commit (plist-get pin :commit))
+        (user-error "STOP: the assigned change was rewritten from %s to %s during the review"
+                    (plist-get pin :commit) commit))
+      (puthash reviewer (plist-put pin :time now) my/plan-review--pins))))
+
+(defun my/plan-review--diff (context params)
+  "Return the diff page of CONTEXT that PARAMS' offset selects, as a plist.
+Only offset 0 and the next offset of the reviewer's last page are read."
+  (let* ((reviewer (plist-get context :reviewer))
+         (commit (plist-get context :commit))
+         (pin (gethash reviewer my/plan-review--pins))
+         (offset (pichat-tools-count-param params :offset 0 my/plan-review-diff-limit))
+         (expected (plist-get pin :next)))
+    (unless (or (zerop offset) (eql offset expected))
+      (user-error "Pass offset %s: the next_offset of the last diff page"
+                  (if (integerp expected) expected 0)))
+    (let ((page (my/plan-review-jj-page (plist-get context :path)
+                                        (list "diff" "--git" "-r" commit) offset)))
+      ;; Pages of one commit agree; anything else is an incomplete read.
+      (unless (or (zerop offset) (eql (plist-get pin :length) (plist-get page :length)))
+        (user-error "STOP: the diff of %s changed length between pages" commit))
+      (let ((next (plist-get page :next_offset)))
+        (puthash reviewer (plist-put (plist-put pin :length (plist-get page :length))
+                                     :next (and (integerp next) next))
+                 my/plan-review--pins)
+        (append page
+                (list :notice
+                      (if (integerp next)
+                          (format "Partial diff: read every page before judging. Call again with section diff and offset %d." next)
+                        (if (zerop offset) "Complete diff."
+                          "Last page of the diff. Judge only after reading every page from offset 0."))))))))
+
 (defun my/plan-review-read (params)
-  "Read the assigned review section requested by PARAMS."
-  (pichat-tools-check-params params '(:section) '(:section))
+  "Read the assigned review section requested by PARAMS.
+The diff section returns one page at PARAMS' offset; other sections
+refuse an offset.  Every section stops when the assigned change differs
+from the commit this reviewer run read first."
+  (pichat-tools-check-params params '(:section :offset) '(:section))
   (let* ((context (my/plan-review-context)) (commit (plist-get context :commit))
-         (path (plist-get context :path)))
-    (pichat-tools-json
+         (path (plist-get context :path))
+         (section (plist-get params :section)))
+    (when (and (plist-member params :offset) (not (equal section "diff")))
+      (user-error "Only the diff section takes an offset"))
+    (my/plan-review--pin (plist-get context :reviewer) commit)
+    (if (equal section "diff")
+        (pichat-tools-json
+         (let ((page (my/plan-review--diff context params)))
+           (list :commit commit :content (plist-get page :text)
+                 :offset (plist-get page :offset) :length (plist-get page :length)
+                 :next_offset (plist-get page :next_offset)
+                 :notice (plist-get page :notice))))
+      (pichat-tools-json
      (list :commit commit :content
            (pcase (plist-get params :section)
              ("workspace"
@@ -195,15 +317,17 @@ failure, timeout, oversized output or failed exit signals a STOP
              ("plan" (plist-get (my/plan-loop--helper (plist-get context :root) "show"
                                                       (plist-get context :plan)) :org))
              ("log" (my/plan-review-jj path "log" "--no-graph" "-r" commit))
-             ("diff" (my/plan-review-jj path "diff" "--git" "-r" commit))
              ("verification" (my/plan-review-verification context))
-             (_ (user-error "Unknown review section")))))))
+             (_ (user-error "Unknown review section"))))))))
 
 (with-eval-after-load 'pichat-job-tools
   (pichat-define-tool pichat_plan_review
       (:group "Plans" :description "Read only the assigned plan, workspace, log, diff or recorded worker verification."
+       :instructions "The diff comes in pages: content holds the text from offset, length the whole diff and next_offset the next page (null on the last). Pass next_offset as offset with section diff until it is null, and read every page before judging. Every response must show the same commit; a changed commit, an incomplete read or any other refusal means STOP."
        :parameters (:type "object" :additionalProperties :json-false
-                    :properties (:section (:type "string" :enum ["plan" "workspace" "log" "diff" "verification"]))
+                    :properties (:section (:type "string" :enum ["plan" "workspace" "log" "diff" "verification"])
+                                 :offset (:type "integer" :minimum 0
+                                          :description "Diff only: the next_offset of the last diff page."))
                     :required ["section"]))
     (my/plan-review-read params)))
 

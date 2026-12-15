@@ -319,6 +319,12 @@ Emacs settings can require named checks and an independent check. Only a
 function you configure for that project can run the independent check, in the
 bound workspace. Missing checks, failures or a different revision block ACCEPT.
 
+The diff comes in pages. Each response gives the page's `content`, the whole
+diff's `length` and a `next_offset`; the reviewer passes it as `offset` until
+it is null and reads every page before judging. A reviewer run stays on the
+commit it read first: a rewritten change stops every later read and ACCEPT,
+and a page may only start at 0 or the last page's `next_offset`.
+
 ### Several plans at once
 
 To run a worker and reviewer loop on several plans at once, define a task

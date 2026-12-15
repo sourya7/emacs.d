@@ -19,26 +19,72 @@ approved function of the bound workspace directory returning t on success.
 Configure only in personal Emacs settings, never from project files.")
 (put 'my/plan-review-policy 'risky-local-variable t)
 
+(defconst my/plan-review-jj-seconds 10
+  "Seconds a review may wait for one jj command.")
+
+(defconst my/plan-review-jj-limit 131072
+  "Most characters a review reads from each jj output stream.")
+
+(defun my/plan-review--diagnostic (text)
+  "Return the first nonblank line of TEXT, bounded and printable."
+  (let ((line (seq-find (lambda (line) (not (string-blank-p line)))
+                        (split-string (or text "") "\n"))))
+    (if line
+        (truncate-string-to-width
+         (string-trim (replace-regexp-in-string "[[:cntrl:]]" " " line)) 200 nil nil "…")
+      "no diagnostic")))
+
 (defun my/plan-review-jj (path &rest args)
-  "Read a bounded jj result in PATH with fixed ARGS, without snapshotting."
-  (with-temp-buffer
-    (let* ((default-directory (file-name-as-directory path))
-           (deadline (+ (float-time) 10))
-           (process (make-process :name "plan-review" :buffer (current-buffer)
+  "Return the complete output of jj in PATH with ARGS, without snapshotting.
+Wait until jj has exited and both output streams are drained.  Standard
+error only explains a failure; it is never part of the result.  A start
+failure, timeout, oversized output or failed exit signals a STOP
+`user-error' that names the read failure."
+  (let ((out (generate-new-buffer " *plan-review-jj*" t))
+        (err (generate-new-buffer " *plan-review-jj-stderr*" t))
+        (deadline (+ (float-time) my/plan-review-jj-seconds))
+        exited closed process diagnostics)
+    (unwind-protect
+        (let ((default-directory (file-name-as-directory path)))
+          (setq diagnostics
+                (make-pipe-process :name "plan-review-stderr" :buffer err
+                                   :coding 'utf-8-unix :noquery t
+                                   :sentinel (lambda (_process _event) (setq closed t))))
+          (setq process
+                (condition-case nil
+                    (make-process :name "plan-review" :buffer out
                                   :command (append '("jj" "--ignore-working-copy" "--color=never"
-                                                     "--no-pager") args)
-                                  :connection-type 'pipe :coding 'utf-8-unix :noquery t
-                                  :sentinel #'ignore)))
-      (unwind-protect
-          (progn
-            (while (and (process-live-p process) (< (float-time) deadline)
-                        (< (buffer-size) 131072))
-              (accept-process-output process 0.05))
-            (unless (and (eq (process-status process) 'exit)
-                         (zerop (process-exit-status process)) (< (buffer-size) 131072))
-              (user-error "STOP: jj failed or exceeded review limits"))
-            (string-trim-right (buffer-string)))
-        (when (process-live-p process) (delete-process process))))))
+                                                     "--no-pager")
+                                                   args)
+                                  :stderr diagnostics :connection-type 'pipe
+                                  :coding 'utf-8-unix :noquery t
+                                  ;; Emacs reads the remaining output before this runs.
+                                  :sentinel (lambda (jj _event)
+                                              (unless (process-live-p jj)
+                                                (setq exited t))))
+                  (error (user-error "STOP: jj could not be started for the review"))))
+          (while (and (not (and exited closed)) (< (float-time) deadline)
+                      (<= (buffer-size out) my/plan-review-jj-limit)
+                      (<= (buffer-size err) my/plan-review-jj-limit))
+            ;; Once jj is gone, wait on all processes so its sentinel runs.
+            (accept-process-output (and (process-live-p process) process) 0.05))
+          (cond
+           ((or (> (buffer-size out) my/plan-review-jj-limit)
+                (> (buffer-size err) my/plan-review-jj-limit))
+            (user-error "STOP: jj output exceeded the review limit"))
+           ((not (and exited closed))
+            (user-error "STOP: jj did not finish within %s seconds" my/plan-review-jj-seconds))
+           ((not (and (eq (process-status process) 'exit)
+                      (zerop (process-exit-status process))))
+            (user-error "STOP: jj failed (%s %s): %s" (process-status process)
+                        (process-exit-status process)
+                        (my/plan-review--diagnostic
+                         (with-current-buffer err (buffer-string))))))
+          (with-current-buffer out (string-trim-right (buffer-string))))
+      (dolist (live (list process diagnostics))
+        (when (processp live) (delete-process live)))
+      (kill-buffer out)
+      (kill-buffer err))))
 
 (defun my/plan-review-context ()
   "Check the calling reviewer against its worker and live workspace."
@@ -82,8 +128,11 @@ Configure only in personal Emacs settings, never from project files.")
         (user-error "STOP: workspace binding or reviewed task changed"))
       (let ((commit (my/plan-review-jj path "log" "--no-graph" "-r"
                                        (format "@ & change_id(%s)" change) "-T" "commit_id")))
-        (unless (string-match-p "\\`[0-9a-f]\\{40\\}\\'" commit)
-          (user-error "STOP: assigned change is no longer current"))
+        ;; A complete, successful read: no output means @ is another change.
+        (cond ((string-empty-p commit)
+               (user-error "STOP: assigned change is no longer current"))
+              ((not (string-match-p "\\`[0-9a-f]\\{40\\}\\'" commit))
+               (user-error "STOP: jj returned malformed output for the assigned change")))
         (list :root root :plan plan :workspace workspace :path path :commit commit
               :worker worker :reviewer id :policy (cdr (assoc root my/plan-review-policy)))))))
 

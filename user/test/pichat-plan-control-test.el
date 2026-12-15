@@ -278,8 +278,96 @@ parameters arrive as parsed JSON (arrays as lists)."
         (setf (plist-get (plist-get review :event) :run-id) "foreign")
         (should-error (my/plan-review-context))
         (setf (plist-get (plist-get review :event) :run-id) "work")
+        (cl-flet ((refused (pattern)
+                    (let ((err (should-error (my/plan-review-context))))
+                      (should (string-match-p pattern (error-message-string err))))))
+          ;; Read failures and malformed output are not reported as a mismatch.
+          (cl-letf (((symbol-function 'my/plan-review-jj)
+                     (lambda (&rest _) (user-error "STOP: jj failed (exit 1): boom"))))
+            (refused "\\`STOP: jj failed (exit 1): boom\\'"))
+          (cl-letf (((symbol-function 'my/plan-review-jj)
+                     (lambda (&rest _) (concat "Warning: noise\n" (make-string 40 ?a)))))
+            (refused "malformed output"))
+          ;; A genuine mismatch: the workspace moved on to another change.
+          (should (zerop (call-process "jj" nil nil nil "new")))
+          (refused "no longer current"))
         (setq change "@ | all()")
         (should-error (my/plan-review-context))))))
+
+(defmacro my/with-fake-jj (script &rest body)
+  "Run BODY with a jj on `exec-path' that runs shell SCRIPT.
+Afterwards no review process or buffer may remain."
+  (declare (indent 1))
+  `(let* ((bin (make-temp-file "plan-review-jj" t))
+          (exec-path (list bin)))
+     (unwind-protect
+         (progn
+           (with-temp-file (expand-file-name "jj" bin)
+             (insert "#!/bin/sh\n" ,script "\n"))
+           (set-file-modes (expand-file-name "jj" bin) #o755)
+           ,@body
+           (should-not (seq-filter (lambda (process)
+                                     (string-prefix-p "plan-review" (process-name process)))
+                                   (process-list)))
+           (should-not (seq-filter (lambda (buffer)
+                                     (string-prefix-p " *plan-review-jj" (buffer-name buffer)))
+                                   (buffer-list))))
+       (delete-directory bin t))))
+
+(defun my/test-review-jj-refused (pattern)
+  "Assert that a review jj read fails with a STOP matching PATTERN."
+  (let ((err (should-error (my/plan-review-jj temporary-file-directory "log") :type 'user-error)))
+    (should (string-match-p (concat "\\`STOP: " pattern) (error-message-string err)))
+    err))
+
+(ert-deftest pichat-plan-loop-review-jj-reads-complete-output ()
+  (let ((commit "0123456789abcdef0123456789abcdef01234567"))
+    (my/with-fake-jj (format "printf 'Warning: noise\\n' >&2; echo \"$*\"; echo %s" commit)
+      ;; Fixed options first; standard error stays out of the result.
+      (should (equal (concat "--ignore-working-copy --color=never --no-pager log\n" commit)
+                     (my/plan-review-jj temporary-file-directory "log")))
+      ;; jj exits before the first wait (a pause right after the start): its
+      ;; output is still read in full instead of an empty result.
+      (let ((start (symbol-function 'make-process)))
+        (cl-letf (((symbol-function 'make-process)
+                   (lambda (&rest args)
+                     (prog1 (apply start args)
+                       (let ((end (+ (float-time) 0.3)))
+                         (while (< (float-time) end)))))))
+          (dotimes (_ 3)
+            (should (string-suffix-p commit (my/plan-review-jj temporary-file-directory "log")))))))
+    ;; Output larger than a pipe buffer arrives complete, up to the limit.
+    (my/with-fake-jj "head -c 120000 /dev/zero | tr '\\0' x"
+      (should (equal (make-string 120000 ?x) (my/plan-review-jj temporary-file-directory "diff"))))))
+
+(ert-deftest pichat-plan-loop-review-jj-fails-closed-with-diagnostics ()
+  ;; A failed exit names jj's diagnostic, never its standard output.
+  (my/with-fake-jj "echo partial; printf '\\n\\033[1mError: Revision does not exist\\n' >&2; exit 3"
+    (let ((message (error-message-string
+                    (my/test-review-jj-refused "jj failed (exit 3): \\[1mError: Revision does not exist\\'"))))
+      (should-not (string-match-p "partial\\|\033" message))))
+  (my/with-fake-jj "exit 1"
+    (my/test-review-jj-refused "jj failed (exit 1): no diagnostic\\'"))
+  ;; Diagnostics stay one bounded line.
+  (my/with-fake-jj "head -c 5000 /dev/zero | tr '\\0' e >&2; exit 1"
+    (should (< (length (error-message-string (my/test-review-jj-refused "jj failed"))) 260)))
+  (my/with-fake-jj "kill -9 $$"
+    (my/test-review-jj-refused "jj failed (signal 9)"))
+  ;; Time and size limits stop the read and clean up.
+  (let ((my/plan-review-jj-seconds 0.3) (start (float-time)))
+    (my/with-fake-jj "echo partial; exec sleep 5"
+      (my/test-review-jj-refused "jj did not finish within 0.3 seconds")
+      (should (< (- (float-time) start) 3))))
+  (let ((my/plan-review-jj-limit 100))
+    (dolist (stream '("" " >&2"))
+      (let ((start (float-time)))
+        (my/with-fake-jj (format "head -c 1000 /dev/zero | tr '\\0' x%s; exec sleep 30" stream)
+          (my/test-review-jj-refused "jj output exceeded the review limit")
+          (should (< (- (float-time) start) 3))))))
+  ;; No jj at all.
+  (let ((exec-path (list (make-temp-file "plan-review-empty" t))))
+    (unwind-protect (my/test-review-jj-refused "jj could not be started")
+      (delete-directory (car exec-path) t))))
 
 (ert-deftest pichat-plan-loop-review-requires-current-verification ()
   (let* ((context '(:commit "current" :worker (:id "work" :result "completed")))
@@ -362,15 +450,94 @@ parameters arrive as parsed JSON (arrays as lists)."
             (verdict second fix "ACCEPT" nil 2)
             (finish second)
             (notified)
+            ;; An accepted automatic chain may advance: no blocker with it.
+            (pichat-plan-loop-test--write "show.json"
+              (pichat-plan-loop-test--plan :id "a" :tasks [(:title "One" :state "DONE" :depth 2)
+                                                          (:title "Two" :state "TODO" :depth 2)]))
             (let ((status (chain second)))
               (should (equal "ACCEPT" (plist-get status :verdict)))
               (should (eq t (plist-get status :automatic)))
               (should (eq t (plist-get status :can_advance)))
-              (should (eq :null (plist-get status :eligible_action)))
-              (should (string-match-p "reported ACCEPT" (plist-get status :blocking_reason))))
+              (should (equal "advance" (plist-get status :eligible_action)))
+              (should (eq :null (plist-get status :blocking_reason))))
             (should (= 4 (length (pichat-job-records store 'runs))))
             ;; One notice per settled run.
             (should (= 4 (length sent)))))))))
+
+(ert-deftest pichat-plan-loop-chat-accept-signals-agree ()
+  ;; pichat-subagents Phase 4, review run-24ad711cc27defb15bf0ea3f: ACCEPT
+  ;; came with can_advance true and a blocking reason at the same time.
+  (dolist (case '((approved nil) (manual nil) (stopped nil)
+                  (running "is running") (foreign "Only the starting chat")
+                  (missed "not notified") (rebound "starting chat")
+                  (decision "decision or blocked") (last "No unstarted next phase")
+                  (claimed "claimed by")))
+    (ert-info ((format "Case: %s" (car case)))
+      (my/with-chat-chain
+        (pcase-let* ((`(,name ,pattern) case)
+                     (root (start "a" (if (eq name 'manual) :false t)))
+                     (review (review root)))
+          (when (eq name 'stopped)
+            (pichat-tool/pichat_plan_continue (list :action "stop" :run_id root)))
+          (verdict review root "ACCEPT")
+          (unless (eq name 'running)
+            (finish review)
+            (pichat-test-chain-answer (car sent) nil (and (eq name 'missed) "gone")))
+          (when (eq name 'rebound) (cl-incf (pichat-session-process-generation session)))
+          (pichat-plan-loop-test--write "show.json"
+            (pichat-plan-loop-test--plan
+             :id "a" :tasks (vconcat (list '(:title "One" :state "DONE" :depth 2))
+                                     (unless (eq name 'last)
+                                       (list (list :title (if (eq name 'decision) "Decide format" "Two")
+                                                   :state "TODO" :depth 2))))))
+          (when (eq name 'claimed)
+            (pichat-plan-loop-test--write "workspace-show.json"
+              (bound :state "claimed" :claim '(:owner "pid:9" :owner_alive t))))
+          (cl-labels ((as-chat (thunk)
+                        ;; The foreign case asks from another chat.
+                        (if (eq name 'foreign)
+                            (let ((pichat-tools-calling-session (copy-pichat-session session)))
+                              (funcall thunk))
+                          (funcall thunk)))
+                      (inspect () (as-chat (lambda () (chain review))))
+                      (advance ()
+                        (as-chat (lambda ()
+                                   (json (call "pichat_plan_continue"
+                                               (list :action "advance" :run_id review)))))))
+            (let* ((status (inspect))
+                   (action (plist-get status :eligible_action))
+                   (blocker (plist-get status :blocking_reason)))
+              ;; A verdict counts once its review settled.
+              (should (equal (if (eq name 'running) :null "ACCEPT") (plist-get status :verdict)))
+              (should (equal review (plist-get status :current_run)))
+              ;; One signal: advance exactly with can_advance, never with a blocker.
+              (should (eq (equal "advance" action) (eq t (plist-get status :can_advance))))
+              (should (or (eq :null action) (eq :null blocker)))
+              (pcase name
+                ('approved
+                 (should (equal "advance" action))
+                 (should (eq :null blocker))
+                 (let ((next (plist-get (advance) :run_id)))
+                   (should (equal "Two" (plist-get (status next) :scope)))
+                   ;; Exactly once: the accepted chain now names its successor.
+                   (let ((after (chain review)))
+                     (should (eq :null (plist-get after :eligible_action)))
+                     (should (eq :false (plist-get after :can_advance)))
+                     (should (string-match-p (regexp-quote next) (plist-get after :blocking_reason))))
+                   (refused #'advance "No automatic continuation")
+                   (should (= 3 (length (pichat-job-records store 'runs))))))
+                ((or 'manual 'stopped)
+                 ;; Waits for the user's Continue: neither action nor blocker.
+                 (should (eq :null action))
+                 (should (eq :null blocker))
+                 (should (eq :false (plist-get status :automatic))))
+                (_
+                 (should (eq :null action))
+                 (should (stringp blocker))
+                 (should (string-match-p pattern blocker))))
+              (unless (eq name 'approved)
+                (should-error (advance))
+                (should (= 2 (length (pichat-job-records store 'runs))))))))))))
 
 (ert-deftest pichat-plan-loop-chat-changes-payload-reaches-the-correction ()
   ;; run-eace08bb5d6c200928972912: the reviewer's CHANGES with findings, as a

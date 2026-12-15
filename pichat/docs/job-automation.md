@@ -240,9 +240,13 @@ workspace links, the reviewer run and whether the next task is automatic.
   inspection** before doing anything else in that workspace.
 - The orchestrator uses `pichat_plan_chain` to inspect a notice and
   `pichat_plan_continue` to advance. Only a completed review that reported
-  **ACCEPT** with `pichat_job_report_verdict` can advance. A new task
-  starts a new chain. Decision tasks, run limits and workspace checks still
-  apply. Automatic starts require the same live chat and Pi session.
+  **ACCEPT** with `pichat_job_report_verdict` can advance, and only once.
+  When it may, `pichat_plan_chain` reports **advance** as the eligible
+  action. A one-task chain waits for your Continue, without an eligible
+  action or blocking reason. A blocking reason always rules out the
+  advance. A new task starts a new chain. Decision tasks, run limits and
+  workspace checks still apply. Automatic starts require the same live chat
+  and Pi session.
 - **Not notified** means to inspect the chain yourself. Check the reviewer's
   answer and plan, then request a fresh start if appropriate. Jobs does not
   replay a missed notice or restore permission after restart.
@@ -307,11 +311,13 @@ repository MCP server is needed. The worker records one line in its answer:
 Verification: {"commit":"FULL_JJ_COMMIT_ID","checks":[{"name":"CHECK","passed":true,"result":"RESULT"}]}
 ```
 
-This is the worker's report, not an independent test. Reviewers must STOP
-if evidence is insufficient. `my/plan-review-policy` in personal Emacs
-settings can require named checks and an independent check. Only a function
-you configure for that project can run the independent check, in the bound
-workspace. Missing checks, failures or a different revision block ACCEPT.
+This is the worker's report, not an independent test. Reviewers must STOP if
+evidence is insufficient. A jj read that fails, times out or returns too much or
+malformed output also stops the review, with a reason that names the read
+failure rather than a changed revision. `my/plan-review-policy` in personal
+Emacs settings can require named checks and an independent check. Only a
+function you configure for that project can run the independent check, in the
+bound workspace. Missing checks, failures or a different revision block ACCEPT.
 
 ### Several plans at once
 

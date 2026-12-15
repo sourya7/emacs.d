@@ -236,13 +236,17 @@ only; the ones meant for other packages are listed in
     `pichat-job-import.el` prepares and commits against a caller-supplied
     store without starting an executor. `pichat-job-definition-ui.el`
     owns the import review; discovery and inspection never save or run.
-- **Questions** (`pichat-subagent.el`): captures the selection and submits
-  a one-off job run through public Jobs functions. It owns no store; it
-  watches the runs it asked, in memory, only while they are unfinished.
-  Questions a chat asks remember that chat's address in memory; status,
-  cancellation and the end notice (`pichat-chat-add-notice`) require the
-  same chat, process and source generation. `pichat-subagent-tools.el`
-  registers the Questions tools and loads the module on first call.
+- **Questions** (`pichat-subagent.el`): captures the selection or a diff
+  and submits a one-off job run through public Jobs functions. It owns no
+  store: the run's instructions are the only copy of what was shared, and
+  the diff is read back from them. It watches the runs it asked, in
+  memory, only while they are unfinished. Questions a chat asks remember
+  that chat's address in memory; status, cancellation and the end notice
+  (`pichat-chat-add-notice`) require the same chat, process and source
+  generation. `pichat-subagent-tools.el` registers the Questions tools
+  and loads the module on first call. `pichat-changes.el` captures a jj
+  or Git repository's changes with bounded, synchronous commands that
+  read only their own output; it depends on no other PiChat module.
 - **Optional integrations** (`pichat-evil.el`, `pichat-consult.el`,
   `pichat-artifacts-embark.el`) load only with their dependency and change
   nothing until enabled: `pichat-evil-setup`,

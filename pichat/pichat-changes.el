@@ -1,0 +1,355 @@
+;;; pichat-changes.el --- A repository's changes as one bounded diff -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; Capture the changes of a jj or Git repository as one diff in Git's
+;; format, for a question about them.  There are two scopes:
+;;
+;; - `working': the change being worked on.  In jj, the working-copy
+;;   commit @ against its parent; in Git, the working tree and index
+;;   against HEAD.  Untracked Git files are not in it; jj tracks new
+;;   files itself.
+;; - `branch': everything since the fork point with trunk, the working
+;;   change included.  In jj, from fork_point(trunk() | @) to @, where
+;;   `trunk()' is jj's revset alias; in Git, from the merge base of HEAD
+;;   and origin/HEAD (else a local main, master or trunk) to the working
+;;   tree.
+;;
+;; A directory whose nearest repository is jj's, also when it is
+;; colocated with Git, is read with jj.  jj records the working copy
+;; once, as every jj command does, and the later commands read that
+;; record, so the diff, its files and the commit named in its
+;; description agree.  Nothing else is written.
+;;
+;; The base is never substituted: a missing commit or trunk, a failed
+;; command or a diff that is empty, not UTF-8 text or larger than
+;; `pichat-changes-max-diff' is a `user-error' before anything uses it.
+;; Each command runs in the repository root.  Only its own output is
+;; read, up to a bound and a timeout, and it is killed past either, so a
+;; capture may run from another process's output, as a tool call does.
+;; Remote directories are refused.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'seq)
+(require 'subr-x)
+
+(defcustom pichat-changes-max-diff 100000
+  "Largest diff, in characters, that a question about changes shares.
+A larger diff is refused before anything starts; choose fewer files."
+  :type 'natnum
+  :group 'pichat)
+
+(defconst pichat-changes--timeout 30
+  "Seconds a version control command may take before it is stopped.")
+
+(defconst pichat-changes--list-limit (* 1024 1024)
+  "Largest output, in bytes, of a command that lists files or commits.")
+
+(defconst pichat-changes--git-trunks '("main" "master" "trunk")
+  "Local Git branches taken as trunk, in order, when origin/HEAD is not set.")
+
+;;; Running commands
+
+(defun pichat-changes--first-line (text)
+  "Return the first nonblank line of TEXT, shortened, or nil."
+  (when-let* ((line (seq-find (lambda (line) (not (string-blank-p line)))
+                              (split-string (or text "") "\n"))))
+    (truncate-string-to-width (string-trim line) 200 nil nil "…")))
+
+(defun pichat-changes--read (process errors deadline)
+  "Read PROCESS and its ERRORS pipe until PROCESS ends or DEADLINE passes.
+Read only these two, so a caller's own process output is not read here."
+  (while (and (process-live-p process) (< (float-time) deadline))
+    (accept-process-output process 0.05 nil t)
+    (accept-process-output errors 0 nil t))
+  ;; Output can still be pending after the process ended.
+  (while (accept-process-output process 0 nil t))
+  (while (accept-process-output errors 0 nil t)))
+
+(defun pichat-changes--run (repository arguments &optional limit)
+  "Run REPOSITORY's program with ARGUMENTS in its root; return the output.
+Return the symbol `too-large' when the output exceeds LIMIT bytes,
+by default `pichat-changes--list-limit'.  Signal a `user-error' when
+the program is missing, fails or takes longer than
+`pichat-changes--timeout' seconds."
+  (let* ((name (symbol-name (plist-get repository :vcs)))
+         (program (or (executable-find name)
+                      (user-error "Install %s to share this repository's changes" name)))
+         (default-directory (plist-get repository :root))
+         (process-environment (append '("GIT_PAGER=cat" "PAGER=cat" "GIT_OPTIONAL_LOCKS=0"
+                                        "GIT_TERMINAL_PROMPT=0")
+                                      process-environment))
+         (limit (or limit pichat-changes--list-limit))
+         (chunks nil) (size 0) (overflow nil)
+         (errors-buffer (generate-new-buffer " *pichat-changes errors*" t))
+         errors process)
+    (unwind-protect
+        (progn
+          (setq errors (make-pipe-process :name "pichat-changes errors"
+                                          :buffer errors-buffer :noquery t
+                                          :coding 'utf-8 :sentinel #'ignore))
+          (setq process
+                (make-process
+                 :name "pichat-changes" :command (cons program arguments)
+                 :connection-type 'pipe :coding 'binary :noquery t
+                 :stderr errors :sentinel #'ignore
+                 :filter (lambda (proc string)
+                           (setq size (+ size (length string)))
+                           (if (<= size limit)
+                               (push string chunks)
+                             (setq overflow t)
+                             (delete-process proc)))))
+          (pichat-changes--read process errors (+ (float-time) pichat-changes--timeout))
+          (cond
+           (overflow 'too-large)
+           ((process-live-p process)
+            (user-error "%s did not finish within %d seconds; try again"
+                        name pichat-changes--timeout))
+           ((not (eql 0 (process-exit-status process)))
+            (user-error "%s %s failed: %s" name
+                        (seq-find (lambda (argument) (not (string-prefix-p "-" argument)))
+                                  arguments)
+                        (or (pichat-changes--first-line
+                             (with-current-buffer errors-buffer (buffer-string)))
+                            (format "exit status %s" (process-exit-status process)))))
+           (t (decode-coding-string (apply #'concat (nreverse chunks)) 'utf-8-unix))))
+      (when (processp process) (delete-process process))
+      (when (processp errors) (delete-process errors))
+      (kill-buffer errors-buffer))))
+
+(defun pichat-changes--output (repository arguments)
+  "Return REPOSITORY's trimmed output for ARGUMENTS; refuse a long one."
+  (let ((output (pichat-changes--run repository arguments)))
+    (when (eq output 'too-large)
+      (user-error "%s printed more than %d bytes" (plist-get repository :vcs)
+                  pichat-changes--list-limit))
+    (string-trim output)))
+
+(defun pichat-changes--command (repository &rest arguments)
+  "Return the full arguments of REPOSITORY's program for ARGUMENTS.
+For jj, a first argument :snapshot lets jj record the working copy;
+other jj commands read the last record.  Git gets settings that keep
+its output plain and file names literal."
+  (if (eq (plist-get repository :vcs) 'jj)
+      (append '("--no-pager" "--color=never")
+              (if (eq (car arguments) :snapshot) (cdr arguments)
+                (cons "--ignore-working-copy" arguments)))
+    (append '("--no-pager" "--literal-pathspecs" "-c" "core.quotepath=off"
+              "-c" "color.ui=false" "-c" "diff.noprefix=false"
+              "-c" "diff.mnemonicPrefix=false")
+            arguments)))
+
+(defun pichat-changes--call (repository &rest arguments)
+  "Return REPOSITORY's trimmed output for its program's ARGUMENTS."
+  (pichat-changes--output repository (apply #'pichat-changes--command repository arguments)))
+
+;;; Repository and scope
+
+(defun pichat-changes-repository (directory)
+  "Return the repository DIRECTORY belongs to, or nil.
+The value is a plist with :vcs, `jj' or `git', and :root.  The nearest
+repository wins; a jj repository colocated with Git is jj's.  A remote
+DIRECTORY has none."
+  (unless (file-remote-p directory)
+    (let* ((directory (file-name-as-directory (expand-file-name directory)))
+           (root (lambda (marker)
+                   (when-let* ((found (locate-dominating-file directory marker)))
+                     (file-name-as-directory (expand-file-name found)))))
+           (jj (funcall root (lambda (dir) (file-directory-p (expand-file-name ".jj" dir)))))
+           (git (funcall root ".git")))
+      (cond ((and jj (or (null git) (>= (length jj) (length git))))
+             (list :vcs 'jj :root jj))
+            (git (list :vcs 'git :root git))))))
+
+(defun pichat-changes--repository (directory)
+  "Return DIRECTORY's repository, or signal a `user-error'."
+  (when (file-remote-p directory)
+    (user-error "Changes of a remote project cannot be shared; ask without them"))
+  (or (pichat-changes-repository directory)
+      (user-error "%s is in no jj or Git repository" (abbreviate-file-name directory))))
+
+(defun pichat-changes--jj-commit (repository revision &optional snapshot)
+  "Return (COMMIT-ID CHANGE-ID BOOKMARKS ROOTP) of jj REVISION in REPOSITORY.
+SNAPSHOT non-nil lets jj record the working copy first."
+  (let ((line (apply #'pichat-changes--call repository
+                     (append (when snapshot '(:snapshot))
+                             (list "log" "--no-graph" "-r" revision "-T"
+                                   (concat "commit_id ++ \" \" ++ change_id.short(8)"
+                                           " ++ \" \" ++ if(root, \"root\", \"-\")"
+                                           " ++ \" \" ++ bookmarks.join(\",\") ++ \"\\n\""))))))
+    (when (or (string-empty-p line) (string-search "\n" line))
+      (user-error "The jj revision %s names %s" revision
+                  (if (string-empty-p line) "no commit" "several commits")))
+    (let ((fields (split-string line " ")))
+      (list (nth 0 fields) (nth 1 fields) (or (nth 3 fields) "")
+            (equal (nth 2 fields) "root")))))
+
+(defun pichat-changes--git-commit (repository revision)
+  "Return the commit ID of Git REVISION in REPOSITORY, or nil."
+  (condition-case nil
+      (let ((id (pichat-changes--call repository "rev-parse" "--verify" "--quiet"
+                                      (concat revision "^{commit}"))))
+        (unless (string-empty-p id) id))
+    (user-error nil)))
+
+(defun pichat-changes--git-trunk (repository)
+  "Return the name of the Git trunk branch of REPOSITORY.
+That is origin/HEAD's branch, else the first of
+`pichat-changes--git-trunks' that exists locally."
+  (or (condition-case nil
+          (let ((name (pichat-changes--call repository "rev-parse" "--abbrev-ref"
+                                            "origin/HEAD")))
+            (and (not (member name '("" "origin/HEAD"))) name))
+        (user-error nil))
+      (seq-find (lambda (name) (pichat-changes--git-commit repository (concat "refs/heads/" name)))
+                pichat-changes--git-trunks)
+      (user-error "Found no trunk: origin/HEAD is not set and there is no branch %s"
+                  (string-join pichat-changes--git-trunks ", "))))
+
+(defun pichat-changes--short (id)
+  "Return the first 12 characters of commit ID."
+  (substring id 0 (min 12 (length id))))
+
+(defun pichat-changes--git-head (repository)
+  "Return the commit ID of Git HEAD in REPOSITORY, or signal a `user-error'."
+  (or (pichat-changes--git-commit repository "HEAD")
+      (user-error "The Git repository has no commit yet")))
+
+(defun pichat-changes--resolve (repository scope)
+  "Return REPOSITORY with what SCOPE compares, as a plist.
+Add :scope, :from and :to (commits; a nil :from means the parent of
+:to, a nil :to the Git working tree) and :description."
+  (pcase (cons (plist-get repository :vcs) scope)
+    (`(jj . working)
+     (let ((at (pichat-changes--jj-commit repository "@" t)))
+       (append repository
+               (list :scope scope :from nil :to (nth 0 at)
+                     :description (format "the jj working change %s (commit %s)"
+                                          (nth 1 at) (pichat-changes--short (nth 0 at)))))))
+    (`(jj . branch)
+     (let* ((at (pichat-changes--jj-commit repository "@" t))
+            (trunk (pichat-changes--jj-commit repository "trunk()")))
+       (when (nth 3 trunk)
+         (user-error "The jj revset trunk() names no bookmark here; set revset-aliases.\"trunk()\" in the repository's jj config"))
+       (let ((fork (pichat-changes--jj-commit
+                    repository (format "fork_point(%s | %s)" (nth 0 trunk) (nth 0 at)))))
+         (append repository
+                 (list :scope scope :from (nth 0 fork) :to (nth 0 at)
+                       :description
+                       (format "the jj changes since %s (fork point %s) up to the working change %s"
+                               (if (string-empty-p (nth 2 trunk)) "trunk()" (nth 2 trunk))
+                               (pichat-changes--short (nth 0 fork)) (nth 1 at)))))))
+    (`(git . working)
+     (let ((head (pichat-changes--git-head repository)))
+       (append repository
+               (list :scope scope :from head :to nil
+                     :description (format "the uncommitted Git changes against HEAD (%s)"
+                                          (pichat-changes--short head))))))
+    (`(git . branch)
+     (let* ((trunk (pichat-changes--git-trunk repository))
+            (_ (pichat-changes--git-head repository))
+            (fork (pichat-changes--call repository "merge-base" "HEAD" trunk)))
+       (append repository
+               (list :scope scope :from fork :to nil
+                     :description (format "the Git changes since %s (fork point %s), uncommitted included"
+                                          trunk (pichat-changes--short fork))))))
+    (_ (error "Unknown scope of changes: %S" scope))))
+
+(defun pichat-changes--jj-file (file)
+  "Return a jj fileset that matches only repository-relative FILE."
+  (format "root-file:\"%s\"" (replace-regexp-in-string "[\"\\]" "\\\\\\&" file)))
+
+(defun pichat-changes--arguments (resolved format files)
+  "Return the arguments that show RESOLVED changes in FORMAT for FILES.
+FORMAT is `diff' or `names'; FILES nil means every changed file."
+  (if (eq (plist-get resolved :vcs) 'jj)
+      (apply #'pichat-changes--command resolved
+             (append (list "diff" (if (eq format 'diff) "--git" "--name-only"))
+                     (if (plist-get resolved :from)
+                         (list "--from" (plist-get resolved :from)
+                               "--to" (plist-get resolved :to))
+                       (list "-r" (plist-get resolved :to)))
+                     (when files (cons "--" (mapcar #'pichat-changes--jj-file files)))))
+    (apply #'pichat-changes--command resolved
+           (append (list "diff" "--no-color" "--no-ext-diff" "--no-textconv" "--no-relative")
+                   (when (eq format 'names) (list "--name-only"))
+                   (list (plist-get resolved :from) "--")
+                   files))))
+
+(defun pichat-changes--names (resolved files)
+  "Return the files RESOLVED changes, limited to FILES when non-nil."
+  (split-string (pichat-changes--output resolved (pichat-changes--arguments resolved 'names files))
+                "\n" t))
+
+(defun pichat-changes--untracked (resolved)
+  "Return how many untracked files RESOLVED Git changes leave out."
+  (if (eq (plist-get resolved :vcs) 'git)
+      (length (split-string (pichat-changes--call resolved "ls-files" "--others"
+                                                  "--exclude-standard")
+                            "\n" t))
+    0))
+
+(defun pichat-changes--binary (diff)
+  "Return how many files DIFF shows by name only, as binary."
+  (let ((count 0) (start 0))
+    (while (string-match "^Binary files .* differ$" diff start)
+      (setq count (1+ count) start (match-end 0)))
+    count))
+
+;;; Public functions
+
+(defun pichat-changes-files (directory scope)
+  "Return the files that SCOPE changed in DIRECTORY's repository.
+SCOPE is `working' or `branch', as for `pichat-changes-capture'.  The
+names are relative to the repository root.  Signal a `user-error' when
+there are none."
+  (let* ((resolved (pichat-changes--resolve (pichat-changes--repository directory) scope))
+         (files (pichat-changes--names resolved nil)))
+    (or files (user-error "Nothing changed in %s" (plist-get resolved :description)))))
+
+(defun pichat-changes-capture (directory scope &optional files)
+  "Return the changes of SCOPE in DIRECTORY's repository as one diff.
+SCOPE is `working', the change being worked on, or `branch', everything
+since the fork point with trunk.  FILES, names relative to the
+repository root, limit the diff to them.
+
+The value is a plist: :vcs (`jj' or `git'), :root, :scope,
+:description (what was compared, with commits), :files (the changed
+files in the diff), :chosen (non-nil when FILES limited it),
+:untracked (the number of untracked Git files left out), :binary (the
+number of files shown by name only) and :diff.  Signal a `user-error'
+when there is no repository, commit or trunk, a command fails, or the
+diff is empty, not UTF-8 text or longer than `pichat-changes-max-diff'."
+  (let* ((resolved (pichat-changes--resolve (pichat-changes--repository directory) scope))
+         (description (plist-get resolved :description))
+         (diff (pichat-changes--run resolved (pichat-changes--arguments resolved 'diff files)
+                                    (* 4 pichat-changes-max-diff))))
+    (when (or (eq diff 'too-large) (> (length diff) pichat-changes-max-diff))
+      (user-error "The diff of %s has more than %d characters (`pichat-changes-max-diff'); choose fewer files"
+                  description pichat-changes-max-diff))
+    (when (string-empty-p diff)
+      (user-error "Nothing changed in %s%s" description (if files " in the chosen files" "")))
+    (when (string-search "\0" diff)
+      (user-error "The diff of %s holds binary data; choose other files" description))
+    (when (memq 'eight-bit (find-charset-string diff))
+      (user-error "The diff of %s is not UTF-8 text; choose other files" description))
+    (list :vcs (plist-get resolved :vcs) :root (plist-get resolved :root)
+          :scope scope :description description
+          :files (pichat-changes--names resolved files)
+          :chosen (and files t)
+          :untracked (pichat-changes--untracked resolved)
+          :binary (pichat-changes--binary diff)
+          :diff diff)))
+
+(defun pichat-changes-description (changes)
+  "Return a short description of CHANGES for prompts and messages.
+CHANGES comes from `pichat-changes-capture'."
+  (let ((count (length (plist-get changes :files))))
+    (format "%s, %d %s%s" (plist-get changes :description) count
+            (if (= count 1) "file" "files")
+            (if (plist-get changes :chosen) " chosen" ""))))
+
+(provide 'pichat-changes)
+;;; pichat-changes.el ends here

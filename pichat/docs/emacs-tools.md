@@ -204,6 +204,14 @@ we handle undo in this project.”
   chat's model. A `model` the agent names is looked up among the models Pi
   offers first; an unknown or ambiguous name starts nothing and lists the
   choices. In a remote project, give it as provider/model.
+- With `changes`, the question shares a diff of the project's jj or Git
+  repository, as `M-x pichat-subagent-review` does (see
+  [Reviewing changes](./jobs.md#reviewing-changes)): `working` for the
+  change being worked on, `since_trunk` for everything since the fork
+  point with trunk, and optionally `files` to limit it. The result's
+  `shared` names the base, its commits and the number of files, and the
+  approval prompt says what is shared. An empty, binary or too large
+  diff, or a missing trunk, starts nothing.
 - Asking and cancelling ask approval. Questions count toward
   `pichat-jobs-max-notified-runs`. A job run cannot ask.
 - When the run ends, the echo area says so and the chat shows one notice,

@@ -17,7 +17,7 @@
 (require 'pichat-tools)
 
 (declare-function pichat-subagent-delegate "pichat-subagent"
-                  (session question &optional model executor))
+                  (session question &optional model executor scope files))
 (declare-function pichat-subagent-chat-requests "pichat-subagent" (session))
 (declare-function pichat-subagent-chat-request "pichat-subagent" (session id))
 (declare-function pichat-subagent-request-run "pichat-subagent" (request))
@@ -36,6 +36,13 @@
 
 (defconst pichat-subagent-tools-list-limit 10
   "Maximum earlier questions listed by one status call.")
+
+(defconst pichat-subagent-tools-file-limit 100
+  "Maximum files a question about changes may name.")
+
+(defconst pichat-subagent-tools--scopes
+  '(("working" . working) ("since_trunk" . branch))
+  "Values of the changes parameter and the scopes they share.")
 
 (defun pichat-subagent-tools--session ()
   "Return the calling chat's runtime, loading the Questions module."
@@ -62,6 +69,8 @@
            :model (plist-get request :model)
            :state (plist-get run :state)
            :result (or (plist-get run :result) :null))
+     (when-let* ((shared (plist-get request :shared)))
+       (list :shared shared))
      (when-let* ((waiting (pichat-subagent-tools--waiting request run)))
        (list :waiting_for waiting))
      (when (and (plist-get run :reason) (not (equal (plist-get run :result) "completed")))
@@ -84,11 +93,35 @@
       (t (list :message (concat "Not finished. The user is shown a notice when it ends; "
                                 "do not poll, continue with other work.")))))))
 
+(defun pichat-subagent-tools--scope (params)
+  "Return the scope of changes PARAMS ask to share, or nil."
+  (let ((changes (plist-get params :changes)))
+    (cond ((null changes) nil)
+          ((cdr (assoc changes pichat-subagent-tools--scopes)))
+          (t (user-error "Pass changes as working or since_trunk, or omit it")))))
+
+(defun pichat-subagent-tools--files (params)
+  "Return the files PARAMS limit the shared changes to, or nil."
+  (when (plist-member params :files)
+    (let ((files (plist-get params :files)))
+      (unless (plist-get params :changes)
+        (user-error "Pass files only with changes"))
+      (unless (and (proper-list-p files)
+                   (<= 1 (length files) pichat-subagent-tools-file-limit)
+                   (seq-every-p (lambda (file) (and (stringp file) (not (string-blank-p file))
+                                                    (not (string-search "\n" file))))
+                                files))
+        (user-error "Pass files as 1 to %d paths relative to the repository root"
+                    pichat-subagent-tools-file-limit))
+      (seq-uniq files))))
+
 (defun pichat-subagent-tools-ask (params)
   "Ask the question in PARAMS from the calling chat; return JSON."
-  (pichat-tools-check-params params '(:question :model) '(:question))
+  (pichat-tools-check-params params '(:question :model :changes :files) '(:question))
   (let ((question (plist-get params :question))
         (model (plist-get params :model))
+        (scope (pichat-subagent-tools--scope params))
+        (files (pichat-subagent-tools--files params))
         (session (pichat-subagent-tools--session)))
     (unless (and (stringp question) (not (string-blank-p question))
                  (<= (length question) pichat-subagent-tools-question-limit))
@@ -96,7 +129,7 @@
                   pichat-subagent-tools-question-limit))
     (unless (or (null model) (and (stringp model) (not (string-blank-p model))))
       (user-error "Pass model as a model name, or omit it for this chat's model"))
-    (let* ((id (pichat-subagent-delegate session question model))
+    (let* ((id (pichat-subagent-delegate session question model nil scope files))
            (request (pichat-subagent-chat-request session id)))
       (pichat-tools-json
        (append
@@ -151,9 +184,18 @@
 (defun pichat-subagent-tools-ask-summary (params)
   "Describe the pichat_subagent_ask call PARAMS for its approval prompt."
   (let ((question (plist-get params :question))
-        (model (plist-get params :model)))
-    (format "Ask in the background with %s: “%s”"
+        (model (plist-get params :model))
+        (files (plist-get params :files)))
+    (format "Ask in the background with %s%s: “%s”"
             (if (stringp model) model "the chat's model")
+            (let ((part (if (and (consp files) (proper-list-p files))
+                            (format "%d %s of " (length files)
+                                    (if (= 1 (length files)) "file" "files"))
+                          "")))
+              (pcase (plist-get params :changes)
+                ("working" (concat ", sharing " part "the working change"))
+                ("since_trunk" (concat ", sharing " part "the changes since trunk"))
+                (_ "")))
             (pichat-tools-display-text (if (stringp question) question "") 120))))
 
 (defun pichat-subagent-tools-cancel-summary (params)
@@ -169,10 +211,13 @@
     (:group "Questions" :label "Ask in the background" :mutating t
      :approval-summary #'pichat-subagent-tools-ask-summary
      :description "Ask a question in a separate background agent with read-only tools (read, grep, find, ls) in this chat's project. Returns at once with a run_id; the user is shown a link when the answer is ready."
-     :instructions "Use it for research the user wants done in the background, such as finding how something works in the project. The other agent sees only the question, not this conversation: include what it needs to know. It cannot change files. model is optional: omit it to use this chat's model, or give a provider/model or a model name; an unknown or ambiguous name fails and lists the choices. The result returns before the answer: continue with the user's other requests and do not poll or wait. Nothing is sent to you when it ends. When the user asks about it, call pichat_subagent_status. A chat may start only a limited number of questions and job runs between two of the user's messages."
+     :instructions "Use it for research the user wants done in the background, such as finding how something works in the project. The other agent sees only the question, not this conversation: include what it needs to know. It cannot change files. To have it review the user's changes, pass changes: working for the change being worked on (jj: the working-copy change @; Git: uncommitted edits against HEAD) or since_trunk for everything since the fork point with trunk; files optionally limits them to paths relative to the repository root. The diff is taken before the question is queued and the question works in the repository root; result shared names the base, commits and file count. An empty, binary or too large diff, or a missing trunk, fails and nothing starts. Without changes nothing from the user's repository or editor is shared. model is optional: omit it to use this chat's model, or give a provider/model or a model name; an unknown or ambiguous name fails and lists the choices. The result returns before the answer: continue with the user's other requests and do not poll or wait. Nothing is sent to you when it ends. When the user asks about it, call pichat_subagent_status. A chat may start only a limited number of questions and job runs between two of the user's messages."
      :parameters (:type "object"
                   :properties (:question (:type "string" :maxLength 8000)
-                               :model (:type "string" :maxLength 200))
+                               :model (:type "string" :maxLength 200)
+                               :changes (:type "string" :enum ["working" "since_trunk"])
+                               :files (:type "array" :minItems 1 :maxItems 100
+                                       :items (:type "string" :minLength 1)))
                   :required ["question"]
                   :additionalProperties :json-false))
   (pichat-subagent-tools-ask params))

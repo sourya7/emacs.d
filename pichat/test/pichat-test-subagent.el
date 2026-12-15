@@ -14,6 +14,7 @@
 (require 'pichat-subagent)
 (require 'pichat-subagent-tools)
 (require 'pichat-tool-bridge)
+(require 'pichat-test-changes)
 
 (defmacro pichat-test-subagent-with-file (spec &rest body)
   "Visit a file of DIRECTORY with CONTENTS as BUFFER, then run BODY.
@@ -43,7 +44,8 @@ of its own.  The buffer is selected and killed afterwards."
   "Run BODY collecting the echo area messages in VAR, newest first.
 Afterwards stop watching asked runs."
   (declare (indent 1))
-  `(let ((,var nil) (pichat-subagent--asked nil) (pichat-subagent--watched nil))
+  `(let ((,var nil) (pichat-subagent--asked nil) (pichat-subagent--watched nil)
+         (pichat-subagent--reviewed nil))
      (cl-letf (((symbol-function 'message)
                 (lambda (format-string &rest args)
                   (when format-string
@@ -257,6 +259,7 @@ Sending anything to Pi fails the test.  Requests and watches are reset."
            (pichat-subagent--requests (make-hash-table :test #'equal))
            (pichat-subagent--asked nil)
            (pichat-subagent--watched nil)
+           (pichat-subagent--reviewed nil)
            (project-find-functions
             (list (lambda (dir)
                     (when (file-in-directory-p dir project-dir)
@@ -591,7 +594,241 @@ VALUE is the decoded result, or the error text."
       (kill-buffer buffer)
       (should-not (pichat-chat-add-notice buffer generation text)))))
 
+;;; Reviewing changes
+
+(defmacro pichat-test-subagent-reviewing (prompts &rest body)
+  "Run BODY answering the review prompts, recording them in PROMPTS.
+The scope is the working change, the files c d.txt and the question
+\"Look for missing tests\".  Job runs go to EXECUTOR and STORE.
+Messages go to MESSAGES."
+  (declare (indent 1))
+  `(let ((,prompts nil))
+     (cl-letf (((symbol-function 'pichat-jobs-executor) (lambda (&optional _) executor))
+               ((symbol-function 'pichat-jobs-store) (lambda () store))
+               ((symbol-function 'read-multiple-choice)
+                (lambda (prompt choices &rest _)
+                  (push prompt ,prompts)
+                  (assq ?w choices)))
+               ((symbol-function 'completing-read-multiple)
+                (lambda (prompt _files &rest _) (push prompt ,prompts) '("c d.txt")))
+               ((symbol-function 'read-string)
+                (lambda (prompt &rest _) (push prompt ,prompts) "Look for missing tests")))
+       (pichat-test-subagent-with-messages messages
+         ,@body))))
+
+(defmacro pichat-test-subagent-without-starting (&rest body)
+  "Run BODY with job runs queued but never started."
+  (declare (indent 0))
+  `(cl-letf (((symbol-function 'pichat-job-executor-pump) #'ignore))
+     ,@body))
+
+(defun pichat-test-subagent-instructions (store id)
+  "Return the instructions of job run ID in STORE."
+  (plist-get (plist-get (pichat-job-record store 'runs id) :spec) :instructions))
+
+(ert-deftest pichat-subagent-review-shares-the-diff-taken-before-queueing ()
+  (pichat-test-with-job-executor ()
+    (pichat-test-with-vcs-environment
+      (let* ((root (pichat-test-changes-git (expand-file-name "repo/" project-dir)))
+             (head (substring (pichat-test-git root "rev-parse" "HEAD") 0 12))
+             (default-directory root)
+             (description (format "the uncommitted Git changes against HEAD (%s), 2 files"
+                                  head)))
+        (pichat-test-subagent-reviewing prompts
+          (pichat-test-subagent-without-starting
+            (call-interactively #'pichat-subagent-review)
+            (let* ((id (car pichat-subagent--asked))
+                   (run (pichat-job-record store 'runs id))
+                   (instructions (pichat-test-subagent-instructions store id)))
+              ;; The prompts name the base, its commit and the files.
+              (should (equal (list "Review" (format "Ask about %s: a.txt, c d.txt (default review them): "
+                                                    description))
+                             (reverse prompts)))
+              (should (equal "Review · Look for missing tests" (plist-get run :label)))
+              (should (equal (format "Asking in the background: Review · Look for missing tests about %s; M-x pichat-subagent-open-answer opens it"
+                                     description)
+                             (car messages)))
+              ;; The run works in the repository root with the diff inline.
+              (should (equal root (plist-get (plist-get run :spec) :directory)))
+              (should (string-prefix-p "Look for missing tests\n\nThe user shared " instructions))
+              (should (string-match-p (regexp-quote "1 untracked file is not in the diff.")
+                                      instructions))
+              (should (string-match-p (regexp-quote "- `a.txt`\n- `c d.txt`") instructions))
+              (should (string-match-p "^\\+working edit$" instructions))
+              (should (string-match-p "files in your working directory are live" instructions))
+              (should (string-match-p "do not change any files" instructions))
+              ;; Later edits change neither the run nor the diff it shows.
+              (pichat-test-write-file root "a.txt" "a\nlater edit\n")
+              (should (equal instructions (pichat-test-subagent-instructions store id)))
+              (call-interactively #'pichat-subagent-view-diff)
+              (let ((buffer (window-buffer (selected-window))))
+                (unwind-protect
+                    (with-current-buffer buffer
+                      (should (equal "*PiChat Diff: Review · Look for missing tests*"
+                                     (buffer-name)))
+                      (should (derived-mode-p 'diff-mode))
+                      (should buffer-read-only)
+                      (should (equal root default-directory))
+                      (should (string-prefix-p "diff --git a/a.txt b/a.txt\n" (buffer-string)))
+                      (should (string-match-p "^\\+working edit$" (buffer-string)))
+                      (should-not (string-match-p "later edit\\|References" (buffer-string)))
+                      (should (equal (buffer-string) (pichat-subagent-run-diff run))))
+                  (kill-buffer buffer))))
+            ;; With a prefix argument, only the chosen files.
+            (setq prompts nil)
+            (let ((current-prefix-arg '(4)) (default-directory root))
+              (call-interactively #'pichat-subagent-review))
+            (should (equal "Files to review (2 changed): " (nth 1 (reverse prompts))))
+            (let ((instructions (pichat-test-subagent-instructions store (car pichat-subagent--asked))))
+              (should (string-match-p "1 file chosen\\.  They chose these files" instructions))
+              (should (string-match-p "^\\+spaced$" instructions))
+              (should-not (string-match-p "working edit\\|later edit" instructions)))))))))
+
+(ert-deftest pichat-subagent-review-names-the-files-and-unsaved-buffers ()
+  (let* ((changes (list :root "/r/" :description "the changes"
+                        :files '("calc.el" "#calc.el#") :untracked 0 :binary 0
+                        :diff "diff --git a/calc.el b/calc.el\n"))
+         (context (list :directory "/r/" :changes changes :unsaved 1)))
+    ;; The prompt lists the files, auto-save files included, and says
+    ;; that unsaved edits are shared only as saved.
+    (should (equal (concat "the changes, 2 files: calc.el, #calc.el#; 1 buffer has "
+                           "unsaved edits, the diff has files as saved")
+                   (pichat-subagent-context-description context)))
+    (should (string-match-p
+             (regexp-quote "1 buffer in Emacs had unsaved edits; the diff has the files as saved.")
+             (pichat-subagent-instructions "Q" context)))
+    (should-not (string-match-p "left out\\|not in the diff"
+                                (pichat-subagent-instructions "Q" context)))
+    (should (string-suffix-p "; 2 buffers have unsaved edits, the diff has files as saved"
+                             (pichat-subagent-context-description
+                              (plist-put (copy-sequence context) :unsaved 2))))
+    ;; Without unsaved buffers, only the files.
+    (should (equal "the changes, 2 files: calc.el, #calc.el#"
+                   (pichat-subagent-context-description
+                    (plist-put (copy-sequence context) :unsaved 0)))))
+  ;; A long list ends with a count of the rest.
+  (let* ((files (mapcar (lambda (n) (format "dir/file-%02d.el" n)) (number-sequence 1 40)))
+         (names (pichat-subagent--file-names files)))
+    (should (string-prefix-p "dir/file-01.el, dir/file-02.el, " names))
+    (should (string-match ", dir/file-\\([0-9]+\\)\\.el and \\([0-9]+\\) more\\'" names))
+    (should (= 40 (+ (string-to-number (match-string 1 names))
+                     (string-to-number (match-string 2 names)))))
+    (should (<= (length names) (+ pichat-subagent--file-names-width 20))))
+  ;; One very long name is still shown.
+  (let ((long (make-string 300 ?a)))
+    (should (equal (concat long " and 1 more")
+                   (pichat-subagent--file-names (list long "b"))))))
+
+(ert-deftest pichat-subagent-review-of-no-changes-starts-nothing ()
+  (pichat-test-with-job-executor ()
+    (pichat-test-with-vcs-environment
+      (let* ((root (file-name-as-directory (expand-file-name "repo/" project-dir)))
+             (default-directory root))
+        (make-directory root)
+        (should (executable-find "jj"))
+        (pichat-test-jj root "git" "init")
+        (pichat-test-subagent-reviewing prompts
+          (should (string-match-p
+                   "\\`Nothing changed in the jj working change"
+                   (cadr (should-error (call-interactively #'pichat-subagent-review)
+                                       :type 'user-error))))
+          ;; No question was asked and nothing queued.
+          (should (equal '("Review") prompts))
+          (should (= 0 (length (pichat-job-records store 'runs))))
+          (should-not pichat-subagent--asked))))))
+
+(ert-deftest pichat-subagent-finds-the-diff-of-a-run-whatever-the-question-holds ()
+  (let* ((diff "diff --git a/a b/a\n+```` text\n")
+         (changes (list :root "/r/" :description "the changes" :files '("a")
+                        :untracked 0 :binary 0 :diff diff))
+         (question (concat "Q\n`````diff\nfake\n`````" pichat-subagent--diff-trailer))
+         (run (lambda (question context)
+                (list :spec (list :instructions
+                                  (pichat-subagent-instructions question context))))))
+    (should (equal diff (pichat-subagent-run-diff
+                         (funcall run question (list :directory "/r/" :changes changes)))))
+    (should-not (pichat-subagent-run-diff (funcall run question (list :directory "/r/"))))))
+
+(ert-deftest pichat-subagent-chat-shares-changes-only-when-asked ()
+  (pichat-test-subagent-with-chat
+    (pichat-test-with-vcs-environment
+      (let* ((root (pichat-test-changes-git project-dir))
+             (summary (pichat-tools-approval-summary
+                       (gethash "pichat_subagent_ask" pichat-tools-registry)
+                       '(:question "Review" :changes "working" :files ("a.txt")) session))
+             (result (pichat-test-subagent-tool-ok
+                      "pichat_subagent_ask"
+                      '(:question "Review for missing tests" :changes "working") session))
+             (run (pichat-job-record store 'runs (plist-get result :run_id)))
+             (instructions (plist-get (plist-get run :spec) :instructions)))
+        (should (equal "Ask in the background with the chat's model, sharing 1 file of the working change: “Review”"
+                       summary))
+        (should (string-prefix-p "the uncommitted Git changes against HEAD ("
+                                 (plist-get result :shared)))
+        (should (string-suffix-p ", 2 files" (plist-get result :shared)))
+        (should (equal "Review · Review for missing tests" (plist-get result :label)))
+        (should (equal root (plist-get (plist-get run :spec) :directory)))
+        (should (string-match-p "\\`Review for missing tests\n\nAn agent in another chat asked this question\\.\n\nThe user shared the uncommitted"
+                                instructions))
+        (should (string-match-p "^\\+working edit$" instructions))
+        ;; The status names what it shares; since_trunk and files work too.
+        (should (equal (plist-get result :shared)
+                       (plist-get (plist-get (pichat-test-subagent-tool-ok
+                                              "pichat_subagent_status" nil session)
+                                             :question)
+                                  :shared)))
+        (let* ((id (plist-get (pichat-test-subagent-tool-ok
+                               "pichat_subagent_ask"
+                               '(:question "Why?" :changes "since_trunk" :files ("b.txt")) session)
+                              :run_id))
+               (instructions (pichat-test-subagent-instructions store id)))
+          (should (string-match-p "since main (fork point [0-9a-f]+), uncommitted included, 1 file chosen"
+                                  instructions))
+          (should (string-match-p "^\\+b$" instructions))
+          (should-not (string-match-p "working edit" instructions)))
+        ;; Bad arguments and empty diffs start nothing.
+        (dolist (case '(((:question "Q" :changes "everything") . "working or since_trunk")
+                        ((:question "Q" :files ("a.txt")) . "files only with changes")
+                        ((:question "Q" :changes "working" :files ("")) . "Pass files as")
+                        ((:question "Q" :changes "working" :files ("u.txt"))
+                         . "Nothing changed in the uncommitted Git changes .* in the chosen files")))
+          (pichat-test-subagent-tool-error "pichat_subagent_ask" (car case) session (cdr case)))
+        (should (= 2 (length (pichat-job-records store 'runs))))
+        ;; Without changes nothing from the repository is shared.
+        (let ((id (plist-get (pichat-test-subagent-tool-ok
+                              "pichat_subagent_ask" '(:question "Plain") session)
+                             :run_id)))
+          (should-not (string-match-p "working edit\\|diff --git"
+                                      (pichat-test-subagent-instructions store id))))))))
+
 (when pichat-test-include-integration
+  (ert-deftest pichat-integration-subagent-reviews-the-jj-working-change-as-taken ()
+    ;; The model gets the diff taken when asked; an edit made right after
+    ;; asking reaches neither the instructions nor the model context.
+    (pichat-test-with-job-executor
+        (:script '(:turns [(:text "REVIEW_ANSWER"
+                            :expectContextIncludes ["Look for missing tests"
+                                                    "the jj working change"
+                                                    "+working edit"
+                                                    "The diff was taken when the question was asked"]
+                            :expectContextExcludes ["later edit"]
+                            :expectDeclaredTools ["find" "grep" "ls" "read"])]))
+      (pichat-test-with-vcs-environment
+        (let* ((root (pichat-test-changes-jj (expand-file-name "repo/" project-dir)))
+               (default-directory root))
+          (pichat-test-subagent-reviewing prompts
+            (call-interactively #'pichat-subagent-review)
+            (pichat-test-write-file root "a.txt" "a\nlater edit\n")
+            (let ((id (car pichat-subagent--asked)))
+              (should (equal root (plist-get (plist-get (pichat-job-record store 'runs id) :spec)
+                                             :directory)))
+              (pichat-test-job-wait store id "finished")
+              (pichat-test-assert-provider-script-consumed status-file)
+              (should (equal "completed" (plist-get (pichat-job-record store 'runs id) :result)))
+              (should (string-match-p "^\\+working edit$"
+                                      (pichat-subagent-run-diff
+                                       (pichat-job-record store 'runs id))))))))))
+
   (ert-deftest pichat-integration-subagent-chat-hands-off-research-and-keeps-working ()
     ;; A real chat asks through the bridge, answers something else, sees
     ;; one local link when the answer is ready and reads it when asked.

@@ -72,7 +72,8 @@ PiChat's display defaults. For example, to show reports in the selected window:
 - `pichat-preview`: runtime manager and branch previews, rendered response
   views, run transcript previews and artifact previews.
 - `pichat-details`: Session History, entry and tool details, job response
-  source, job composer details, and the job import inspector.
+  source, job composer details, the job import inspector, and the diff a
+  question shared (`pichat-subagent-view-diff`).
 - `pichat-compose`: compose editors, job composer buffers, job instruction
   editors and artifact editing buffers.
 - `pichat-result`: artifact result views and Markdown transcript exports.
@@ -316,12 +317,21 @@ Questions (see [Asking about code](./jobs.md#asking-about-code)):
   buffer shares; `pichat-subagent-context-description` says it in a few
   words.
 - `pichat-subagent-instructions`: the instructions for a question.
+- `pichat-changes-capture`: the working change or the changes since
+  trunk of a jj or Git repository as one bounded diff;
+  `pichat-changes-files` lists the changed files,
+  `pichat-changes-description` names what was compared and
+  `pichat-changes-repository` finds the repository.
+  `pichat-subagent-changes-context` makes a question's context of them,
+  `pichat-subagent-review` asks it, and `pichat-subagent-run-diff` reads
+  back the diff a job run got.
 - `pichat-subagent-submit`: ask a question in a new job run and return its
   ID; `pichat-subagent-model` is the model it uses without asking.
 - `pichat-subagent-delegate`: ask a question from a chat, as the
-  Questions tools do; `pichat-subagent-chat-context` and
-  `pichat-subagent-delegation-model` give what it shares and the model
-  it uses, `pichat-subagent-resolve-model` looks a model name up.
+  Questions tools do, optionally with changes;
+  `pichat-subagent-chat-context` and `pichat-subagent-delegation-model`
+  give what it shares and the model it uses,
+  `pichat-subagent-resolve-model` looks a model name up.
 - `pichat-subagent-chat-requests`, `pichat-subagent-chat-request`: the
   questions a chat asked in the Pi session it shows now;
   `pichat-subagent-request-run`, `pichat-subagent-answer` and

@@ -84,6 +84,47 @@ keep editing while it works. No chat or saved job is needed, and none opens.
 A chat's agent can ask the same way with the **Questions** tools, while
 you keep talking to it; see [Questions tools](./emacs-tools.md#questions-tools).
 
+### Reviewing changes
+
+`M-x pichat-subagent-review` asks a question about the changes in the
+buffer's jj or Git repository, such as “Look for missing tests”. Choose
+what to share:
+
+- **working change** (`w`): in jj, the working-copy change `@` against
+  its parent; in Git, your uncommitted edits, staged or not, against
+  `HEAD`. Untracked Git files are left out and counted.
+- **since trunk** (`s`): everything since the fork point with trunk,
+  the working change included. In jj, trunk is jj's `trunk()`; in Git,
+  `origin/HEAD`, else a local `main`, `master` or `trunk`. Without one,
+  nothing starts; no other base is used instead.
+
+With `C-u`, choose files among the changed ones. The question prompt
+names the base, its commits and the changed files, as in `Ask about the
+jj working change kxqzlmnp (commit 3f2a…), 2 files: calc.el, test.el`;
+a long list ends with a count of the rest. `RET` alone asks for a
+review.
+
+- The diff has files as saved. The prompt counts open buffers with
+  unsaved edits; save them first to include those edits.
+- jj records every new file that no ignore file covers, so Emacs
+  auto-save and lock files (`#calc.el#`, `.#calc.el`) can be part of the
+  working change and appear among its files. Ignore them in jj, or
+  choose files with `C-u`.
+
+- The diff is taken when you choose, before the question is queued. The
+  run gets it in its instructions and works in the repository root, where
+  it reads files as they are when it runs, which may be after later
+  edits. The instructions tell it that the diff is what you asked about.
+- An empty diff, binary data, text that is not UTF-8 and a diff longer
+  than `pichat-changes-max-diff` are refused before anything starts.
+  Binary files appear by name only. Remote projects are not supported.
+- Runs list it as **Review · QUESTION**. `M-x pichat-subagent-view-diff`
+  shows the diff the run got in `diff-mode`, for the latest review, or
+  in Jobs for the run at point; with `C-u`, choose a run. Compare it with
+  the diff you see.
+- **Repeat** sends the same diff again. To review newer changes, run
+  `pichat-subagent-review` again.
+
 To keep a run that you started once, use **Save as job…** in its report.
 Give the job a run input prompt (`u`) if each run should ask for new input.
 

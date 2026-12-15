@@ -79,6 +79,7 @@ and [TESTING.md](./TESTING.md) how to run them.
 | `pichat-jobs-open-run`             | open a job run's report by name      |
 | `pichat-job-new`                   | write and run or save a job          |
 | `pichat-subagent-ask`              | ask about the selection in a job run |
+| `pichat-subagent-review`           | ask about your jj or Git changes     |
 | `pichat-add-reference`             | reference code at point in a draft   |
 | `pichat-show-diagnostics`          | open the troubleshooting report      |
 | `pichat-stop-session`              | stop the chat's Pi process           |

@@ -347,6 +347,37 @@ fails."
         (error "jj %S failed: %s" arguments (buffer-string)))
       (buffer-string))))
 
+(defconst pichat-test-vcs-environment
+  '("JJ_CONFIG=/dev/null" "JJ_USER=Test" "JJ_EMAIL=test@example.invalid"
+    "GIT_CONFIG_GLOBAL=/dev/null" "GIT_CONFIG_NOSYSTEM=1"
+    "GIT_AUTHOR_NAME=Test" "GIT_AUTHOR_EMAIL=test@example.invalid"
+    "GIT_COMMITTER_NAME=Test" "GIT_COMMITTER_EMAIL=test@example.invalid")
+  "Environment that keeps jj and Git away from the user's configuration.")
+
+(defmacro pichat-test-with-vcs-environment (&rest body)
+  "Run BODY with jj and Git using empty configurations, never the user's."
+  (declare (indent 0) (debug t))
+  `(let ((process-environment (append pichat-test-vcs-environment process-environment)))
+     ,@body))
+
+(defun pichat-test-git (directory &rest arguments)
+  "Run the real Git with ARGUMENTS in DIRECTORY; return its output.
+Use an empty configuration, never the user's.  Signal an error when Git
+fails."
+  (pichat-test-with-vcs-environment
+    (let ((default-directory (file-name-as-directory directory)))
+      (with-temp-buffer
+        (unless (eql 0 (apply #'call-process "git" nil t nil arguments))
+          (error "git %S failed: %s" arguments (buffer-string)))
+        (buffer-string)))))
+
+(defun pichat-test-write-file (directory file contents)
+  "Write CONTENTS to FILE under DIRECTORY, creating its directory."
+  (let ((file (expand-file-name file directory))
+        (coding-system-for-write 'utf-8-unix))
+    (make-directory (file-name-directory file) t)
+    (write-region contents nil file nil 'silent)))
+
 (defun pichat-test--make-unit-process (session)
   "Return a live inert process associated with SESSION."
   (let ((proc (make-process :name "pichat-test-unit-rpc"

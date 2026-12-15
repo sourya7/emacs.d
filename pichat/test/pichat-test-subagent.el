@@ -45,7 +45,7 @@ of its own.  The buffer is selected and killed afterwards."
 Afterwards stop watching asked runs."
   (declare (indent 1))
   `(let ((,var nil) (pichat-subagent--asked nil) (pichat-subagent--watched nil)
-         (pichat-subagent--reviewed nil))
+         (pichat-subagent--reviewed nil) (pichat-subagent--tried nil))
      (cl-letf (((symbol-function 'message)
                 (lambda (format-string &rest args)
                   (when format-string
@@ -326,13 +326,14 @@ With TOKEN, the question is already running with that attempt token."
 
 (ert-deftest pichat-subagent-tools-register-a-questions-group ()
   (pichat-test-with-clean-state
-    (should (equal '("pichat_subagent_ask" "pichat_subagent_compare" "pichat_subagent_status"
-                     "pichat_subagent_cancel")
+    (should (equal '("pichat_subagent_ask" "pichat_subagent_compare" "pichat_subagent_try"
+                     "pichat_subagent_status" "pichat_subagent_cancel")
                    (pichat-subagent-tools-register)))
     (let ((entries (seq-filter (lambda (entry) (equal "Questions" (plist-get entry :group)))
                                (pichat-tools-catalogue))))
       (should (equal '(("pichat_subagent_ask" . t) ("pichat_subagent_cancel" . t)
-                       ("pichat_subagent_compare" . t) ("pichat_subagent_status"))
+                       ("pichat_subagent_compare" . t) ("pichat_subagent_status")
+                       ("pichat_subagent_try" . t))
                      (mapcar (lambda (entry) (cons (plist-get entry :name)
                                                    (plist-get entry :mutating)))
                              entries))))
@@ -1489,6 +1490,378 @@ The log is (REPLIES CANCELS IDS), as from `pichat-test-subagent-wait'."
           (should-not (directory-files workspaces nil directory-files-no-dot-files-regexp))
           (should (equal '("default") (pichat-test-changes-jj-workspaces root))))))))
 
+;;; Trying changes
+
+(defun pichat-test-subagent-preset-name (store id)
+  "Return the name of the preset job run ID in STORE uses."
+  (plist-get (plist-get (plist-get (plist-get (pichat-job-record store 'runs id) :spec)
+                                   :configuration)
+                        :preset)
+             :name))
+
+(defun pichat-test-subagent-records (workspaces)
+  "Return the workspace record files under WORKSPACES."
+  (directory-files workspaces nil "\\.eld\\'"))
+
+(ert-deftest pichat-subagent-try-runs-each-task-in-a-workspace-of-its-own ()
+  (pichat-test-with-job-executor ()
+    (pichat-test-with-vcs-environment
+      (pichat-test-subagent-comparing
+        (let* ((root (pichat-test-changes-jj-try (expand-file-name "repo/" project-dir)))
+               (default-directory root)
+               (change (pichat-test-subagent-change-id root))
+               (prompts nil)
+               (typed (list "A minimal fix" "A refactor" "")))
+          (cl-letf (((symbol-function 'read-string)
+                     (lambda (prompt &rest _) (push prompt prompts) (pop typed))))
+            (call-interactively #'pichat-subagent-try))
+          (let* ((commit (string-trim (pichat-test-jj root "log" "--no-graph" "--ignore-working-copy"
+                                                      "-r" "@" "-T" "commit_id")))
+                 (short (substring commit 0 12))
+                 (ids (reverse pichat-subagent--tried))
+                 (directories (mapcar (lambda (id) (pichat-test-subagent-run-directory store id))
+                                      ids)))
+            ;; One prompt per task, naming where the tries start.
+            (should (string-match-p
+                     (format "\\`Try in workspaces of the jj working change [a-z]+ (commit %s); task 1: \\'"
+                             short)
+                     (nth 2 prompts)))
+            (should (equal '("Task 3 (RET to start): " "Task 2 (RET to start): ")
+                           (seq-take prompts 2)))
+            ;; Two runs with the editing preset, each in its own workspace.
+            (should (equal '("Try · A minimal fix" "Try · A refactor")
+                           (mapcar (lambda (id) (plist-get (pichat-job-record store 'runs id) :label))
+                                   ids)))
+            (should (equal '("coding" "coding")
+                           (mapcar (lambda (id) (pichat-test-subagent-preset-name store id)) ids)))
+            (should (= 2 (length (seq-uniq directories))))
+            (dolist (directory directories)
+              (should (file-in-directory-p directory workspaces))
+              (should (equal (pichat-test-changes-lines 8 '(2 . "2 user"))
+                             (pichat-test-changes-read directory "a.txt"))))
+            (dolist (id ids)
+              (let ((instructions (pichat-test-subagent-instructions store id))
+                    (workspace (pichat-subagent-run-workspace id)))
+                (should (plist-get workspace :base))
+                (should (equal id (plist-get workspace :run)))
+                (should (string-match-p
+                         (format "separate jj workspace with the files of the user's working change (commit %s), not the user's checkout"
+                                 short)
+                         instructions))
+                (should (string-match-p "do not run jj or git commands that commit" instructions))))
+            ;; Each workspace has a record beside it, for after a restart.
+            (should (= 2 (length (pichat-test-subagent-records workspaces))))
+            (should (string-match-p
+                     (format "\\`Trying 2 changes in jj workspaces at commit %s: .*, .*; your checkout stays as it is\\'"
+                             short)
+                     (car messages)))
+            ;; The checkout keeps its files and change, with no child.
+            (should (equal change (pichat-test-subagent-change-id root)))
+            (should (equal "" (pichat-test-changes-children root)))
+            (should (equal (pichat-test-changes-lines 8 '(2 . "2 user"))
+                           (pichat-test-changes-read root "a.txt")))))))))
+
+(ert-deftest pichat-subagent-try-never-edits-the-checkout ()
+  (pichat-test-with-job-executor ()
+    (pichat-test-with-vcs-environment
+      (pichat-test-subagent-comparing
+        ;; Git: nothing starts, no workspace.
+        (let* ((git (pichat-test-changes-git (expand-file-name "git/" project-dir)))
+               (default-directory git))
+          (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (ert-fail "Prompted"))))
+            (pichat-test-changes-error (lambda () (call-interactively #'pichat-subagent-try))
+                                       "is a Git repository; trying changes needs jj")))
+        (let* ((root (pichat-test-changes-jj-try (expand-file-name "repo/" project-dir)))
+               (context (pichat-subagent-try-context root))
+               (add (symbol-function 'pichat-changes-workspace-add))
+               (calls 0))
+          ;; A try without a workspace of its own is a bug, not a fallback.
+          (should-error (pichat-subagent-submit "Fix" context "pichat-fake/pichat-fake"))
+          (pichat-test-changes-error
+           (lambda () (pichat-subagent-submit-all '("A" "B") context "pichat-fake/pichat-fake"))
+           "pichat-subagent-try-all")
+          (pichat-test-changes-error
+           (lambda () (pichat-subagent-try-all '("A") (list :directory root) "pichat-fake/pichat-fake"))
+           "pichat-subagent-try-context")
+          ;; The second workspace cannot be made: the first goes, nothing
+          ;; queues.
+          (cl-letf (((symbol-function 'pichat-changes-workspace-add)
+                     (lambda (&rest arguments)
+                       (if (= 2 (cl-incf calls)) (user-error "jj workspace add failed: disk full")
+                         (apply add arguments)))))
+            (pichat-test-changes-error
+             (lambda () (pichat-subagent-try '("A" "B") context))
+             "disk full"))
+          (should (= 0 (length (pichat-job-records store 'runs))))
+          (should-not (directory-files workspaces nil directory-files-no-dot-files-regexp))
+          (should (equal '("default") (pichat-test-changes-jj-workspaces root)))
+          (should-not (pichat-test-changes-pichat-commits root))
+          (dolist (tasks '(() ("A" " ") ("A" "B" "C" "D" "E")))
+            (should-error (pichat-subagent-try tasks context) :type 'user-error)))))))
+
+(ert-deftest pichat-subagent-try-keeps-changed-and-uncertain-work-across-a-restart ()
+  (pichat-test-with-job-executor ()
+    (pichat-test-with-vcs-environment
+      (pichat-test-subagent-comparing
+        (let* ((root (pichat-test-changes-jj-try (expand-file-name "repo/" project-dir)))
+               (ids (pichat-subagent-try-all '("Fix" "Nothing" "Slow")
+                                             (pichat-subagent-try-context root)
+                                             "pichat-fake/pichat-fake"))
+               (directory (lambda (n) (pichat-test-subagent-run-directory store (nth n ids)))))
+          ;; The first changes a.txt and finishes: kept, with how to take it.
+          (pichat-test-write-file (funcall directory 0) "a.txt"
+                                  (pichat-test-changes-lines 8 '(2 . "2 user") '(7 . "7 fix")))
+          (pichat-test-subagent-end executor (nth 0 ids) "Changed line 7")
+          (should (equal (format "Workspace %s kept: %s (a.txt changed); M-x pichat-subagent-take-changes takes its changes"
+                                 (plist-get (pichat-subagent-run-workspace (nth 0 ids)) :name)
+                                 (abbreviate-file-name (funcall directory 0)))
+                         (seq-find (lambda (text) (string-prefix-p "Workspace " text)) messages)))
+          ;; The second is cancelled before it starts: nothing to keep.
+          (pichat-job-executor-cancel executor (nth 1 ids))
+          (should-not (file-exists-p (funcall directory 1)))
+          ;; The third may still be working: kept.
+          (pichat-test-subagent-uncertain executor (nth 2 ids))
+          (should (file-directory-p (funcall directory 2)))
+          (should (equal "Tries ended, 1 of 3 completed; M-x pichat-subagent-workspace-diff shows the changes of each, M-x pichat-subagent-take-changes takes them"
+                         (car messages)))
+          (should (= 2 (length (pichat-test-subagent-records workspaces))))
+          ;; After a restart the records find both through their job runs.
+          (let ((pichat-subagent--workspaces (make-hash-table :test #'equal))
+                (pichat-subagent--tried nil))
+            (should (equal "a.txt changed" (plist-get (pichat-subagent-run-workspace (nth 0 ids))
+                                                      :kept)))
+            (should (equal "Try · Fix" (plist-get (pichat-subagent-run-workspace (nth 0 ids))
+                                                  :label)))
+            (should (equal "its job run may still be working"
+                           (plist-get (pichat-subagent-run-workspace (nth 2 ids)) :kept)))
+            (should-not (pichat-subagent-run-workspace (nth 1 ids)))
+            (should (equal (sort (list (nth 0 ids) (nth 2 ids)) #'string<)
+                           (sort (mapcar (lambda (workspace) (plist-get workspace :run))
+                                         (pichat-subagent-workspaces))
+                                 #'string<)))
+            ;; Outside Jobs, a command offers the runs with a workspace.
+            (let (offered)
+              (cl-letf (((symbol-function 'pichat-jobs-read-run)
+                         (lambda (_prompt predicate)
+                           (setq offered (seq-filter
+                                          (lambda (id) (funcall predicate
+                                                                (pichat-job-record store 'runs id)))
+                                          ids))
+                           (nth 0 ids))))
+                (should (equal (nth 0 ids) (call-interactively
+                                            (lambda (id) (interactive
+                                                     (list (pichat-subagent-read-workspace-run "Run: " t)))
+                                              id)))))
+              (should (equal (list (nth 0 ids) (nth 2 ids)) offered)))
+            ;; Its changes in diff-mode, its files in Dired.
+            (save-window-excursion
+              (pichat-subagent-workspace-diff (nth 0 ids))
+              (should (derived-mode-p 'diff-mode))
+              (should (equal (funcall directory 0) default-directory))
+              (should (string-match-p "^\\+7 fix$" (buffer-string)))
+              (should-not (string-match-p "2 user" (buffer-string)))
+              (pichat-subagent-visit-workspace (nth 0 ids))
+              (should (derived-mode-p 'dired-mode))
+              (should (equal (funcall directory 0) default-directory)))
+            ;; Nothing is taken or removed from a run that may be working.
+            (pichat-test-changes-error (lambda () (pichat-subagent-take-changes (nth 2 ids) nil t))
+                                       "may still be working")
+            (pichat-test-changes-error (lambda () (pichat-subagent-remove-workspace (nth 2 ids) t))
+                                       "may still be working")
+            (pichat-test-changes-error (lambda () (pichat-subagent-take-changes (nth 1 ids) nil t))
+                                       "has no workspace left")))))))
+
+(ert-deftest pichat-subagent-take-changes-shows-them-first-and-keeps-the-users-edits ()
+  (pichat-test-with-job-executor ()
+    (pichat-test-with-vcs-environment
+      (pichat-test-subagent-comparing
+        (let* ((root (pichat-test-changes-jj-try (expand-file-name "repo/" project-dir)))
+               (change (pichat-test-subagent-change-id root))
+               (ids (pichat-subagent-try-all '("Fix" "Refactor") (pichat-subagent-try-context root)
+                                             "pichat-fake/pichat-fake"))
+               (directory (lambda (n) (pichat-test-subagent-run-directory store (nth n ids))))
+               (asked nil))
+          (pichat-test-write-file (funcall directory 0) "a.txt"
+                                  (pichat-test-changes-lines 8 '(2 . "2 user") '(7 . "7 fix")))
+          (pichat-test-write-file (funcall directory 1) "a.txt"
+                                  (pichat-test-changes-lines 8 '(1 . "1 refactor") '(2 . "2 user")))
+          (pichat-test-write-file (funcall directory 1) "b.txt" "new\n")
+          (dolist (id ids) (pichat-test-subagent-end executor id "Done"))
+          ;; The user keeps editing line 1 meanwhile.
+          (pichat-test-write-file root "a.txt" (pichat-test-changes-lines 8 '(1 . "1 user")
+                                                                          '(2 . "2 user")))
+          (save-window-excursion
+            ;; Declined: the diff was shown, nothing changes.
+            (cl-letf (((symbol-function 'y-or-n-p)
+                       (lambda (prompt)
+                         (push (cons prompt (with-current-buffer (window-buffer (selected-window))
+                                              (list (buffer-name) major-mode (buffer-string))))
+                               asked)
+                         nil)))
+              (pichat-test-changes-error (lambda () (pichat-subagent-take-changes (nth 0 ids)))
+                                         "Nothing taken"))
+            (let ((shown (cdar asked)))
+              (should (equal "*PiChat Take: Try · Fix*" (nth 0 shown)))
+              (should (eq 'diff-mode (nth 1 shown)))
+              (should (string-match-p "^\\+7 fix$" (nth 2 shown))))
+            (should (equal (format "Take a.txt into change %s; your files changed since the try started: a.txt? "
+                                   (substring change 0 8))
+                           (caar asked)))
+            (should (equal "" (pichat-test-changes-children root)))
+            (should (equal (pichat-test-changes-lines 8 '(1 . "1 user") '(2 . "2 user"))
+                           (pichat-test-changes-read root "a.txt")))
+            ;; Accepted: line 7 merges with the user's line 1, and the
+            ;; buffer visiting it shows that.
+            (let ((visiting (find-file-noselect (expand-file-name "a.txt" root))))
+              (unwind-protect
+                  (progn
+                    (cl-letf (((symbol-function 'y-or-n-p) (lambda (_prompt) t)))
+                      (should-not (pichat-subagent-take-changes (nth 0 ids))))
+                    (should (equal (pichat-test-changes-lines 8 '(1 . "1 user") '(2 . "2 user")
+                                                              '(7 . "7 fix"))
+                                   (with-current-buffer visiting (buffer-string)))))
+                (kill-buffer visiting)))
+            (should (equal (pichat-test-changes-lines 8 '(1 . "1 user") '(2 . "2 user") '(7 . "7 fix"))
+                           (pichat-test-changes-read root "a.txt")))
+            (should (string-match-p "\\`Took a.txt into change [a-z]\\{8\\}; workspace pichat-[0-9a-f]\\{8\\} keeps them\\'"
+                                    (car messages)))
+            (should (equal '("a.txt") (plist-get (pichat-subagent-run-workspace (nth 0 ids)) :taken)))
+            ;; The other try's line 1 conflicts: the prompt says so first;
+            ;; with C-u only b.txt is taken, without conflict.
+            (setq asked nil)
+            (cl-letf (((symbol-function 'y-or-n-p) (lambda (prompt) (push prompt asked) nil)))
+              (pichat-test-changes-error (lambda () (pichat-subagent-take-changes (nth 1 ids)))
+                                         "Nothing taken"))
+            (should (string-match-p "; conflicts in a.txt;" (car asked)))
+            (cl-letf (((symbol-function 'completing-read-multiple)
+                       (lambda (prompt files &rest _)
+                         (should (equal "Files to take (2 changed): " prompt))
+                         (should (equal '("a.txt" "b.txt") files))
+                         '("b.txt")))
+                      ((symbol-function 'pichat-jobs-read-run) (lambda (&rest _) (nth 1 ids)))
+                      ((symbol-function 'y-or-n-p) (lambda (_prompt) t)))
+              (let ((current-prefix-arg '(4)))
+                (call-interactively #'pichat-subagent-take-changes)))
+            (should (equal "new\n" (pichat-test-changes-read root "b.txt")))
+            (should (equal (pichat-test-changes-lines 8 '(1 . "1 user") '(2 . "2 user") '(7 . "7 fix"))
+                           (pichat-test-changes-read root "a.txt"))))
+          ;; Still the user's change, with no leftover trial; both tries
+          ;; stay available for inspection.
+          (should (equal change (pichat-test-subagent-change-id root)))
+          (should (equal "" (pichat-test-changes-children root)))
+          (dolist (n '(0 1)) (should (file-directory-p (funcall directory n))))
+          ;; Removing the try whose changes were taken asks y-or-n-p.
+          (let (prompt)
+            (cl-letf (((symbol-function 'y-or-n-p) (lambda (text) (setq prompt text) t))
+                      ((symbol-function 'yes-or-no-p) (lambda (_) (ert-fail "Asked yes or no"))))
+              (pichat-subagent-remove-workspace (nth 0 ids)))
+            (should (string-match-p "(you took its changes to a.txt)\\? \\'" prompt)))
+          (should-not (file-exists-p (funcall directory 0)))
+          ;; Edits not taken need yes; declining keeps them.
+          (let (prompt)
+            (cl-letf (((symbol-function 'yes-or-no-p) (lambda (text) (setq prompt text) nil)))
+              (pichat-test-changes-error (lambda () (pichat-subagent-remove-workspace (nth 1 ids)))
+                                         "Nothing removed"))
+            (should (string-match-p "abandon its changes to a.txt, which you have not taken\\? \\'"
+                                    prompt)))
+          (should (file-directory-p (funcall directory 1)))
+          (cl-letf (((symbol-function 'yes-or-no-p) #'always))
+            (pichat-subagent-remove-workspace (nth 1 ids)))
+          (should-not (file-exists-p (funcall directory 1)))
+          (should-not (directory-files workspaces nil directory-files-no-dot-files-regexp))
+          (should (equal '("default") (pichat-test-changes-jj-workspaces root)))
+          (should-not (pichat-test-changes-pichat-commits root))
+          (should (equal "new\n" (pichat-test-changes-read root "b.txt"))))))))
+
+(ert-deftest pichat-subagent-removes-a-workspace-whose-directory-is-gone ()
+  (pichat-test-with-job-executor ()
+    (pichat-test-with-vcs-environment
+      (pichat-test-subagent-comparing
+        (let* ((root (pichat-test-changes-jj-try (expand-file-name "repo/" project-dir)))
+               (id (car (pichat-subagent-try-all '("Fix") (pichat-subagent-try-context root)
+                                                 "pichat-fake/pichat-fake")))
+               (directory (pichat-test-subagent-run-directory store id)))
+          (pichat-test-write-file directory "a.txt" "changed\n")
+          (pichat-test-subagent-end executor id "Done")
+          (delete-directory directory t)
+          (pichat-subagent-remove-workspace id t)
+          (should (equal '("default") (pichat-test-changes-jj-workspaces root)))
+          (should-not (pichat-test-changes-pichat-commits root))
+          (should-not (pichat-test-subagent-records workspaces)))))))
+
+(ert-deftest pichat-subagent-chat-tries-in-workspaces-and-waits-for-all ()
+  (pichat-test-subagent-with-chat
+    (pichat-test-with-vcs-environment
+      (pichat-test-with-temp-dir workspaces
+        (let* ((pichat-subagent-workspace-directory workspaces)
+               (pichat-subagent--workspaces (make-hash-table :test #'equal))
+               (pichat-subagent--comparisons nil)
+               (pichat-subagent--tried nil)
+               (root (pichat-test-changes-jj-try project-dir))
+               (commit (string-trim (pichat-test-jj root "log" "--no-graph" "-r" "@" "-T" "commit_id"))))
+          (should (equal "Change files in 2 separate jj workspaces with preset coding and the chat's model, waiting for them: “Minimal fix” · “Refactor”"
+                         (pichat-tools-approval-summary
+                          (gethash "pichat_subagent_try" pichat-tools-registry)
+                          '(:tasks ("Minimal fix" "Refactor")) session)))
+          (let* ((log (list nil 0 nil))
+                 (result (pichat-tools-call
+                          (gethash "pichat_subagent_try" pichat-tools-registry)
+                          '(:tasks ("Minimal fix" "Refactor")) session
+                          (cons (lambda (json)
+                                  (push (pichat-test-subagent--decode-reply json) (nth 0 log))
+                                  t)
+                                (lambda () (cl-incf (nth 1 log))))))
+                 (ids (reverse pichat-subagent--tried))
+                 (directories (mapcar (lambda (id) (pichat-test-subagent-run-directory store id))
+                                      ids)))
+            (should (plist-get result :deferred))
+            (should (equal '("[Waiting for the answer: Try · Minimal fix · queued]"
+                             "[Waiting for the answer: Try · Refactor · queued]")
+                           (pichat-test-subagent-waiting-lines buffer)))
+            (dolist (directory directories) (should (file-in-directory-p directory workspaces)))
+            (should (string-match-p "An agent in another chat asked for this change"
+                                    (pichat-test-subagent-instructions store (car ids))))
+            (pichat-test-write-file (nth 0 directories) "a.txt" "fixed\n")
+            (pichat-test-subagent-end executor (nth 0 ids) "Fixed a.txt; checks pass")
+            (pichat-test-subagent-end executor (nth 1 ids) "Nothing to refactor")
+            (should (= 1 (length (nth 0 log))))
+            (let* ((result (cdar (nth 0 log)))
+                   (answers (plist-get result :answers)))
+              (should (equal (format "each try works in a jj workspace of its own with the files of commit %s"
+                                     (substring commit 0 12))
+                             (plist-get result :isolation)))
+              (should (equal directories (mapcar (lambda (answer) (plist-get answer :workspace))
+                                                 answers)))
+              (should (equal '("kept: a.txt changed" "removed")
+                             (mapcar (lambda (answer) (plist-get answer :workspace_state)) answers)))
+              (should (equal "Fixed a.txt; checks pass" (plist-get (nth 0 answers) :answer)))
+              (should (string-prefix-p "the jj working change " (plist-get (nth 0 answers) :shared)))
+              (should (string-match-p "Do not copy the changes into the user's checkout"
+                                      (plist-get result :message))))
+            ;; The user's checkout is untouched.
+            (should (equal (pichat-test-changes-lines 8 '(2 . "2 user"))
+                           (pichat-test-changes-read root "a.txt")))
+            (should-not (pichat-test-subagent-notices buffer))))
+        ;; Bad tasks start nothing.
+        (dolist (case '(((:tasks ()) . "Pass tasks as 1 to 4")
+                        ((:tasks ("A" "B" "C" "D" "E")) . "Pass tasks as 1 to 4")
+                        ((:tasks ("A" " ")) . "Pass tasks as 1 to 4")))
+          (pichat-test-subagent-tool-error "pichat_subagent_try" (car case) session (cdr case)))))))
+
+(ert-deftest pichat-subagent-chat-try-in-git-starts-nothing ()
+  (pichat-test-subagent-with-chat
+    (pichat-test-with-vcs-environment
+      (pichat-test-changes-git project-dir)
+      (let ((result (pichat-tools-call
+                     (gethash "pichat_subagent_try" pichat-tools-registry)
+                     '(:tasks ("Fix")) session
+                     (cons (lambda (_json) (ert-fail "A refused try answered")) #'ignore))))
+        (should (plist-get result :is-error))
+        (should (string-match-p "is a Git repository; trying changes needs jj"
+                                (plist-get result :value))))
+      (should (= 0 (length (pichat-job-records store 'runs))))
+      (should-not (pichat-test-subagent-waiting-lines buffer)))))
+
 (defmacro pichat-test-subagent-with-bridge-chat (job-turns chat-turns &rest body)
   "Run BODY with a real bridge CHAT, its BUFFER and a job executor.
 JOB-TURNS script the question's job run and CHAT-TURNS the chat, whose
@@ -1860,7 +2233,47 @@ without approval prompts."
             (should (equal "completed" (plist-get (pichat-job-record store 'runs id) :result)))))
         (should-not (pichat-test-subagent-waiting-lines buffer))
         (should-not (pichat-test-subagent-notices buffer))
-        (pichat-test-assert-provider-script-consumed chat-status)))))
+        (pichat-test-assert-provider-script-consumed chat-status))))
+  (ert-deftest pichat-integration-subagent-tries-change-only-their-workspaces ()
+    ;; Two tries run with the editing preset while the user edits the
+    ;; checkout; each writes in its own workspace, and taking one keeps
+    ;; the user's edit and leaves the other try for inspection.
+    (let ((pump (symbol-function 'pichat-job-executor-pump)))
+      (pichat-test-with-job-executor
+          (:script '(:turns [(:toolCall (:name "write" :arguments (:path "fix.txt" :content "FIXED\n"))
+                              :expectDeclaredTools ["bash" "edit" "find" "grep" "ls" "read" "write"]
+                              :expectContextIncludes ["separate jj workspace" "not the user's checkout"])
+                             (:text "TRY_DONE: wrote fix.txt")]))
+        (pichat-test-with-vcs-environment
+          (pichat-test-subagent-comparing
+            (cl-letf* (((symbol-function 'pichat-job-executor-pump) pump)
+                       (root (pichat-test-changes-jj-try (expand-file-name "repo/" project-dir))))
+              (let* ((pichat-jobs-max-concurrency 2)
+                     (change (pichat-test-subagent-change-id root))
+                     (ids (pichat-subagent-try-all '("Minimal fix" "Refactor")
+                                                   (pichat-subagent-try-context root)
+                                                   "pichat-fake/pichat-fake"))
+                     (directories (mapcar (lambda (id) (pichat-test-subagent-run-directory store id))
+                                          ids))
+                     (edited (pichat-test-changes-lines 8 '(1 . "1 user") '(2 . "2 user"))))
+                (pichat-test-write-file root "a.txt" edited)
+                (dolist (id ids) (pichat-test-job-wait store id "finished"))
+                (dolist (id ids)
+                  (should (equal "completed" (plist-get (pichat-job-record store 'runs id) :result)))
+                  (should (equal "fix.txt changed" (plist-get (pichat-subagent-run-workspace id) :kept))))
+                (dolist (directory directories)
+                  (should (equal "FIXED\n" (pichat-test-changes-read directory "fix.txt"))))
+                (should-not (file-exists-p (expand-file-name "fix.txt" root)))
+                (should (string-match-p "TRY_DONE" (pichat-jobs-run-answer (car ids))))
+                (pichat-subagent-take-changes (car ids) nil t)
+                (should (equal "FIXED\n" (pichat-test-changes-read root "fix.txt")))
+                (should (equal edited (pichat-test-changes-read root "a.txt")))
+                (should (equal change (pichat-test-subagent-change-id root)))
+                (should (file-directory-p (nth 1 directories)))
+                (dolist (id ids) (pichat-subagent-remove-workspace id t))
+                (should (equal '("default") (pichat-test-changes-jj-workspaces root)))
+                (should-not (directory-files workspaces nil directory-files-no-dot-files-regexp))
+                (should (equal "FIXED\n" (pichat-test-changes-read root "fix.txt")))))))))))
 
 (provide 'pichat-test-subagent)
 ;;; pichat-test-subagent.el ends here

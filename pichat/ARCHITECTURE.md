@@ -251,14 +251,19 @@ only; the ones meant for other packages are listed in
   function and timer there too, in memory, until it answers, hands over
   to the notice, or the chat stops waiting; the questions of one
   comparison share that wait. A comparison queues one inline run per
-  question and leaves scheduling to Jobs' run limit. The jj workspaces
-  added for compared questions are remembered by run in memory and
-  removed only after their run finished, when they still hold exactly
-  the recorded files. `pichat-subagent-tools.el` registers the Questions
-  tools and loads the module on first call. `pichat-changes.el`
-  captures a jj or Git repository's changes, and adds and removes jj
-  workspaces for them, with bounded, synchronous commands that read only
-  their own output; it depends on no other PiChat module.
+  question and leaves scheduling to Jobs' run limit; tries do the same
+  with an editing preset. The jj workspaces added for compared questions
+  and tries are remembered by run in memory and in a record file beside
+  each workspace, the only state that outlives a restart; they are
+  removed automatically only after their run finished, when they still
+  hold exactly the recorded files, and otherwise only by an explicit
+  command. A try never runs without a workspace of its own.
+  `pichat-subagent-tools.el` registers the Questions tools and loads the
+  module on first call. `pichat-changes.el` captures a jj or Git
+  repository's changes, adds and removes jj workspaces for them, and
+  takes a workspace's edits into the checkout, with bounded, synchronous
+  commands that read only their own output; it depends on no other
+  PiChat module.
 - **Optional integrations** (`pichat-evil.el`, `pichat-consult.el`,
   `pichat-artifacts-embark.el`) load only with their dependency and change
   nothing until enabled: `pichat-evil-setup`,

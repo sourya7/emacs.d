@@ -195,14 +195,16 @@ The **Chats** group is read-only and never changes a chat or runtime.
 The **Questions** group lets a chat's agent hand off research to a
 background job run and keep working with you, as `M-x pichat-subagent-ask`
 does for you (see [Asking about code](./jobs.md#asking-about-code)), or get
-a second opinion within its current answer, or compare independent
-answers. Select it in the chat's Tools, then ask, for example, “In the
-background, find how we handle undo in this project.”
+a second opinion within its current answer, compare independent
+answers, or try changes in separate jj workspaces. Select it in the
+chat's Tools, then ask, for example, “In the background, find how we
+handle undo in this project.”
 
 | Tool                      | Does                                      |
 |---------------------------|-------------------------------------------|
 | `pichat_subagent_ask`     | ask a question in a job run, or wait      |
 | `pichat_subagent_compare` | ask several at once and wait for all      |
+| `pichat_subagent_try`     | try changes in workspaces, wait for all   |
 | `pichat_subagent_status`  | a question's state and answer             |
 | `pichat_subagent_cancel`  | cancel a question that has not finished   |
 
@@ -249,8 +251,21 @@ background, find how we handle undo in this project.”
   Aborting the agent's run cancels those that have not ended, and those
   that ended get notices. After `pichat-subagent-wait-seconds` the rest
   go on in the background with the usual notices.
-- Asking, comparing and cancelling ask approval. Each question counts
-  toward `pichat-jobs-max-notified-runs`. A job run cannot ask.
+- `pichat_subagent_try` tries one to four tasks that change files at
+  once, each in a jj workspace of its own with
+  `pichat-subagent-try-preset`, and waits for all of them, for example
+  “Try a minimal fix and a refactor in parallel.” It works as
+  `M-x pichat-subagent-try` does (see
+  [Trying changes](./jobs.md#trying-changes)): your checkout is never
+  edited, and in Git nothing starts. The result lists each try's answer,
+  `workspace` and `workspace_state`, which names the files it changed.
+  The agent is told not to apply the changes itself: you review and
+  take them with `M-x pichat-subagent-workspace-diff` and
+  `M-x pichat-subagent-take-changes`. Waiting, cancelling and aborting
+  work as for `pichat_subagent_compare`.
+- Asking, comparing, trying and cancelling ask approval, each tool for
+  itself: allowing questions never allows tries. Each question or try
+  counts toward `pichat-jobs-max-notified-runs`. A job run cannot ask.
 - When the run ends, the echo area says so and the chat shows one notice,
   `[PiChat] Answer ready: Ask · QUESTION · Open answer`. `RET` on
   **Open answer** opens the report in Jobs, as does

@@ -165,12 +165,16 @@ design.
   needs inspection or was deleted, stays, and the echo area names it and
   its directory, as in `Workspace pichat-1a2b3c4d kept: DIR (REASON)`.
   Workspaces of questions unfinished when Emacs exits stay as well;
-  `jj workspace list` shows them all.
-- To remove a kept workspace, first take any of its work you want. Then,
-  in your checkout, run `jj abandon NAME@` to drop its commit, described
-  `PiChat review workspace`, and `jj workspace forget NAME`; delete its
-  directory last. `jj workspace forget` alone would leave that commit in
-  `jj log`.
+  `jj workspace list` shows them all, and the run's report in Jobs names
+  its workspace.
+- `M-x pichat-subagent-remove-workspace` removes a kept workspace, for
+  the run at point in Jobs, else one you choose, also after a restart.
+  It first names any edits in it and then needs `yes`. A run that has not
+  finished, or may still be working, keeps its workspace. Without the
+  command, run `jj abandon NAME@` in your checkout to drop its commit,
+  described `PiChat review workspace`, then `jj workspace forget NAME`,
+  and delete its directory last. `jj workspace forget` alone would leave
+  that commit in `jj log`.
 - **Repeat**, **Continue work** and **Continue in chat** of a compared
   run whose workspace is gone are refused: the run's instructions name
   that workspace and its commit. Run `pichat-subagent-compare` again
@@ -178,6 +182,59 @@ design.
 
 A chat's agent compares the same way with `pichat_subagent_compare`; see
 [Questions tools](./emacs-tools.md#questions-tools).
+
+### Trying changes
+
+`M-x pichat-subagent-try` has agents change files for you, such as a
+minimal fix and a refactor side by side, each in a jj workspace of its
+own, while you keep editing your checkout.
+
+- Type one task per prompt, up to four. After the first, `RET` alone
+  starts them. The first prompt names your working change, as in
+  `Try in workspaces of the jj working change kxqzlmnp (commit 3f2a…);
+  task 1:`. With an active region, each try also gets the selected text.
+- Each task runs in a job run of its own, **Try · TASK** in Runs, with
+  the tools and model of `pichat-subagent-try-preset`, which may edit
+  files and run commands. It works in a new jj workspace under
+  `pichat-subagent-workspace-directory` with the files of your working
+  change as saved when you start: save first to include unsaved edits.
+  Your checkout and working change are never edited, and in Git nothing
+  starts.
+- A workspace keeps a try's files apart from yours, not its permissions:
+  a try that runs commands can reach every file you can. Its instructions
+  tell it to edit only its workspace and to leave jj alone.
+- The echo area names the workspaces, says when each try ends, and keeps
+  a try's workspace when it changed files, as in `Workspace
+  pichat-1a2b3c4d kept: DIR (fix.el changed)`. A try that changed
+  nothing has its workspace removed. A try that may still be working
+  keeps it as well.
+
+Look at a try with ordinary Emacs commands. Each command acts on the run
+at point in Jobs or its report, else asks which run, among those whose
+workspace is left, also after a restart.
+
+- `M-x pichat-subagent-visit-workspace` opens the workspace in Dired,
+  where file, project and version control commands work on its files.
+- `M-x pichat-subagent-workspace-diff` shows the try's changes in
+  `diff-mode`, against the files it started with. Its directory is the
+  workspace, so diff commands visit the try's files. Its report in Jobs
+  has the try's own summary.
+- `M-x pichat-subagent-take-changes` brings a finished try's changes
+  into your working change. First it shows them in `diff-mode` as jj
+  merges them with your working change, and the prompt names the files
+  that would hold conflicts and those you changed since the try started.
+  On `y`, jj squashes them into your working change, which keeps its
+  description; your own edits stay, and conflicts appear in the files as
+  jj conflict markers. Buffers visiting those files are reverted unless
+  they have unsaved edits. With `C-u`, choose files. The workspace keeps its
+  changes, so the other tries stay available to compare.
+- `M-x pichat-subagent-remove-workspace` removes a try's workspace when
+  you are done. It names changes you have not taken and needs `yes` for
+  those; `jj op log` still lists the abandoned commits. Nothing is
+  removed, taken, landed or pushed otherwise.
+
+A chat's agent tries changes the same way with `pichat_subagent_try`;
+see [Questions tools](./emacs-tools.md#questions-tools).
 
 To keep a run that you started once, use **Save as job…** in its report.
 Give the job a run input prompt (`u`) if each run should ask for new input.

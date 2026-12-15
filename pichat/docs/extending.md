@@ -72,8 +72,12 @@ PiChat's display defaults. For example, to show reports in the selected window:
 - `pichat-preview`: runtime manager and branch previews, rendered response
   views, run transcript previews and artifact previews.
 - `pichat-details`: Session History, entry and tool details, job response
-  source, job composer details, the job import inspector, and the diff a
-  question shared (`pichat-subagent-view-diff`).
+  source, job composer details, the job import inspector, the diff a
+  question shared (`pichat-subagent-view-diff`), and a try's changes and
+  what taking them would bring (`pichat-subagent-workspace-diff`,
+  `pichat-subagent-take-changes`).
+- `pichat-workspace`: the Dired buffer of a question's or try's jj
+  workspace (`pichat-subagent-visit-workspace`).
 - `pichat-compose`: compose editors, job composer buffers, job instruction
   editors and artifact editing buffers.
 - `pichat-result`: artifact result views and Markdown transcript exports.
@@ -349,7 +353,24 @@ Questions (see [Asking about code](./jobs.md#asking-about-code)):
 - `pichat-changes-workspace-add`: a jj workspace with the files of a
   capture's recorded commit, which does not touch the user's change;
   `pichat-changes-workspace-changed` says whether it still holds only
-  them, and `pichat-changes-workspace-remove` removes it then.
+  them, and `pichat-changes-workspace-remove` removes it then, or always
+  when forced.
+- `pichat-subagent-try-all`: try tasks that change files, each in an
+  editable jj workspace of its own made from
+  `pichat-subagent-try-context`, as `pichat-subagent-try` does, with
+  `pichat-subagent-try-preset`; `pichat-subagent-try-instructions` gives
+  their instructions and `pichat-subagent-read-tasks` reads them.
+  `pichat-subagent-delegate-try` tries them from a chat, as
+  `pichat_subagent_try` does. `pichat-subagent-workspaces` lists the
+  workspaces not yet removed, also those of earlier Emacs sessions, and
+  `pichat-subagent-read-workspace-run` reads a run that has one.
+- `pichat-changes-working-copy`: a jj repository's working change,
+  recorded, without a diff. `pichat-changes-workspace-files` and
+  `pichat-changes-workspace-diff` give an editable workspace's edits;
+  `pichat-changes-workspace-trial` merges them onto the checkout's
+  working-copy commit in a new commit, without touching any file, and
+  `pichat-changes-workspace-take` squashes that trial into it, or
+  `pichat-changes-workspace-drop-trial` abandons it.
 - `pichat-subagent-chat-requests`, `pichat-subagent-chat-request`: the
   questions a chat asked in the Pi session it shows now;
   `pichat-subagent-request-run`, `pichat-subagent-answer` and

@@ -317,5 +317,177 @@ Each is a line: change ID, divergence and working copies."
          "already exists")
         (should (equal '("default") (pichat-test-changes-jj-workspaces root)))))))
 
+;;; Trying changes in a workspace
+
+(defun pichat-test-changes-lines (count &rest replacements)
+  "Return COUNT numbered lines, with REPLACEMENTS as (N . TEXT) pairs."
+  (mapconcat (lambda (n) (concat (or (cdr (assq n replacements)) (number-to-string n)) "\n"))
+             (number-sequence 1 count) ""))
+
+(defun pichat-test-changes-jj-try (directory)
+  "Make a jj repository in DIRECTORY for trying changes; return its root.
+Its working change edits line 2 of the 8 lines of a.txt."
+  (should (executable-find "jj"))
+  (make-directory directory t)
+  (let ((root (file-name-as-directory (file-truename directory))))
+    (pichat-test-jj root "git" "init")
+    (pichat-test-write-file root "a.txt" (pichat-test-changes-lines 8))
+    (pichat-test-jj root "commit" "-m" "one")
+    (pichat-test-write-file root "a.txt" (pichat-test-changes-lines 8 '(2 . "2 user")))
+    root))
+
+(defun pichat-test-changes-pichat-commits (root)
+  "Return the visible commits PiChat made in jj repository ROOT."
+  (split-string (pichat-test-jj root "log" "--no-graph" "--ignore-working-copy" "-r"
+                                "description(substring:\"PiChat \")"
+                                "-T" "change_id ++ \"\\n\"")
+                "\n" t))
+
+(defun pichat-test-changes-children (root)
+  "Return the change IDs of the children of jj ROOT's working copy, unrecorded."
+  (pichat-test-jj root "log" "--no-graph" "--ignore-working-copy"
+                  "-r" "children(@)" "-T" "change_id"))
+
+(ert-deftest pichat-changes-working-copy-needs-jj-and-no-diff ()
+  (pichat-test-with-temp-dir directory
+    (pichat-test-with-vcs-environment
+      (let* ((root (pichat-test-changes-jj-try (expand-file-name "repo/" directory))))
+        ;; A clean working change is fine: a try needs a checkout, not a diff.
+        (pichat-test-jj root "new")
+        (let ((copy (pichat-changes-working-copy root)))
+          (should (eq 'jj (plist-get copy :vcs)))
+          (should (equal root (plist-get copy :root)))
+          (should (equal (string-trim (pichat-test-jj root "log" "--no-graph" "--ignore-working-copy"
+                                                      "-r" "@" "-T" "commit_id"))
+                         (plist-get copy :commit)))
+          (should (string-prefix-p "the jj working change " (plist-get copy :description)))
+          (should-not (plist-member copy :diff)))
+        (let ((git (pichat-test-changes-git (expand-file-name "git/" directory))))
+          (pichat-test-changes-error (lambda () (pichat-changes-working-copy git))
+                                     "is a Git repository; trying changes needs jj"))
+        (pichat-test-changes-error (lambda () (pichat-changes-working-copy directory))
+                                   "in no jj or Git repository")))))
+
+(ert-deftest pichat-changes-editable-workspace-collects-edits-in-a-change-of-its-own ()
+  (pichat-test-with-temp-dir directory
+    (pichat-test-with-vcs-environment
+      (let* ((root (pichat-test-changes-jj-try (expand-file-name "repo/" directory)))
+             (copy (pichat-changes-working-copy root))
+             (change (string-trim (pichat-test-jj root "log" "--no-graph" "--ignore-working-copy"
+                                                  "-r" "@" "-T" "change_id")))
+             (target (expand-file-name "ws/one/" directory))
+             (workspace (pichat-changes-workspace-add copy target "pichat-one" t)))
+        (should (plist-get workspace :base))
+        (should-not (equal (plist-get workspace :base) (plist-get workspace :change)))
+        (should (equal (pichat-test-changes-lines 8 '(2 . "2 user"))
+                       (pichat-test-changes-read target "a.txt")))
+        ;; The edits are the workspace's own diff, not the user's change.
+        (should-not (pichat-changes-workspace-files workspace))
+        (should-not (pichat-changes-workspace-changed workspace))
+        (pichat-test-write-file target "a.txt" (pichat-test-changes-lines 8 '(2 . "2 user")
+                                                                          '(7 . "7 try")))
+        (pichat-test-write-file target "new.txt" "new\n")
+        (should (equal '("a.txt" "new.txt") (pichat-changes-workspace-files workspace)))
+        (let ((diff (pichat-changes-workspace-diff workspace)))
+          (should (string-match-p "^\\+7 try$" diff))
+          (should-not (string-match-p "^\\+2 user$" diff)))
+        (should (equal "a.txt, new.txt changed" (pichat-changes-workspace-changed workspace)))
+        ;; The user's change gains no child and does not diverge.
+        (should (equal change (string-trim (pichat-test-jj root "log" "--no-graph" "-r" "@"
+                                                           "-T" "change_id"))))
+        (should (equal "" (pichat-test-changes-children root)))
+        ;; Removing it is refused while it holds edits, unless forced; both
+        ;; of its commits go.
+        (should (equal "a.txt, new.txt changed" (pichat-changes-workspace-remove workspace)))
+        (should (= 2 (length (pichat-test-changes-pichat-commits root))))
+        (should-not (pichat-changes-workspace-remove workspace t))
+        (should-not (file-exists-p target))
+        (should (equal '("default") (pichat-test-changes-jj-workspaces root)))
+        (should-not (pichat-test-changes-pichat-commits root))
+        (should (equal (pichat-test-changes-lines 8 '(2 . "2 user"))
+                       (pichat-test-changes-read root "a.txt")))))))
+
+(ert-deftest pichat-changes-taking-merges-the-edits-with-the-users-later-ones ()
+  (pichat-test-with-temp-dir directory
+    (pichat-test-with-vcs-environment
+      (let* ((root (pichat-test-changes-jj-try (expand-file-name "repo/" directory)))
+             (copy (pichat-changes-working-copy root))
+             (change (string-trim (pichat-test-jj root "log" "--no-graph" "--ignore-working-copy"
+                                                  "-r" "@" "-T" "change_id")))
+             (one (pichat-changes-workspace-add copy (expand-file-name "ws/one/" directory)
+                                                "pichat-one" t))
+             (two (pichat-changes-workspace-add copy (expand-file-name "ws/two/" directory)
+                                                "pichat-two" t)))
+        (pichat-test-jj root "describe" "-m" "my work")
+        ;; Two tries edit, one line 7 and a new file, the other line 1.
+        (pichat-test-write-file (plist-get one :directory) "a.txt"
+                                (pichat-test-changes-lines 8 '(2 . "2 user") '(7 . "7 one")))
+        (pichat-test-write-file (plist-get one :directory) "new.txt" "new\n")
+        (pichat-test-write-file (plist-get two :directory) "a.txt"
+                                (pichat-test-changes-lines 8 '(1 . "1 two") '(2 . "2 user")))
+        ;; Meanwhile the user edits line 1.
+        (pichat-test-write-file root "a.txt" (pichat-test-changes-lines 8 '(1 . "1 user")
+                                                                        '(2 . "2 user")))
+        ;; Trial of the first: no conflict, the changed base is named, and
+        ;; neither the checkout nor the workspace changes.
+        (let ((trial (pichat-changes-workspace-trial one)))
+          (should (equal '("a.txt" "new.txt") (plist-get trial :files)))
+          (should-not (plist-get trial :conflicts))
+          (should (equal '("a.txt") (plist-get trial :since)))
+          (should (equal (substring change 0 8) (plist-get trial :target)))
+          (should (string-match-p "^\\+7 one$" (plist-get trial :diff)))
+          (should-not (string-match-p "^[-+]1 " (plist-get trial :diff)))
+          (should (equal (pichat-test-changes-lines 8 '(1 . "1 user") '(2 . "2 user"))
+                         (pichat-test-changes-read root "a.txt")))
+          (should-not (file-exists-p (expand-file-name "new.txt" root)))
+          ;; Dropping it leaves nothing.
+          (pichat-changes-workspace-drop-trial trial)
+          (should (equal "" (pichat-test-changes-children root))))
+        ;; Taking only a.txt merges line 7 with the user's line 1.
+        (let ((trial (pichat-changes-workspace-trial one '("a.txt"))))
+          (should (equal '("a.txt") (plist-get trial :files)))
+          (should-not (string-match-p "new.txt" (plist-get trial :diff)))
+          ;; The user saves once more between the trial and the take.
+          (pichat-test-write-file root "b.txt" "user file\n")
+          (should-not (pichat-changes-workspace-take trial)))
+        (should (equal (pichat-test-changes-lines 8 '(1 . "1 user") '(2 . "2 user") '(7 . "7 one"))
+                       (pichat-test-changes-read root "a.txt")))
+        (should (equal "user file\n" (pichat-test-changes-read root "b.txt")))
+        (should-not (file-exists-p (expand-file-name "new.txt" root)))
+        (should (equal "my work" (string-trim (pichat-test-jj root "log" "--no-graph" "-r" "@"
+                                                              "-T" "description"))))
+        (should (equal change (string-trim (pichat-test-jj root "log" "--no-graph" "-r" "@"
+                                                           "-T" "change_id"))))
+        (should (equal "" (pichat-test-changes-children root)))
+        ;; The workspace keeps its edits for inspection.
+        (should (equal '("a.txt" "new.txt") (pichat-changes-workspace-files one)))
+        ;; The second try's line 1 conflicts with the user's: shown first.
+        (let ((trial (pichat-changes-workspace-trial two)))
+          (should (equal '("a.txt") (plist-get trial :conflicts)))
+          (should (equal (pichat-test-changes-lines 8 '(1 . "1 user") '(2 . "2 user")
+                                                    '(7 . "7 one"))
+                         (pichat-test-changes-read root "a.txt")))
+          (should (equal '("a.txt") (pichat-changes-workspace-take trial))))
+        (let ((text (pichat-test-changes-read root "a.txt")))
+          (should (string-match-p "<<<<<<<" text))
+          (should (string-match-p "^1 user$" text))
+          (should (string-match-p "^\\+1 two$" text)))
+        (should (equal "" (pichat-test-changes-children root)))
+        ;; Refusals: files the try did not change, a try without edits, a
+        ;; workspace made for reading.
+        (pichat-test-changes-error (lambda () (pichat-changes-workspace-trial one '("b.txt")))
+                                   "did not change b.txt")
+        (pichat-test-write-file (plist-get two :directory) "a.txt"
+                                (pichat-test-changes-lines 8 '(2 . "2 user")))
+        (pichat-test-changes-error (lambda () (pichat-changes-workspace-trial two))
+                                   "holds no changes")
+        (pichat-test-changes-error
+         (lambda () (pichat-changes-workspace-trial
+                     (pichat-changes-workspace-add copy (expand-file-name "ws/read/" directory)
+                                                   "pichat-read")))
+         "made for reading")
+        (should (equal "" (pichat-test-changes-children root)))
+        (should-not (pichat-test-changes-processes))))))
+
 (provide 'pichat-test-changes)
 ;;; pichat-test-changes.el ends here

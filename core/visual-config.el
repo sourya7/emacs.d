@@ -116,9 +116,7 @@
 
 (use-package ace-link :defer t)
 
-(use-package tab-bar :ensure nil
-  :config
-  (setq-default tab-bar-new-tab-choice "*scratch*"))
+(use-package tab-bar :ensure nil)
 
 (use-package vim-tab-bar
   :ensure t

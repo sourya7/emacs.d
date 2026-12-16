@@ -164,7 +164,8 @@ Never redirect input to another terminal client's frame."
 
 (defun my/pichat-display-chat-with-bufferlo (session)
   "Display SESSION in its project tab or an existing Bufferlo location."
-  (let* ((name (and (fboundp 'tab-bar-switch-to-tab)
+  (let* ((owner-directory (pichat-session-owner-directory session))
+         (name (and (fboundp 'tab-bar-switch-to-tab)
                     (my/pichat-project-tab-name session)))
          (location (my/pichat-bufferlo-location
                     (pichat-session-buffer session))))
@@ -174,7 +175,7 @@ Never redirect input to another terminal client's frame."
      (name
       (if (my/pichat-tab-name-exists-p name)
           (tab-bar-switch-to-tab name)
-        (tab-bar-new-tab)
+        (my/new-tab-in-directory owner-directory)
         (tab-bar-rename-tab name)))
      (location
       (pcase-let ((`(,frame . ,tab) location))

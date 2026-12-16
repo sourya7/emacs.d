@@ -124,13 +124,18 @@ The DWIM behaviour of this command is as follows:
     (when (and (>= num 1) (<= num 9))
       (tab-bar-select-tab num))))
 
+(defun my/new-tab-in-directory (directory)
+  "Create a new tab whose local scratch buffer defaults to DIRECTORY."
+  (let ((default-directory (file-name-as-directory (expand-file-name directory))))
+    (tab-bar-new-tab)))
+
 (defun my/project-switch-project-with-tab (orig-fun dir)
   "Advice to create or switch to project in tab with ORIG-FUN DIR."
   (let* ((project-name (file-name-nondirectory (directory-file-name dir)))
          (existing-tab (tab-bar--tab-index-by-name project-name)))
     (if existing-tab
         (tab-bar-switch-to-tab project-name)
-      (tab-bar-new-tab)
+      (my/new-tab-in-directory dir)
       (tab-bar-rename-tab project-name)))
   (funcall orig-fun dir))
 
@@ -222,10 +227,13 @@ that belong to that project."
     (dolist (project-buffer-pair project-buffers)
       (let* ((project-name (car project-buffer-pair))
              (buffers (cdr project-buffer-pair))
-             (existing-tab (tab-bar--tab-index-by-name project-name)))
+             (existing-tab (tab-bar--tab-index-by-name project-name))
+             (root (with-current-buffer (car buffers)
+                     (when-let* ((project (project-current)))
+                       (project-root project)))))
         (when project-name
           (unless existing-tab
-            (tab-bar-new-tab)
+            (my/new-tab-in-directory (or root default-directory))
             (tab-bar-rename-tab project-name))
 
           (tab-bar-switch-to-tab project-name)

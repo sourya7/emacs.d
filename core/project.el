@@ -52,7 +52,7 @@
 (use-package bufferlo
   :commands (bufferlo-local-buffer-p bufferlo-tab-close-kill-buffers)
   :custom
-  (tab-bar-new-tab-choice "*scratch*")
+  (tab-bar-new-tab-choice #'bufferlo-create-local-scratch-buffer)
   :config
   (bufferlo-mode 1)
   (bufferlo-anywhere-mode 1))

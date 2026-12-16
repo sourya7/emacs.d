@@ -19,14 +19,29 @@
 
 (defvar my/plan-review-policy nil
   "Alist of trusted project roots and verification requirements.
-Each value is a plist.  :checks lists required worker check names.
-:independent requires an independent pass.  :test is an explicitly
-approved function of the bound workspace directory returning t on success.
+Each value is a plist.  :checks lists required check names.
+:runners is an alist of (NAME . SPEC) for named checks the reviewer
+may run via `pichat_plan_review', where SPEC is either a function of
+the bound workspace directory or a plist with :fn or :command (a list
+of program and arguments, executed without a shell), plus optional
+:timeout and :output-limit.  :independent requires an independent
+pass.  :test is an explicitly approved function of the bound
+workspace directory returning t on success (also exposed as the
+\"independent\" check).
 Configure only in personal Emacs settings, never from project files.")
 (put 'my/plan-review-policy 'risky-local-variable t)
 
 (defconst my/plan-review-jj-seconds 10
   "Seconds a review may wait for one jj command.")
+
+(defconst my/plan-review-check-seconds 120
+  "Default seconds a reviewer check may run.")
+
+(defconst my/plan-review-check-output-limit 262144
+  "Default maximum characters a reviewer command check may emit.")
+
+(defconst my/plan-review-check-result-limit 2048
+  "Maximum characters kept for a single check result summary.")
 
 (defconst my/plan-review-jj-limit 131072
   "Most characters a review reads from each jj output stream.
@@ -42,16 +57,29 @@ The paged diff has its own limits.")
   "Seconds a reviewer run's pinned commit and diff position are kept.")
 
 (defvar my/plan-review--pins (make-hash-table :test #'equal)
-  "Reviewer run ID to plist: pinned :commit, diff :length and :next, :time.")
+  "Reviewer run ID to plist: pinned :commit, diff :length and :next, :checks, :time.")
 
-(defun my/plan-review--diagnostic (text)
-  "Return the first nonblank line of TEXT, bounded and printable."
+(defun my/plan-review--diagnostic (text &optional limit)
+  "Return the first nonblank line of TEXT, bounded to LIMIT and printable."
   (let ((line (seq-find (lambda (line) (not (string-blank-p line)))
                         (split-string (or text "") "\n"))))
     (if line
         (truncate-string-to-width
-         (string-trim (replace-regexp-in-string "[[:cntrl:]]" " " line)) 200 nil nil "…")
+         (string-trim (replace-regexp-in-string "[[:cntrl:]]" " " line))
+         (or limit 200) nil nil "…")
       "no diagnostic")))
+
+(defun my/plan-review--summary (text &optional limit)
+  "Return a bounded single-line summary of TEXT, preferring its last lines."
+  (let* ((lines (seq-filter (lambda (line) (not (string-blank-p line)))
+                            (split-string (or text "") "\n")))
+         (tail (last lines 3))
+         (joined (mapconcat (lambda (line)
+                              (string-trim (replace-regexp-in-string "[[:cntrl:]]" " " line)))
+                            tail " | ")))
+    (if (string-empty-p joined)
+        "no diagnostic"
+      (truncate-string-to-width joined (or limit my/plan-review-check-result-limit) nil nil "…"))))
 
 (defun my/plan-review--jj-read (path args consume)
   "Run jj in PATH with ARGS, without snapshotting, passing output to CONSUME.
@@ -201,47 +229,344 @@ page is kept.  An OFFSET past the end and output beyond
         (list :root root :plan plan :workspace workspace :path path :commit commit
               :worker worker :reviewer id :policy (cdr (assoc root my/plan-review-policy)))))))
 
-(defun my/plan-review-verification (context)
-  "Summarize recorded worker checks for CONTEXT, failing closed."
+(defun my/plan-review--policy-runners (policy)
+  "Return the alist of configured (NAME . SPEC) runners in POLICY."
+  (let ((runners (copy-alist (plist-get policy :runners)))
+        (test (plist-get policy :test)))
+    (when (and (functionp test) (not (assoc "independent" runners)))
+      (setq runners (append runners (list (cons "independent" test)))))
+    runners))
+
+(defun my/plan-review--recorded-checks (context)
+  "Return reviewer-run check plists recorded for CONTEXT's pinned commit."
+  (let* ((reviewer (plist-get context :reviewer))
+         (pin (and reviewer (gethash reviewer my/plan-review--pins))))
+    (when (and pin (equal (plist-get pin :commit) (plist-get context :commit)))
+      (plist-get pin :checks))))
+
+(defun my/plan-review--record-check (reviewer commit entry)
+  "Append reviewer check ENTRY for REVIEWER on COMMIT."
+  (when reviewer
+    (let* ((pin (my/plan-review--pin reviewer commit))
+           (checks (append (plist-get pin :checks) (list entry))))
+      (puthash reviewer (plist-put (copy-sequence pin) :checks checks)
+               my/plan-review--pins))))
+
+(defun my/plan-review--parse-worker-verification (context)
+  "Parse recorded worker verification for CONTEXT without failing open."
   (let* ((worker (plist-get context :worker))
+         (commit (plist-get context :commit))
          (answer (pichat-jobs-run-answer (plist-get worker :id)))
          (lines (seq-filter (lambda (s) (string-prefix-p "Verification: " s))
-                            (split-string (or answer "") "\n")))
-         (report (and (= 1 (length lines))
-                      (ignore-errors (json-parse-string (substring (car lines) 14)
-                                                       :object-type 'plist))))
-         (checks (plist-get report :checks))
+                            (split-string (or answer "") "\n"))))
+    (cond
+     ((null lines)
+      (list :status "missing" :checks nil))
+     ((not (= 1 (length lines)))
+      (list :status "malformed" :checks nil))
+     (t
+      (let ((report (ignore-errors (json-parse-string (substring (car lines) 14)
+                                                      :object-type 'plist))))
+        (cond
+         ((not (and (listp report) (vectorp (plist-get report :checks))))
+          (list :status "malformed" :checks nil))
+         ((not (equal commit (plist-get report :commit)))
+          (list :status "stale" :commit (plist-get report :commit) :checks nil))
+         (t
+          (let (normalized malformed)
+            (seq-doseq (check (plist-get report :checks))
+              (let* ((name (and (listp check) (plist-get check :name)))
+                     (result (and (listp check) (plist-get check :result)))
+                     (passed (and (listp check) (plist-get check :passed)))
+                     (raw-status (and (listp check) (plist-get check :status)))
+                     (valid (and (pichat-job-task-text-p name 200)
+                                 (pichat-job-task-text-p result my/plan-review-check-result-limit)
+                                 (memq passed '(t :false))
+                                 (or (null raw-status)
+                                     (member raw-status '("passed" "failed" "skipped" "unavailable")))
+                                 (if (eq passed t)
+                                     (or (null raw-status) (equal raw-status "passed"))
+                                   (not (equal raw-status "passed"))))))
+                (if valid
+                    (push (list :name name
+                                :source "worker"
+                                :commit commit
+                                :passed passed
+                                :status (or raw-status (if (eq passed t) "passed" "failed"))
+                                :result result)
+                          normalized)
+                  (setq malformed t))))
+            (list :status (if malformed "malformed" "recorded")
+                  :commit commit
+                  :checks (nreverse normalized))))))))))
+
+(defun my/plan-review--run-command (path command timeout limit)
+  "Run COMMAND (program and args, no shell) in PATH with TIMEOUT and LIMIT."
+  (unless (and (proper-list-p command) (consp command) (seq-every-p #'stringp command))
+    (user-error "STOP: invalid check command configuration"))
+  (let ((out (generate-new-buffer " *plan-review-check-out*" t))
+        (err (generate-new-buffer " *plan-review-check-err*" t))
+        (deadline (+ (float-time) timeout))
+        exited closed process diagnostics overflow)
+    (unwind-protect
+        (let ((default-directory (file-name-as-directory path)))
+          (setq diagnostics
+                (make-pipe-process :name "plan-review-check-stderr" :buffer err
+                                   :coding 'utf-8-unix :noquery t
+                                   :sentinel (lambda (_process _event) (setq closed t))))
+          (setq process
+                (condition-case start-err
+                    (make-process :name "plan-review-check"
+                                  :filter (lambda (_proc chunk)
+                                            (unless overflow
+                                              (with-current-buffer out (insert chunk))
+                                              (when (> (+ (buffer-size out) (buffer-size err)) limit)
+                                                (setq overflow t))))
+                                  :command command
+                                  :stderr diagnostics :connection-type 'pipe
+                                  :coding 'utf-8-unix :noquery t
+                                  :sentinel (lambda (proc _event)
+                                              (unless (process-live-p proc)
+                                                (setq exited t))))
+                  (error
+                   (setq exited 'start-error)
+                   (with-current-buffer err (insert (error-message-string start-err)))
+                   nil)))
+          (if (eq exited 'start-error)
+              (list :passed nil :status "unavailable"
+                    :result (format "Could not start %s: %s" (car command)
+                                    (my/plan-review--diagnostic
+                                     (with-current-buffer err (buffer-string)))))
+            (while (and (not (and exited closed)) (< (float-time) deadline)
+                        (not overflow) (<= (+ (buffer-size out) (buffer-size err)) limit))
+              (accept-process-output (and (process-live-p process) process) 0.05))
+            (let ((combined (concat (with-current-buffer out (buffer-string))
+                                    "\n"
+                                    (with-current-buffer err (buffer-string)))))
+              (cond
+               ((or overflow (> (+ (buffer-size out) (buffer-size err)) limit))
+                (list :passed nil :status "failed"
+                      :result (format "Check output exceeded %d characters: %s"
+                                      limit (my/plan-review--summary combined))))
+               ((not (and exited closed))
+                (list :passed nil :status "failed"
+                      :result (format "Check did not finish within %s seconds" timeout)))
+               ((and (eq (process-status process) 'exit)
+                     (zerop (process-exit-status process)))
+                (list :passed t :status "passed"
+                      :result (my/plan-review--summary combined)))
+               (t
+                (list :passed nil :status "failed"
+                      :result (format "%s %s: %s" (process-status process)
+                                      (process-exit-status process)
+                                      (my/plan-review--summary combined))))))))
+      (dolist (live (list process diagnostics))
+        (when (processp live) (delete-process live)))
+      (kill-buffer out)
+      (kill-buffer err))))
+
+(defun my/plan-review--normalize-fn-outcome (value)
+  "Normalize function check return VALUE to a (:passed :status :result) plist."
+  (cond
+   ((eq value t)
+    (list :passed t :status "passed" :result "passed"))
+   ((null value)
+    (list :passed nil :status "failed" :result "failed"))
+   ((and (listp value) (keywordp (car value)))
+    (let* ((passed (and (plist-get value :passed) (not (eq :false (plist-get value :passed))) t))
+           (raw-status (plist-get value :status))
+           (status (or raw-status (if passed "passed" "failed")))
+           (result (plist-get value :result)))
+      (cond
+       ((not (member status '("passed" "failed" "skipped" "unavailable")))
+        (list :passed nil :status "failed" :result "Check runner returned an invalid status"))
+       ((and passed (not (equal status "passed")))
+        (list :passed nil :status "failed" :result "Check runner returned conflicting passed and status"))
+       ((and (not passed) (equal status "passed"))
+        (list :passed nil :status "failed" :result "Check runner returned conflicting passed and status"))
+       (t
+        (list :passed passed :status status
+              :result (if (stringp result)
+                          (my/plan-review--summary result)
+                        status))))))
+   (t
+    (list :passed nil :status "failed" :result "Check runner returned an invalid result"))))
+
+(defun my/plan-review--run-function (path fn timeout)
+  "Run check function FN in PATH with TIMEOUT, isolating editor state."
+  (condition-case err
+      (my/plan-review--normalize-fn-outcome
+       (save-window-excursion
+         (save-excursion
+           (save-restriction
+             (save-match-data
+               (with-temp-buffer
+                 (let ((default-directory (file-name-as-directory path)))
+                   (with-timeout (timeout (list :passed nil :status "failed"
+                                                :result (format "Check did not finish within %s seconds"
+                                                                timeout)))
+                     (funcall fn default-directory)))))))))
+    (error
+     (list :passed nil :status "failed"
+           :result (my/plan-review--diagnostic (error-message-string err)
+                                               my/plan-review-check-result-limit)))))
+
+(defun my/plan-review--execute-runner (path spec)
+  "Run configured check SPEC in PATH and return its normalized outcome plist."
+  (cond
+   ((functionp spec)
+    (my/plan-review--run-function path spec my/plan-review-check-seconds))
+   ((and (listp spec) (keywordp (car spec)))
+    (let ((timeout (or (plist-get spec :timeout) my/plan-review-check-seconds))
+          (limit (or (plist-get spec :output-limit) my/plan-review-check-output-limit)))
+      (cond
+       ((functionp (plist-get spec :fn))
+        (my/plan-review--run-function path (plist-get spec :fn) timeout))
+       ((plist-get spec :command)
+        (my/plan-review--run-command path (plist-get spec :command) timeout limit))
+       (t (user-error "STOP: invalid check runner configuration")))))
+   (t (user-error "STOP: invalid check runner configuration"))))
+
+(defun my/plan-review-run-check (context name)
+  "Run configured named check NAME for CONTEXT, record it and return the entry.
+Revalidate assignment and revision after execution; refuse unconfigured
+check names."
+  (unless (and (stringp name) (not (string-blank-p name)))
+    (user-error "Give the name of a configured check"))
+  (let* ((policy (plist-get context :policy))
+         (runner (assoc name (my/plan-review--policy-runners policy)))
+         (reviewer (plist-get context :reviewer))
+         (commit (plist-get context :commit)))
+    (unless runner
+      (user-error "Check %s is not configured for this project" name))
+    (when reviewer
+      (my/plan-review--pin reviewer commit))
+    (let ((outcome (my/plan-review--execute-runner (plist-get context :path) (cdr runner)))
+          (after (my/plan-review-context)))
+      (unless (equal context after)
+        (user-error "STOP: revision or assignment changed during check %s" name))
+      (when reviewer
+        (my/plan-review--pin reviewer (plist-get after :commit)))
+      (let ((entry (list :name name
+                         :source "reviewer"
+                         :commit commit
+                         :passed (if (plist-get outcome :passed) t :false)
+                         :status (plist-get outcome :status)
+                         :result (plist-get outcome :result))))
+        (my/plan-review--record-check reviewer commit entry)
+        entry))))
+
+(defun my/plan-review-verification (context)
+  "Summarize combined worker and reviewer checks for CONTEXT, failing closed."
+  (let* ((worker (plist-get context :worker))
          (policy (plist-get context :policy))
-         (passed (and (equal (plist-get worker :result) "completed")
-                      (equal (plist-get context :commit) (plist-get report :commit))
-                      (vectorp checks) (> (length checks) 0)
-                      (seq-every-p (lambda (check)
-                                     (and (eq t (plist-get check :passed))
-                                          (pichat-job-task-text-p (plist-get check :name) 200)
-                                          (pichat-job-task-text-p (plist-get check :result) 2048))) checks)
-                      (seq-every-p (lambda (name)
-                                     (seq-some (lambda (c) (equal name (plist-get c :name))) checks))
-                                   (plist-get policy :checks)))))
-    (list :source "Recorded worker verification, not independent"
-          :commit (plist-get context :commit) :checks checks :passed (if passed t :false)
-          :independent_required (if (plist-get policy :independent) t :false)
-          :independent_available (if (functionp (plist-get policy :test)) t :false))))
+         (required (plist-get policy :checks))
+         (runners (my/plan-review--policy-runners policy))
+         (available (mapcar #'car runners))
+         (worker-info (my/plan-review--parse-worker-verification context))
+         (worker-checks (plist-get worker-info :checks))
+         (reviewer-checks (my/plan-review--recorded-checks context))
+         (all-checks (append worker-checks reviewer-checks))
+         (failed-names nil)
+         (passed-any nil)
+         (reviewer-passed nil))
+    (dolist (check all-checks)
+      (let ((name (plist-get check :name))
+            (status (plist-get check :status)))
+        (cond
+         ((equal status "failed")
+          (unless (member name failed-names) (push name failed-names)))
+         ((and (eq t (plist-get check :passed)) (equal status "passed"))
+          (unless (member name passed-any) (push name passed-any))
+          (when (and (equal (plist-get check :source) "reviewer")
+                     (not (member name reviewer-passed)))
+            (push name reviewer-passed))))))
+    (setq failed-names (nreverse failed-names)
+          passed-any (nreverse passed-any)
+          reviewer-passed (nreverse reviewer-passed))
+    (let* ((conflicts (seq-filter (lambda (name) (member name passed-any)) failed-names))
+           (valid-passed (seq-remove (lambda (name) (member name failed-names)) passed-any))
+           (missing (seq-remove (lambda (name) (member name valid-passed)) required))
+           (independent-required (not (null (plist-get policy :independent))))
+           (independent-available (not (null (or (assoc "independent" runners)
+                                                 (and required
+                                                      (seq-every-p (lambda (n) (assoc n runners))
+                                                                   required))))))
+           (independent-passed
+            (and (null failed-names)
+                 (cond
+                  ((assoc "independent" runners)
+                   (not (null (member "independent" reviewer-passed))))
+                  (required
+                   (seq-every-p (lambda (name) (member name reviewer-passed)) required))
+                  (t (not (null reviewer-passed))))))
+           (passed (and (equal (plist-get worker :result) "completed")
+                        (null failed-names)
+                        (null conflicts)
+                        (null missing)
+                        (not (null valid-passed))
+                        (or (not independent-required) independent-passed))))
+      (list :source (cond ((and worker-checks reviewer-checks)
+                           "Combined worker and reviewer verification")
+                          (reviewer-checks "Reviewer verification")
+                          (t "Recorded worker verification, not independent"))
+            :commit (plist-get context :commit)
+            :worker_status (plist-get worker-info :status)
+            :checks (vconcat all-checks)
+            :worker_checks (vconcat worker-checks)
+            :reviewer_checks (vconcat reviewer-checks)
+            :required_checks (vconcat required)
+            :available_checks (vconcat available)
+            :missing_checks (vconcat missing)
+            :failed_checks (vconcat failed-names)
+            :conflicts (vconcat conflicts)
+            :passed (if passed t :false)
+            :independent_required (if independent-required t :false)
+            :independent_available (if independent-available t :false)
+            :independent_passed (if independent-passed t :false)))))
 
 (defun my/plan-review-accept (worker)
-  "Require current evidence for WORKER before accepting its change."
+  "Require current combined evidence for WORKER before accepting its change."
   (let* ((context (my/plan-review-context))
          (policy (plist-get context :policy))
-         (test (plist-get policy :test)))
-    (unless (and (equal worker (plist-get (plist-get context :worker) :id))
-                 (eq t (plist-get (my/plan-review-verification context) :passed)))
-      (user-error "STOP: missing, failed or stale worker verification"))
-    (when (plist-get context :reviewer)
-      (my/plan-review--pin (plist-get context :reviewer) (plist-get context :commit)))
-    (when (plist-get policy :independent)
-      (unless (and (functionp test)
-                   (let ((default-directory (file-name-as-directory (plist-get context :path))))
-                     (eq t (funcall test default-directory))))
-        (user-error "STOP: required independent verification unavailable or failed")))
+         (reviewer (plist-get context :reviewer))
+         (commit (plist-get context :commit)))
+    (unless (equal worker (plist-get (plist-get context :worker) :id))
+      (user-error "STOP: verdict worker %s does not match assigned worker" worker))
+    (when reviewer
+      (my/plan-review--pin reviewer commit))
+    (let* ((verification (my/plan-review-verification context))
+           (inline-independent nil))
+      (when (and (plist-get policy :independent)
+                 (not (eq t (plist-get verification :independent_passed)))
+                 (functionp (plist-get policy :test)))
+        (if reviewer
+            (progn
+              (my/plan-review-run-check context "independent")
+              (setq verification (my/plan-review-verification context)))
+          (let ((outcome (my/plan-review--execute-runner (plist-get context :path)
+                                                         (plist-get policy :test))))
+            (setq inline-independent (plist-get outcome :passed)))))
+      (when (> (length (plist-get verification :conflicts)) 0)
+        (user-error "STOP: conflicting check failures (%s)"
+                    (mapconcat #'identity (plist-get verification :conflicts) ", ")))
+      (when (> (length (plist-get verification :failed_checks)) 0)
+        (user-error "STOP: failed checks (%s)"
+                    (mapconcat #'identity (plist-get verification :failed_checks) ", ")))
+      (when (> (length (plist-get verification :missing_checks)) 0)
+        (user-error "STOP: missing required checks (%s)"
+                    (mapconcat #'identity (plist-get verification :missing_checks) ", ")))
+      (when (and (plist-get policy :independent)
+                 (not (or inline-independent
+                          (eq t (plist-get verification :independent_passed)))))
+        (user-error "STOP: required independent verification unavailable or failed"))
+      (unless (or (eq t (plist-get verification :passed))
+                  (and inline-independent
+                       (equal (plist-get (plist-get context :worker) :result) "completed")
+                       (= 0 (length (plist-get verification :failed_checks)))
+                       (= 0 (length (plist-get verification :conflicts)))
+                       (= 0 (length (plist-get verification :missing_checks)))))
+        (user-error "STOP: missing, failed or stale verification")))
     (unless (equal context (my/plan-review-context))
       (user-error "STOP: revision or assignment changed during verification"))))
 
@@ -287,16 +612,20 @@ Only offset 0 and the next offset of the reviewer's last page are read."
                           "Last page of the diff. Judge only after reading every page from offset 0."))))))))
 
 (defun my/plan-review-read (params)
-  "Read the assigned review section requested by PARAMS.
-The diff section returns one page at PARAMS' offset; other sections
-refuse an offset.  Every section stops when the assigned change differs
-from the commit this reviewer run read first."
-  (pichat-tools-check-params params '(:section :offset) '(:section))
+  "Read the assigned review section or run a configured check for PARAMS.
+The diff section returns one page at PARAMS' offset; run_check executes
+the named check in PARAMS' check parameter.  Every section stops when
+the assigned change differs from the commit this reviewer run read first."
+  (pichat-tools-check-params params '(:section :offset :check) '(:section))
   (let* ((context (my/plan-review-context)) (commit (plist-get context :commit))
          (path (plist-get context :path))
          (section (plist-get params :section)))
     (when (and (plist-member params :offset) (not (equal section "diff")))
       (user-error "Only the diff section takes an offset"))
+    (when (and (plist-member params :check) (not (equal section "run_check")))
+      (user-error "Only the run_check section takes a check name"))
+    (when (and (equal section "run_check") (not (plist-member params :check)))
+      (user-error "Pass check with the name of a configured check"))
     (my/plan-review--pin (plist-get context :reviewer) commit)
     (if (equal section "diff")
         (pichat-tools-json
@@ -306,28 +635,31 @@ from the commit this reviewer run read first."
                  :next_offset (plist-get page :next_offset)
                  :notice (plist-get page :notice))))
       (pichat-tools-json
-     (list :commit commit :content
-           (pcase (plist-get params :section)
-             ("workspace"
-              (let* ((workspace (plist-get context :workspace))
-                     (binding (plist-get workspace :binding)))
-                (list :project (plist-get workspace :project) :plan (plist-get context :plan)
-                      :workspace_path path :binding_id (plist-get binding :binding_id)
-                      :change (car (last (plist-get binding :changes))))))
-             ("plan" (plist-get (my/plan-loop--helper (plist-get context :root) "show"
-                                                      (plist-get context :plan)) :org))
-             ("log" (my/plan-review-jj path "log" "--no-graph" "-r" commit))
-             ("verification" (my/plan-review-verification context))
-             (_ (user-error "Unknown review section"))))))))
+       (list :commit commit :content
+             (pcase section
+               ("workspace"
+                (let* ((workspace (plist-get context :workspace))
+                       (binding (plist-get workspace :binding)))
+                  (list :project (plist-get workspace :project) :plan (plist-get context :plan)
+                        :workspace_path path :binding_id (plist-get binding :binding_id)
+                        :change (car (last (plist-get binding :changes))))))
+               ("plan" (plist-get (my/plan-loop--helper (plist-get context :root) "show"
+                                                        (plist-get context :plan)) :org))
+               ("log" (my/plan-review-jj path "log" "--no-graph" "-r" commit))
+               ("verification" (my/plan-review-verification context))
+               ("run_check" (my/plan-review-run-check context (plist-get params :check)))
+               (_ (user-error "Unknown review section"))))))))
 
 (with-eval-after-load 'pichat-job-tools
   (pichat-define-tool pichat_plan_review
-      (:group "Plans" :description "Read only the assigned plan, workspace, log, diff or recorded worker verification."
-       :instructions "The diff comes in pages: content holds the text from offset, length the whole diff and next_offset the next page (null on the last). Pass next_offset as offset with section diff until it is null, and read every page before judging. Every response must show the same commit; a changed commit, an incomplete read or any other refusal means STOP."
+      (:group "Plans" :description "Read the assigned plan, workspace, log, diff or verification, or run a configured named check."
+       :instructions "The diff comes in pages: content holds the text from offset, length the whole diff and next_offset the next page (null on the last). Pass next_offset as offset with section diff until it is null, and read every page before judging. Use section verification to inspect combined worker and reviewer evidence and available_checks, and section run_check with check set to an available check name when evidence is missing or confirmation is needed. Every response must show the same commit; a changed commit, an incomplete read or any other refusal means STOP."
        :parameters (:type "object" :additionalProperties :json-false
-                    :properties (:section (:type "string" :enum ["plan" "workspace" "log" "diff" "verification"])
+                    :properties (:section (:type "string" :enum ["plan" "workspace" "log" "diff" "verification" "run_check"])
                                  :offset (:type "integer" :minimum 0
-                                          :description "Diff only: the next_offset of the last diff page."))
+                                          :description "Diff only: the next_offset of the last diff page.")
+                                 :check (:type "string"
+                                         :description "run_check only: exact name from verification.available_checks."))
                     :required ["section"]))
     (my/plan-review-read params)))
 

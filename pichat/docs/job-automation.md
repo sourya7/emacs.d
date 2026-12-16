@@ -304,20 +304,28 @@ change. For automatic advances, check the approval rules for the verdict
 and continuation tools first.
 
 In this configuration the reviewer uses `pichat_plan_review` to read the
-assigned plan, workspace, change log, diff and worker verification. No
-repository MCP server is needed. The worker records one line in its answer:
+assigned plan, workspace, change log, diff and combined verification, and
+to run configured named checks (`run_check`) when evidence is missing or
+confirmation is needed. No repository MCP server is needed. The worker
+records one line in its answer:
 
 ```text
 Verification: {"commit":"FULL_JJ_COMMIT_ID","checks":[{"name":"CHECK","passed":true,"result":"RESULT"}]}
 ```
 
-This is the worker's report, not an independent test. Reviewers must STOP if
-evidence is insufficient. A jj read that fails, times out or returns too much or
-malformed output also stops the review, with a reason that names the read
+Each worker check may also include `"status"` (`"passed"`, `"failed"`,
+`"skipped"` or `"unavailable"`). This is the worker's report, not an
+independent test. A jj read that fails, times out or returns too much or
+malformed output stops the review, with a reason that names the read
 failure rather than a changed revision. `my/plan-review-policy` in personal
-Emacs settings can require named checks and an independent check. Only a
-function you configure for that project can run the independent check, in the
-bound workspace. Missing checks, failures or a different revision block ACCEPT.
+Emacs settings can require named checks (`:checks`), expose named checks
+the reviewer can run (`:runners`, each a function or a plist with `:fn` or
+a direct `:command` list without a shell, plus optional `:timeout` and
+`:output-limit`), and require an independent check (`:independent t` with
+`:test` or configured runners). ACCEPT validates combined worker and
+reviewer evidence for the pinned commit: missing worker evidence alone does
+not block a reviewer-confirmed pass, while failed checks, conflicting
+failures, missing required checks or a changed revision block ACCEPT.
 
 The diff comes in pages. Each response gives the page's `content`, the whole
 diff's `length` and a `next_offset`; the reviewer passes it as `offset` until

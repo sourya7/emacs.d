@@ -597,23 +597,252 @@ FETCH takes an offset and returns a page plist."
       (should-not (gethash "stale" my/plan-review--pins)))))
 
 (ert-deftest pichat-plan-loop-review-requires-current-verification ()
-  (let* ((context '(:commit "current" :worker (:id "work" :result "completed")))
-         (answer "Verification: {\"commit\":\"current\",\"checks\":[{\"name\":\"ERT\",\"passed\":true,\"result\":\"2 passed\"}]}"))
+  (let* ((my/plan-review--pins (make-hash-table :test #'equal))
+         (commit (make-string 40 ?a))
+         (context (list :reviewer "rev-1" :commit commit :path temporary-file-directory
+                        :worker '(:id "work" :result "completed")))
+         (answer (format "Verification: {\"commit\":\"%s\",\"checks\":[{\"name\":\"ERT\",\"passed\":true,\"result\":\"2 passed\"}]}"
+                         commit)))
     (cl-letf (((symbol-function 'my/plan-review-context) (lambda () context))
               ((symbol-function 'pichat-jobs-run-answer) (lambda (_) answer)))
       (my/plan-review-accept "work")
       (should-error (my/plan-review-accept "other"))
-      (let ((context (plist-put (copy-sequence context) :commit "other")))
-        (should-not (eq t (plist-get (my/plan-review-verification context) :passed))))
-      (setq context (plist-put context :policy '(:independent t)))
+      ;; Stale worker verification fails closed.
+      (let ((stale (plist-put (copy-sequence context) :commit (make-string 40 ?b))))
+        (should-not (eq t (plist-get (my/plan-review-verification stale) :passed)))
+        (should (equal "stale" (plist-get (my/plan-review-verification stale) :worker_status))))
+      ;; Independent required without runner blocks ACCEPT.
+      (setq context (plist-put (copy-sequence context) :policy '(:independent t)))
       (should-error (my/plan-review-accept "work"))
-      (setq context (plist-put context :policy '(:checks ("other"))))
+      ;; Missing required check blocks ACCEPT.
+      (setq context (plist-put (copy-sequence context) :policy '(:checks ("other"))))
       (should-error (my/plan-review-accept "work"))
-      (setq context (plist-put context :policy nil))
-      (setq answer (string-replace "true" "false" answer))
+      ;; Skipped required check stays outstanding.
+      (setq context (plist-put (copy-sequence context) :policy '(:checks ("ERT" "live"))))
+      (setq answer (format "Verification: {\"commit\":\"%s\",\"checks\":[{\"name\":\"ERT\",\"passed\":true,\"result\":\"1829 passed, 21 skipped (optional RPC without --full)\"},{\"name\":\"live\",\"passed\":false,\"status\":\"skipped\",\"result\":\"live Emacs check not run\"}]}"
+                           commit))
+      (let ((v (my/plan-review-verification context)))
+        (should (eq :false (plist-get v :passed)))
+        (should (equal ["live"] (plist-get v :missing_checks)))
+        (should (equal [] (plist-get v :failed_checks))))
       (should-error (my/plan-review-accept "work"))
+      ;; Passing suite with documented optional skips passes when all required checks pass.
+      (setq context (plist-put (copy-sequence context) :policy '(:checks ("ERT"))))
+      (let ((v (my/plan-review-verification context)))
+        (should (eq t (plist-get v :passed)))
+        (should (equal [] (plist-get v :missing_checks))))
+      (my/plan-review-accept "work")
+      ;; Explicit failure blocks ACCEPT.
+      (setq context (plist-put (copy-sequence context) :policy nil))
+      (setq answer (format "Verification: {\"commit\":\"%s\",\"checks\":[{\"name\":\"ERT\",\"passed\":false,\"result\":\"1 failed\"}]}"
+                           commit))
+      (should-error (my/plan-review-accept "work"))
+      ;; Missing worker verification without reviewer checks blocks ACCEPT.
       (setq answer nil)
       (should-error (my/plan-review-accept "work")))))
+
+(ert-deftest pichat-plan-loop-review-runs-named-checks-and-validates-combined-evidence ()
+  (let* ((my/plan-review--pins (make-hash-table :test #'equal))
+         (commit (make-string 40 ?c))
+         (live-ran 0)
+         (workspace (make-temp-file "plan-review-ws-" t))
+         (policy (list :checks '("ERT" "live")
+                       :runners (list
+                                 (cons "live"
+                                       (list :fn (lambda (dir)
+                                                   (cl-incf live-ran)
+                                                   (should (equal (file-name-as-directory workspace) dir))
+                                                   ;; Editor state mutated here must be restored.
+                                                   (set-buffer (get-buffer-create " *scratch-temp*"))
+                                                   (list :passed t :status "passed"
+                                                         :result "live Emacs reload verified"))))
+                                 (cons "failing"
+                                       (list :command (list "sh" "-c" "echo 'defect at foo.el:12'; exit 1")))
+                                 (cons "passing-cmd"
+                                       (list :command (list "sh" "-c" "echo 'ok 10 passed'")))
+                                 (cons "unavailable"
+                                       (list :fn (lambda (_dir)
+                                                   (list :passed nil :status "unavailable"
+                                                         :result "daemon socket not found"))))
+                                 (cons "slow"
+                                       (list :command (list "sh" "-c" "sleep 5") :timeout 0.2))
+                                 (cons "noisy"
+                                       (list :command (list "sh" "-c" "head -c 2000 /dev/zero | tr '\\0' x")
+                                             :output-limit 100)))))
+         (context (list :reviewer "rev-2" :commit commit :path workspace
+                        :worker '(:id "work" :result "completed")
+                        :policy policy))
+         (answer (format "Verification: {\"commit\":\"%s\",\"checks\":[{\"name\":\"ERT\",\"passed\":true,\"result\":\"31 passed\"}]}"
+                         commit))
+         (read-json (lambda (&rest params)
+                      (json-parse-string (my/plan-review-read params)
+                                         :object-type 'plist :null-object :null :false-object :false))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'my/plan-review-context) (lambda () context))
+                  ((symbol-function 'pichat-jobs-run-answer) (lambda (_) answer)))
+          ;; Missing worker evidence for "live" is reported, with "live" available to run.
+          (let* ((before (plist-get (funcall read-json :section "verification") :content)))
+            (should (eq :false (plist-get before :passed)))
+            (should (equal ["live"] (plist-get before :missing_checks)))
+            (should (seq-contains-p (plist-get before :available_checks) "live" #'equal)))
+          (should-error (my/plan-review-accept "work"))
+          ;; Disallowed / unconfigured check names and bad params are refused.
+          (should-error (my/plan-review-read '(:section "run_check" :check "rm -rf /")) :type 'user-error)
+          (should-error (my/plan-review-read '(:section "run_check")) :type 'user-error)
+          (should-error (my/plan-review-read '(:section "verification" :check "live")) :type 'user-error)
+          ;; Running the missing check recovers evidence and restores current buffer.
+          (let* ((orig-buf (current-buffer))
+                 (res (funcall read-json :section "run_check" :check "live"))
+                 (entry (plist-get res :content)))
+            (should (eq orig-buf (current-buffer)))
+            (should (= 1 live-ran))
+            (should (equal commit (plist-get res :commit)))
+            (should (equal "reviewer" (plist-get entry :source)))
+            (should (eq t (plist-get entry :passed)))
+            (should (equal "passed" (plist-get entry :status)))
+            (should (string-match-p "live Emacs reload" (plist-get entry :result))))
+          ;; Combined worker + reviewer verification now satisfies ACCEPT.
+          (let* ((after (plist-get (funcall read-json :section "verification") :content)))
+            (should (eq t (plist-get after :passed)))
+            (should (equal "Combined worker and reviewer verification" (plist-get after :source)))
+            (should (equal [] (plist-get after :missing_checks))))
+          (my/plan-review-accept "work")
+          ;; Command runner: passing, timeout, output limit, unavailable.
+          (let ((ok (plist-get (funcall read-json :section "run_check" :check "passing-cmd") :content)))
+            (should (eq t (plist-get ok :passed)))
+            (should (string-match-p "ok 10 passed" (plist-get ok :result))))
+          (let ((unavail (plist-get (funcall read-json :section "run_check" :check "unavailable") :content)))
+            (should (eq :false (plist-get unavail :passed)))
+            (should (equal "unavailable" (plist-get unavail :status))))
+          (let ((slow (plist-get (funcall read-json :section "run_check" :check "slow") :content)))
+            (should (eq :false (plist-get slow :passed)))
+            (should (equal "failed" (plist-get slow :status)))
+            (should (string-match-p "did not finish" (plist-get slow :result))))
+          ;; A recorded failure cannot be silently discarded: ACCEPT is now blocked.
+          (should-error (my/plan-review-accept "work"))
+          ;; Fresh reviewer run: test output limit and conflicting worker pass vs reviewer fail.
+          (clrhash my/plan-review--pins)
+          (let ((noisy (plist-get (funcall read-json :section "run_check" :check "noisy") :content)))
+            (should (eq :false (plist-get noisy :passed)))
+            (should (string-match-p "exceeded 100" (plist-get noisy :result))))
+          (clrhash my/plan-review--pins)
+          (setq answer (format "Verification: {\"commit\":\"%s\",\"checks\":[{\"name\":\"failing\",\"passed\":true,\"result\":\"worker claimed pass\"}]}"
+                               commit))
+          (setq context (plist-put (copy-sequence context)
+                                   :policy (list :checks '("failing")
+                                                 :runners (plist-get policy :runners))))
+          (let ((fail (plist-get (funcall read-json :section "run_check" :check "failing") :content)))
+            (should (eq :false (plist-get fail :passed)))
+            (should (string-match-p "defect at foo.el:12" (plist-get fail :result))))
+          (let ((v (plist-get (funcall read-json :section "verification") :content)))
+            (should (eq :false (plist-get v :passed)))
+            (should (equal ["failing"] (plist-get v :conflicts))))
+          (should (string-match-p "conflicting check failures"
+                                  (error-message-string (should-error (my/plan-review-accept "work")))))
+          ;; Missing worker verification entirely can still be satisfied by reviewer checks.
+          (clrhash my/plan-review--pins)
+          (setq answer "scope-done without verification line")
+          (setq context (plist-put (copy-sequence context)
+                                   :policy (list :checks '("passing-cmd")
+                                                 :runners (plist-get policy :runners))))
+          (should-error (my/plan-review-accept "work"))
+          (funcall read-json :section "run_check" :check "passing-cmd")
+          (my/plan-review-accept "work")
+          ;; Stale revision change during a check stops the check and blocks ACCEPT.
+          (clrhash my/plan-review--pins)
+          (let ((calls 0))
+            (cl-letf (((symbol-function 'my/plan-review-context)
+                       (lambda ()
+                         (cl-incf calls)
+                         (if (> calls 1)
+                             (plist-put (copy-sequence context) :commit (make-string 40 ?d))
+                           context))))
+              (should (string-match-p "revision or assignment changed"
+                                      (error-message-string
+                                       (should-error (my/plan-review-read '(:section "run_check" :check "passing-cmd")))))))))
+      (when (get-buffer " *scratch-temp*") (kill-buffer " *scratch-temp*"))
+      (delete-directory workspace t))))
+
+(ert-deftest pichat-plan-loop-review-correction-cycle-with-reviewer-checks ()
+  ;; End-to-end fixture: worker omits a required check, reviewer runs it,
+  ;; finds a defect -> CHANGES -> correction round -> reviewer confirms -> ACCEPT.
+  (my/with-chat-chain
+    (let* ((my/plan-review--pins (make-hash-table :test #'equal))
+           (defect-fixed nil)
+           (commit1 (make-string 40 ?1))
+           (commit2 (make-string 40 ?2))
+           (current-commit commit1)
+           (policy (list :checks '("ERT" "live")
+                         :runners (list (cons "live"
+                                              (lambda (_dir)
+                                                (if defect-fixed
+                                                    (list :passed t :status "passed"
+                                                          :result "live reload clean")
+                                                  (list :passed nil :status "failed"
+                                                        :result "void-function my/missing at user/foo.el:9")))))))
+           (root (chat-start)))
+      (facts "DONE")
+      ;; Round 1 worker completes with ERT passing (including optional skips) but omits live check.
+      (pichat-test-chain-end
+       executor root "completed"
+       (list :version 2 :leaf "final"
+             :entries [(:id "final" :type "message"
+                        :message (:role "assistant" :content []))]
+             :response (format "scope-done\nVerification: {\"commit\":\"%s\",\"checks\":[{\"name\":\"ERT\",\"passed\":true,\"result\":\"1829 passed, 21 skipped (optional RPC)\"}]}"
+                               commit1)))
+      (notified)
+      (let ((rev1 (to-review root)))
+        (running rev1)
+        (cl-letf (((symbol-function 'my/plan-review-context)
+                   (lambda ()
+                     (list :reviewer rev1 :commit current-commit :path w1
+                           :worker (pichat-job-record store 'runs root)
+                           :policy policy)))
+                  ((symbol-function 'pichat-job-executor-session-run)
+                   (lambda (_owner _session) rev1)))
+          ;; Reviewer runs missing check -> discovers defect -> ACCEPT blocked, reports CHANGES.
+          (let ((res (json (my/plan-review-read '(:section "run_check" :check "live")))))
+            (should (eq :false (plist-get (plist-get res :content) :passed))))
+          (refused (lambda () (call "pichat_job_report_verdict"
+                                    (list :worker_run_id root :plan_id "a" :scope "One"
+                                          :round 1 :verdict "ACCEPT")))
+                   "failed checks")
+          (call "pichat_job_report_verdict"
+                (list :worker_run_id root :plan_id "a" :scope "One"
+                      :round 1 :verdict "CHANGES"
+                      :findings ["user/foo.el:9 calls void-function my/missing during live reload"])))
+        (finish rev1)
+        (notified)
+        ;; Orchestrator restarts worker for round 2 correction.
+        (let ((fix (to-worker rev1)))
+          (setq defect-fixed t
+                current-commit commit2)
+          (pichat-test-chain-end
+           executor fix "completed"
+           (list :version 2 :leaf "final"
+                 :entries [(:id "final" :type "message"
+                            :message (:role "assistant" :content []))]
+                 :response (format "scope-done\nVerification: {\"commit\":\"%s\",\"checks\":[{\"name\":\"ERT\",\"passed\":true,\"result\":\"1829 passed, 21 skipped (optional RPC)\"}]}"
+                                   commit2)))
+          (notified)
+          (let ((rev2 (to-review fix)))
+            (running rev2)
+            (cl-letf (((symbol-function 'my/plan-review-context)
+                       (lambda ()
+                         (list :reviewer rev2 :commit current-commit :path w1
+                               :worker (pichat-job-record store 'runs fix)
+                               :policy policy)))
+                      ((symbol-function 'pichat-job-executor-session-run)
+                       (lambda (_owner _session) rev2)))
+              ;; Reviewer runs missing live check -> passes -> ACCEPT succeeds through real gate.
+              (let ((res (json (my/plan-review-read '(:section "run_check" :check "live")))))
+                (should (eq t (plist-get (plist-get res :content) :passed))))
+              (call "pichat_job_report_verdict"
+                    (list :worker_run_id fix :plan_id "a" :scope "One"
+                          :round 2 :verdict "ACCEPT")))
+            (finish rev2)
+            (notified)
+            (should (equal "ACCEPT" (plist-get (chain rev2) :verdict)))))))))
 
 ;;; Chat-driven chains
 

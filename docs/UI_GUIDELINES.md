@@ -136,8 +136,15 @@ packages that do not depend on it today do not start for one view.
 ## Feedback and errors
 
 - `user-error` for something the user can fix, `error` for a bug. The text
-  says what is wrong and what to do: "Run finished; nothing to cancel". It
+  says what is wrong and what to do: "Run finished, nothing to cancel". It
   starts with a capital and has no final period.
+- Prefer one direct sentence. Do not join clauses with semicolons. Say what
+  happened once and keep only what the reader needs to know or do next;
+  drop a follow-up that explains where a record lives or what happens by
+  itself unless the user must act. When both facts are needed, use two short
+  sentences: "Job changed. Reopen Actions", not "Job changed; reopen
+  Actions". Write "Stop requested", not "Stop requested; Jobs shows how it
+  ends". Semicolons are still fine in code, data, examples and key notation.
 - `message` for short results. Pass arbitrary text as `(message "%s" text)`.
   Do not echo progress of background work on every step; show it in the
   buffer it belongs to.

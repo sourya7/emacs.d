@@ -121,7 +121,7 @@ its :after-run)."
 (defun pichat-job-task--properties (name)
   "Return the properties of task adapter NAME, or signal that it is missing."
   (or (cdr (assoc name pichat-job-task-adapters))
-      (pichat-job-task--fail "Task adapter %s is not configured; check your PiChat setup" name)))
+      (pichat-job-task--fail "Task adapter %s is not configured. Check your PiChat setup" name)))
 
 (defun pichat-job-task-validate (job after)
   "Check JOB and AFTER before the adapter can create a workspace."

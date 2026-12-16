@@ -63,7 +63,7 @@ When nil, thinking blocks are omitted from the chat transcript."
   :group 'pichat)
 
 (defcustom pichat-chat-tool-truncation-notice-format
-  "\n\n[… %d chars truncated; use C-c C-d on the tool block for full output]"
+  "\n\n[… %d chars truncated. Use C-c C-d on the tool block for full output]"
   "Format string used for truncated tool output notices."
   :type 'string
   :group 'pichat)

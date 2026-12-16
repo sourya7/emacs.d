@@ -24,7 +24,7 @@
         (let ((error (should-error (pichat-sessions-fork-at-point)
                                    :type 'user-error)))
           (should (equal
-                   "Select a user prompt to fork; press v to preview this branch"
+                   "Select a user prompt to fork. Press v to preview this branch"
                    (cadr error))))
         (should-not sent-id)
         (pichat-sessions--goto-id "alternate-user")

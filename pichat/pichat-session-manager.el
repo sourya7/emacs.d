@@ -922,7 +922,7 @@ was forgotten since the rows were drawn."
   (let* ((runtime-id (tabulated-list-get-id))
          (session (pichat-session-by-runtime-id runtime-id)))
     (unless runtime-id (user-error "No PiChat runtime on this row"))
-    (unless session (user-error "This PiChat runtime row is stale; press g"))
+    (unless session (user-error "This PiChat runtime row is stale. Press g"))
     session))
 
 (defun pichat-session-manager--display (session)

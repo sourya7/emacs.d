@@ -134,7 +134,7 @@ runtime for a forgotten owner; leave the existing snapshot readable."
                          (fboundp 'pichat-session-by-runtime-id)
                          (eq owner (pichat-session-by-runtime-id
                                     (pichat-session-runtime-id owner))))
-              (user-error "Inspected PiChat runtime is no longer registered; snapshot retained"))
+              (user-error "Inspected PiChat runtime is no longer registered. Snapshot retained"))
             owner)
         (pichat-session-current))))
 
@@ -255,7 +255,7 @@ codes, or missing files in unrelated output."
 (defun pichat-chat-diagnostics--setup-hint (setup-kind)
   "Return conservative setup guidance for SETUP-KIND."
   (if (eq setup-kind 'wrapper-command)
-      "Check `pichat-rpc-command'; wrappers need an explicit `pichat-diagnostics-interactive-command'."
+      "Check `pichat-rpc-command'. Wrappers need an explicit `pichat-diagnostics-interactive-command'."
     "Check `pichat-pi-executable', or run `pichat-diagnostics-open-interactive-pi' for /login and /model setup."))
 
 (cl-defun pichat-chat-diagnostics-summary
@@ -458,7 +458,7 @@ other terminals.  For custom wrappers, set the option
   (interactive)
   ;; Do not resolve a project through TRAMP just to reject this command.
   (when (and (not session) (file-remote-p default-directory))
-    (user-error "PiChat cannot open an SSH setup terminal; run setup on the target"))
+    (user-error "PiChat cannot open an SSH setup terminal. Run setup on the target"))
   (let* ((session (pichat-chat-diagnostics--session session))
          (_capability
           (when session
@@ -470,7 +470,7 @@ other terminals.  For custom wrappers, set the option
     (when (or (eq (pichat-transport-kind (or transport pichat-transport-local)) 'ssh)
               (file-remote-p (if session (pichat-session-emacs-cwd session)
                                default-directory)))
-      (user-error "PiChat cannot open an SSH setup terminal; run setup on the target"))
+      (user-error "PiChat cannot open an SSH setup terminal. Run setup on the target"))
     (unless (and (consp argv)
                  (cl-every (lambda (arg)
                              (and (stringp arg) (not (string-empty-p arg))))

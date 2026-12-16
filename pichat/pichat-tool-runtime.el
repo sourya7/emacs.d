@@ -46,8 +46,8 @@ Make the helper and optional SKILL-FILE available at SESSION's target."
           (pichat-chat-diagnostics-record
            session :origin 'tool-control
            :message (if cleanup
-                        "Remote shutdown is uncertain; private startup files retained on target"
-                      "Remote shutdown is uncertain; actual Pi exit is unverified"))))
+                        "Remote shutdown is uncertain. Private startup files retained on target"
+                      "Remote shutdown is uncertain. Actual Pi exit is unverified"))))
        (cleanup
         (condition-case err (funcall cleanup)
           (error (pichat-chat-diagnostics-record
@@ -185,7 +185,7 @@ and extension activation changes do not trigger it automatically."
                         (pichat-rpc-extension-ui-value session (plist-get record :id) "ack"))
                       (setq payload t) (complete) t)
                      ((member (plist-get record :method) '("input" "select" "confirm" "editor"))
-                      (error "Enabling extension tools requires user interaction; configure Pi on this target first"))))
+                      (error "Enabling extension tools requires user interaction. Configure Pi on this target first"))))
                    ("extension_error" (error "Pi extension startup/control error"))
                    ((or "agent_start" "message_start") (error "Unexpected model activity during tool verification")))
                (error (finish nil (error-message-string err)) t)))))
@@ -194,7 +194,7 @@ and extension activation changes do not trigger it automatically."
             (run-at-time pichat-tool-discovery-timeout nil
                          (lambda ()
                            (finish nil (if mcp
-                                           (format "Timed out verifying MCP tools: %s; check pi mcp list"
+                                           (format "Timed out verifying MCP tools: %s. Check pi mcp list"
                                                    (string-join mcp ", "))
                                          "Timed out enabling selected extension tools")))))
       (condition-case err

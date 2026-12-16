@@ -314,7 +314,7 @@ SESSION.  Return non-nil if SESSION is preferred again."
 (defun pichat--reject-restarting-preferred-scope (key)
   "Do not create a replacement preferred runtime for restarting scope KEY."
   (when (pichat--restarting-runtime-for-scope key)
-    (user-error "A PiChat runtime is restarting in this scope; wait or recover it")))
+    (user-error "A PiChat runtime is restarting in this scope. Wait or recover it")))
 
 (defun pichat-session-for-directory (&optional directory)
   "Return an existing live PiChat session for DIRECTORY's scope, if any.
@@ -402,7 +402,7 @@ Signal a `user-error' for an invalid or contradictory PROFILE."
     (unless (memq persistence '(persistent ephemeral))
       (user-error "Invalid PiChat persistence: %S" persistence))
     (when (plist-member profile :execution)
-      (user-error "Obsolete :execution option; select a PiChat :preset instead"))
+      (user-error "Obsolete :execution option. Select a PiChat :preset instead"))
     (unless (or (eq preset 'default) (pichat-presets-defined-p preset))
       (user-error "Unknown PiChat launch preset: %S" preset))
     (when tools
@@ -565,7 +565,7 @@ Prevent a second writer for the same saved session file."
     (unless (and (equal (pichat-transport-id transport)
                         (plist-get selection :transport-id))
                  (equal transport (plist-get selection :transport)))
-      (user-error "Selected conversation target or path context changed; reselect it"))
+      (user-error "Selected conversation target or path context changed. Reselect it"))
     (unless (or (null source)
                 (eq (pichat-session-transport source)
                     (plist-get selection :transport)))
@@ -584,7 +584,7 @@ Prevent a second writer for the same saved session file."
                        '((?o "Open")
                          (?c "Cancel"))))
             (?o (pichat-chat-open conflict)
-                (user-error "Opened existing chat; no new writer was started"))
+                (user-error "Opened existing chat. No new writer was started"))
             (_ (user-error "Selected saved conversation launch cancelled"))))
         (when reservation
           (user-error "A PiChat launch is already loading this saved conversation"))
@@ -853,7 +853,7 @@ saved session the runtime then loads.
 The returned runtime captures resolved configuration and path context.  It does
 not become current/preferred and no RPC process or chat is created."
   (when (plist-member launch-options :execution)
-    (user-error "Obsolete :execution option; select a PiChat :preset instead"))
+    (user-error "Obsolete :execution option. Select a PiChat :preset instead"))
   (when (and (plist-get launch-options :preset)
              (plist-get launch-options :preset-spec))
     (user-error "Use either a PiChat :preset name or a :preset-spec snapshot"))
@@ -1041,7 +1041,7 @@ provider/model syntax with a provider present in MODELS."
                         (string-suffix-p (concat ":" level) model-id))
                       pichat--thinking-level-names))
             (user-error
-             "Unlisted model IDs cannot include a thinking-level suffix; use models.json"))
+             "Unlisted model IDs cannot include a thinking-level suffix. Use models.json"))
           (format "%s/%s" provider model-id))))))
 
 (defun pichat-read-model-table-choice (prompt models &optional allow-unlisted)
@@ -1141,7 +1141,7 @@ echo area without calling CALLBACK.  Return the listing process; its
                              (pichat-buffer-name "Model List Errors")) t)
                            (goto-char (point-min))
                            (special-mode)
-                           (message "Listing Pi models failed (exit %d); see %s"
+                           (message "Listing Pi models failed (exit %d). See %s"
                                     status (buffer-name)))))
                    (when (buffer-live-p stdout)
                      (kill-buffer stdout))
@@ -1461,7 +1461,7 @@ This is the first implementation check; it does not send an LLM prompt."
   "Return the restart draft or report that reconfiguration is closed."
   (pichat-transient-check-target
    (pichat-transient-draft 'pichat-reconfigure-menu)
-   "Reconfiguration closed; reopen it before choosing an action"))
+   "Reconfiguration closed. Reopen it before choosing an action"))
 
 (defun pichat--launch-show (context &optional arguments)
   "Display the launcher for CONTEXT with its staged launch ARGUMENTS."
@@ -1474,7 +1474,7 @@ This is the first implementation check; it does not send an LLM prompt."
   "Return the launch configuration or report that the launcher is closed."
   (pichat-transient-check-target
    (pichat--launch-menu-context)
-   "Launcher closed; reopen it before choosing an action"))
+   "Launcher closed. Reopen it before choosing an action"))
 
 (cl-defun pichat--reconfigure-menu-state
     (&optional (draft (pichat-transient-draft 'pichat-reconfigure-menu)))
@@ -1598,7 +1598,7 @@ choice changes, clear Tools customization and the model override."
   (when (member "--native" arguments)
     (user-error "Native PiChat launch is no longer supported"))
   (when (member "--manual-runner" arguments)
-    (user-error "Obsolete --manual-runner; use --preset=manual"))
+    (user-error "Obsolete --manual-runner. Use --preset=manual"))
   (let* ((global-p (member "--global" arguments))
          (ephemeral-p (member "--ephemeral" arguments))
          (prompt-p (member "--model" arguments))
@@ -2015,7 +2015,7 @@ choices are not part of a preset."
          (rename (lambda (spec) (or (cdr (assoc spec renamed)) spec)))
          (model (plist-get profile :model)))
     (unless (or (stringp model) (eq model 'default))
-      (user-error "Choose a concrete model with m first; a choice at launch cannot be saved"))
+      (user-error "Choose a concrete model with m before saving"))
     (append
      (list :description
            (if (and (eq source name) (not tools) (not added))
@@ -2097,7 +2097,7 @@ in the launcher (and stay listed under Added)."
                            (list (plist-get context :directory)
                                  (plist-get profile :scope)
                                  (plist-get profile :target)))))
-      (user-error "Tools were selected for another target or scope; reopen x Tools"))
+      (user-error "Tools were selected for another target or scope. Reopen x Tools"))
     (when (and (eq (plist-get profile :scope) 'current)
                (functionp (plist-get context :current-scope-function)))
       (let ((selected-scope
@@ -2117,7 +2117,7 @@ in the launcher (and stay listed under Added)."
             (funcall (plist-get profile :display-function) current-chat)
             current-chat)
         (when (stringp current-chat)
-          (message "PiChat: current chat unavailable (%s); using preferred launch"
+          (message "PiChat: current chat unavailable (%s). Using preferred launch"
                    current-chat))
         (pichat--open-launch-profile profile (plist-get context :directory))))))
 
@@ -2163,7 +2163,7 @@ says when it does not, and what blocks it."
       ((and (plist-get scope :empty-unwritten)
             (pichat-reconfigure-effective-change-p
              (plist-get scope :base) (plist-get scope :draft)))
-       "Action\nNew empty Pi session; keep chat and draft")
+       "Action\nNew empty Pi session, keep chat and draft")
       (t "Action")))))
 
 (defun pichat--reconfigure-blockers (scope)
@@ -2440,7 +2440,7 @@ or a changed runtime ignores the result."
   "Reject a restart draft whose ORIGIN no longer identifies its runtime."
   (pichat-transient-check-target
    (pichat-reconfigure-origin-current-p origin)
-   "Runtime changed; reopen reconfiguration"))
+   "Runtime changed. Reopen reconfiguration"))
 
 (defun pichat--reconfigure-recovery-target ()
   "Return the runtime if its captured restart still needs recovery."
@@ -2452,7 +2452,7 @@ or a changed runtime ignores the result."
           (eq operation (pichat-session-restart-operation session))
           (memq (plist-get operation :phase) '(failed left-stopped))
           session)
-     "Runtime recovery changed or closed; reopen the launcher")))
+     "Runtime recovery changed or closed. Reopen the launcher")))
 
 (defun pichat--reconfigure-recovery-run (choice)
   "Execute the explicitly selected failed-runtime recovery CHOICE."
@@ -2478,7 +2478,7 @@ or a changed runtime ignores the result."
   "Keep the failed runtime and readable last-synchronized snapshot stopped."
   (interactive)
   (pichat-reconfigure-leave-stopped (pichat--reconfigure-recovery-target))
-  (message "PiChat runtime left stopped; conversation snapshot retained"))
+  (message "PiChat runtime left stopped. Conversation snapshot retained"))
 
 (defun pichat--reconfigure-recovery-description ()
   "Describe the failure retained with the current runtime."

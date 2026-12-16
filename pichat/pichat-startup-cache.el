@@ -195,7 +195,7 @@ The cache retains the assets; callers do not clean them up."
   (let ((connection (pichat-transport--connection transport)))
     (unless connection (error "Startup cache requires a captured SSH transport"))
     (when (pichat-transport-busy-p transport)
-      (error "SSH connection is busy; defer startup cache acquisition"))
+      (error "SSH connection is busy. Defer startup cache acquisition"))
     (let ((pichat-transport--active-connections
            (cons connection pichat-transport--active-connections))
           (tramp-remote-path (or (pichat-transport-remote-path transport)

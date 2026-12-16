@@ -240,14 +240,14 @@ of the same saved session file match.  Reading never starts Jobs execution."
     (unless (and rendered (eq (car rendered) session)
                  (not pichat-sessions--stale-p)
                  (equal (cdr rendered) (pichat-sessions--session-source-token session)))
-      (user-error "PiChat Session History is not synchronized; refresh before bookmarking"))
+      (user-error "PiChat Session History is not synchronized. Refresh before bookmarking"))
     (let ((id (pichat-sessions-entry-id-at-point)))
       (unless (and (stringp id) (gethash id pichat-sessions--nodes))
         (user-error "Move point to a Session History entry to bookmark it"))
       (let ((record (pichat-bookmark-make-record session id)))
         (unless (and (eq rendered pichat-sessions--rendered-source)
                      (equal (cdr rendered) (pichat-sessions--session-source-token session)))
-          (user-error "PiChat Session History changed during bookmark capture; refresh and try again"))
+          (user-error "PiChat Session History changed during bookmark capture. Refresh and try again"))
         record))))
 
 (define-derived-mode pichat-sessions-mode pichat-view-mode "PiChat-History"
@@ -870,8 +870,8 @@ FOLDED records collapsed branch segments.  EVIL-NORMAL-P selects matching help."
                         'mouse-face 'highlight
                         'help-echo
                         (if evil-normal-p
-                            "RET: jump; z v: preview; other actions: M-x"
-                          "RET: jump to active chat entry; v: preview; f: fork; d: details")
+                            "RET: jump · z v: preview · other actions: M-x"
+                          "RET: jump to active chat entry · v: preview · f: fork · d: details")
                         'face (pichat-sessions--entry-face node)))
     (insert "\n")))
 
@@ -2593,14 +2593,14 @@ SOURCE-TOKEN identifies the pre-fork source and ORIGIN-BUFFER owns the command."
   "Report prompt restoration RESULT for completed fork CONTEXT."
   (let ((warning
          (if (plist-get context :has-images)
-             "; historical images were not restored (text only)"
+             ". Historical images were not restored (text only)"
            "")))
     (pcase result
       ('copied
-       (message "Fork created; existing draft kept and fork prompt copied to kill ring%s"
+       (message "Fork created. Existing draft kept, prompt copied to kill ring%s"
                 warning))
       ((or 'inserted 'replaced)
-       (message "Forked from “%s”; edit the restored prompt and submit when ready%s"
+       (message "Forked from “%s”. Edit the restored prompt and submit when ready%s"
                 (plist-get context :summary) warning))
       (_
        (message "Fork created, but prompt restoration returned an unknown result%s"
@@ -2632,7 +2632,7 @@ Return the chat buffer, or nil if no live buffer was obtained."
              (lambda () (setq result (pichat-chat-input-restore-fork-text text)))))
       (if (stringp text)
           (pichat-sessions--fork-result-message context result)
-        (message "PiChat fork created, but Pi did not return prompt text; existing draft was preserved")))))
+        (message "PiChat fork created, but Pi did not return prompt text. Existing draft preserved")))))
 
 (defun pichat-sessions--branch-response (context operation finish response response-session)
   "Handle a branch RESPONSE for CONTEXT and OPERATION, then call FINISH.
@@ -2641,7 +2641,7 @@ semantics and receives the original response data."
   (let ((session (plist-get context :session))
         (data (plist-get response :data)))
     (if (plist-get data :cancelled)
-        (message "PiChat %s cancelled; session history was unchanged" operation)
+        (message "PiChat %s cancelled. Session history unchanged" operation)
       (pichat-backend-get-state
        response-session
        (lambda (_state-response state-session)
@@ -2741,7 +2741,7 @@ semantics and receives the original response data."
   (interactive)
   (unless (pichat-sessions-preview--source-current-p)
     (pichat-sessions-preview--mark-stale)
-    (user-error "Branch preview is stale; refresh session history before forking"))
+    (user-error "Branch preview is stale. Refresh session history before forking"))
   (let* ((target (pichat-sessions--preview-nearest-user
                   pichat-sessions-preview--path))
          (entry (plist-get target :entry))
@@ -2765,7 +2765,7 @@ History entries are not session files, so this compatibility command never
 constructs or sends a source path.  Use `pichat-sessions-browse-files' instead."
   (interactive)
   (user-error
-   "History entries are not session files; use pichat-sessions-browse-files"))
+   "History entries are not session files. Use pichat-sessions-browse-files"))
 
 (make-obsolete 'pichat-sessions-switch-at-point
                'pichat-sessions-browse-files "2026-07-25")
@@ -2781,13 +2781,13 @@ rebinding the current runtime."
     (unless id (user-error "No entry at point"))
     (unless (pichat-sessions--user-message-entry-p entry)
       (user-error
-       "Select a user prompt to fork; press %s to preview this branch"
+       "Select a user prompt to fork. Press %s to preview this branch"
        (if (pichat-view-evil-normal-p) "z v" "v")))
     (unless (pichat-sessions--fork-source-current-p
              pichat-sessions-session pichat-sessions--source-token
              pichat-sessions--stale-p)
       (pichat-sessions--mark-stale)
-      (user-error "Session history is stale; refresh before forking"))
+      (user-error "Session history is stale. Refresh before forking"))
     (funcall (if independent
                  #'pichat-sessions--fork-into-independent-runtime
                #'pichat-sessions--request-fork)
@@ -2822,13 +2822,13 @@ rebinding the current runtime."
                  (equal pichat-sessions--source-token
                         (pichat-sessions--session-source-token session)))
       (pichat-sessions--mark-stale)
-      (user-error "Session history is stale; refresh before jumping"))
+      (user-error "Session history is stale. Refresh before jumping"))
     (unless (buffer-live-p chat-buffer)
       (user-error "Owning chat buffer is no longer live"))
     (let ((position (pichat-sessions--chat-entry-position chat-buffer id)))
       (unless position
         (user-error
-         "Entry is not in the active transcript; press %s to preview its branch"
+         "Entry is not in the active transcript. Press %s to preview its branch"
          (if (pichat-view-evil-normal-p) "z v" "v")))
       (with-current-buffer chat-buffer
         (goto-char position))
@@ -2904,7 +2904,7 @@ occurs only after switch success."
    session target
    (lambda (response response-session)
      (if (plist-get (plist-get response :data) :cancelled)
-         (message "PiChat source navigation cancelled; history was unchanged")
+         (message "PiChat source navigation cancelled. History unchanged")
        (if (eq direction 'back)
            (setf (pichat-session-session-file-back-stack session) remaining
                  (pichat-session-session-file-forward-stack session)

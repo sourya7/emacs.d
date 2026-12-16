@@ -103,7 +103,7 @@ origin window.  Direct runner calls already focus their result normally."
       ;; back to the current chat.  Local-independent renderers need only text.
       (when (and (memq policy '(origin-host emacs))
                  (not (and session directory)))
-        (user-error "Captured execution destination unavailable; select the artifact again"))
+        (user-error "Captured execution destination unavailable. Select the artifact again"))
       (let ((result (pichat-artifact-runner-start
                      (pichat-artifact-payload artifact) spec directory session
                      (list origin (nth 1 identity)))))

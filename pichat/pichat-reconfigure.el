@@ -168,7 +168,7 @@ omits the model comparison when describing other changes."
                        (pichat-chat-source-generation buffer)))))))
 
 (defconst pichat-reconfigure--job-blocker
-  "This runtime is owned by a job; use its job actions"
+  "This runtime is owned by a job. Use its job actions"
   "Reason a job-owned runtime cannot be reconfigured.")
 
 (defun pichat-reconfigure--chat-blockers (session)
@@ -420,7 +420,7 @@ CONTINUATION after every unresolved lifetime has a verified observer baseline."
            (t
             ;; Validate all identities before creating even the first observer.
             (unless (cl-every #'pichat-process-lifetime-supported-p pending)
-              (user-error "SSH writer identity is unknown; automatic recovery is unsafe"))
+              (user-error "SSH writer identity is unknown. Automatic recovery is unsafe"))
             (dolist (process pending)
               (let ((observed-process process)
                     (identity (copy-sequence (process-get process 'pichat-lifetime))))
@@ -501,7 +501,7 @@ late callbacks.  Never start a replacement while the old process is live."
                       (pichat-reconfigure--shutdown-safe-p operation)))
                (finish t nil))
               ((>= (float-time) deadline)
-               (finish nil "Timed out confirming old Pi process shutdown; replacement was not started"))
+               (finish nil "Timed out confirming old Pi process shutdown. Replacement was not started"))
               (t (setq timer (run-at-time 0.05 nil #'poll)))))))
       (condition-case err
           (progn
@@ -633,7 +633,7 @@ permits only the metadata tail from guarded settings RPCs."
                   id file (plist-get entries :entries)
                   (plist-get entries :leafId))))
       (unless (pichat-reconfigure--restored-entry-tail-p retained cache writes)
-        (user-error "Reloaded conversation changed; retained snapshot was not replaced"))
+        (user-error "Reloaded conversation changed. Retained snapshot was not replaced"))
       cache)))
 
 (defun pichat-reconfigure-validate-empty-replacement (origin state entries)
@@ -716,7 +716,7 @@ An operation must recheck the origin and state before stopping the process."
          (expired ()
            (when (and request-id (not finished))
              (pichat-rpc-cancel-request session request-id))
-           (finish '("Timed out waiting for Pi state; the runtime was not stopped")))
+           (finish '("Timed out waiting for Pi state. The runtime was not stopped")))
          (failed (response _session)
            (finish (list (format "Pi state request failed: %s"
                                  (or (plist-get response :error) "unknown error")))))
@@ -860,7 +860,7 @@ process generation to check."
                 (when (buffer-live-p buffer)
                   (with-current-buffer buffer
                     (pichat-chat-set-status
-                     'restart (format "[restart failed: %s; snapshot retained]"
+                     'restart (format "[restart failed: %s. Snapshot retained]"
                                       (truncate-string-to-width reason 140 nil nil t)))))))
           (when callback (funcall callback nil reason))))))))
 
@@ -1020,7 +1020,7 @@ STATE is the replacement's current `get_state' response."
          (old (plist-get (plist-get operation :origin) :process)))
     (when (or (process-live-p old)
               (not (pichat-reconfigure--shutdown-safe-p operation)))
-      (user-error "Old Pi shutdown is unconfirmed; replacement was not started"))
+      (user-error "Old Pi shutdown is unconfirmed. Replacement was not started"))
     (plist-put operation :phase 'starting)
     (let ((configuration (plist-get operation :active-configuration)))
       (pichat-rpc-start session (plist-get operation :command)
@@ -1083,7 +1083,7 @@ Only recovery may pass ALLOW-STOPPED for an already-confirmed stopped runtime."
                    (pichat-reconfigure--finish operation nil reason))))))
         (if allow-stopped (start)
           (pichat-reconfigure--finish
-           operation nil "Old Pi process was not live; replacement was not started"))))))
+           operation nil "Old Pi process was not live. Replacement was not started"))))))
 
 (defun pichat-reconfigure--continue-after-preflight (operation requested result)
   "Validate REQUESTED and begin stopping OPERATION after fresh safe RESULT."
@@ -1188,7 +1188,7 @@ The launcher enters this operation only after explicit confirmation."
     (unless (and (pichat-session-p session)
                  (not (pichat-session-restart-operation session))
                  (pichat-reconfigure-origin-current-p origin))
-      (user-error "Runtime or conversation changed; reopen reconfiguration"))
+      (user-error "Runtime or conversation changed. Reopen reconfiguration"))
     ;; Resolve before installing the operation or stopping Pi.  Admission must
     ;; not reconnect to an uncertain target just to recover this source key.
     (when-let* ((transport (plist-get operation :transport))
@@ -1303,7 +1303,7 @@ never silently permit an unowned writer to remain active."
       (when (buffer-live-p buffer)
         (with-current-buffer buffer
           (pichat-chat-set-status
-           'restart "[runtime stopped; last synchronized snapshot retained]"))))
+           'restart "[runtime stopped. Last synchronized snapshot retained]"))))
     t))
 
 (provide 'pichat-reconfigure)

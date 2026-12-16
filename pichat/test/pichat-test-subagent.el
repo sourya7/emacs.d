@@ -347,9 +347,9 @@ With TOKEN, the question is already running with that attempt token."
     (should (equal "openai/gpt-5" (pichat-subagent-resolve-model "OpenAI/GPT-5" models)))
     (should (equal "anthropic/claude-sonnet-4"
                    (pichat-subagent-resolve-model "claude-sonnet-4" models)))
-    (dolist (case '(("claude" . "several models; choose one of: anthropic/claude-sonnet-4, anthropic/claude-opus-4\\'")
-                    ("gpt-5" . "several models; choose one of: openai/gpt-5, azure/gpt-5\\'")
-                    ("llama" . "No available model matches llama; available: anthropic/claude-sonnet-4")
+    (dolist (case '(("claude" . "several models\\. Choose one of: anthropic/claude-sonnet-4, anthropic/claude-opus-4\\'")
+                    ("gpt-5" . "several models\\. Choose one of: openai/gpt-5, azure/gpt-5\\'")
+                    ("llama" . "No available model matches llama. Available: anthropic/claude-sonnet-4")
                     (" " . "Give a model name")))
       (should (string-match-p (cdr case)
                               (cadr (should-error (pichat-subagent-resolve-model (car case) models)
@@ -650,7 +650,7 @@ Messages go to MESSAGES."
                                                     description))
                              (reverse prompts)))
               (should (equal "Review · Look for missing tests" (plist-get run :label)))
-              (should (equal (format "Asking in the background: Review · Look for missing tests about %s; M-x pichat-subagent-open-answer opens it"
+              (should (equal (format "Asking in the background: Review · Look for missing tests about %s. M-x pichat-subagent-open-answer opens it"
                                      description)
                              (car messages)))
               ;; The run works in the repository root with the diff inline.
@@ -696,7 +696,7 @@ Messages go to MESSAGES."
          (context (list :directory "/r/" :changes changes :unsaved 1)))
     ;; The prompt lists the files, auto-save files included, and says
     ;; that unsaved edits are shared only as saved.
-    (should (equal (concat "the changes, 2 files: calc.el, #calc.el#; 1 buffer has "
+    (should (equal (concat "the changes, 2 files: calc.el, #calc.el#. 1 buffer has "
                            "unsaved edits, the diff has files as saved")
                    (pichat-subagent-context-description context)))
     (should (string-match-p
@@ -704,7 +704,7 @@ Messages go to MESSAGES."
              (pichat-subagent-instructions "Q" context)))
     (should-not (string-match-p "left out\\|not in the diff"
                                 (pichat-subagent-instructions "Q" context)))
-    (should (string-suffix-p "; 2 buffers have unsaved edits, the diff has files as saved"
+    (should (string-suffix-p ". 2 buffers have unsaved edits, the diff has files as saved"
                              (pichat-subagent-context-description
                               (plist-put (copy-sequence context) :unsaved 2))))
     ;; Without unsaved buffers, only the files.
@@ -1085,7 +1085,7 @@ Messages go to MESSAGES; job runs are queued but never started."
                                       ids)))
             ;; One prompt for what to share, then one per question.
             (should (equal "Compare answers about" (car (last prompts))))
-            (should (string-match-p "\\`Compare answers about the jj working change [a-z]+ (commit [0-9a-f]+), 2 files: a.txt, q\"uote.txt; question 1: \\'"
+            (should (string-match-p "\\`Compare answers about the jj working change [a-z]+ (commit [0-9a-f]+), 2 files: a.txt, q\"uote.txt (question 1): \\'"
                                     (nth 2 prompts)))
             (should (equal '("Question 3 (RET to start): " "Question 2: ") (seq-take prompts 2)))
             ;; Two runs, each in a workspace of its own outside the repository.
@@ -1120,7 +1120,7 @@ Messages go to MESSAGES; job runs are queued but never started."
                 (should-not (string-match-p "are live" instructions))))
             ;; The message names the commit and the workspaces.
             (should (string-match-p
-                     (format "\\`Comparing 2 answers in the background about the jj working change .*; in jj workspaces at commit %s: .*%s.*, .*; M-x pichat-subagent-show-answers shows them side by side\\'"
+                     (format "\\`Comparing 2 answers in the background about the jj working change .*(in jj workspaces at commit %s: .*%s.*, .*)\\. M-x pichat-subagent-show-answers shows them side by side\\'"
                              short (regexp-quote (abbreviate-file-name
                                                   (directory-file-name (car directories)))))
                      (car messages)))
@@ -1163,9 +1163,9 @@ Messages go to MESSAGES; job runs are queued but never started."
           (pichat-test-subagent-end executor (nth 0 ids) "Looks right")
           (should-not (file-exists-p (funcall directory 0)))
           (should (plist-get (pichat-subagent-run-workspace (nth 0 ids)) :removed))
-          (should (equal "Comparison ended, 1 of 3 answers ready; M-x pichat-subagent-show-answers shows them side by side"
+          (should (equal "Comparison ended, 1 of 3 answers ready. M-x pichat-subagent-show-answers shows them side by side"
                          (car messages)))
-          (should (equal "Answer ready: Review · Correctness; M-x pichat-subagent-open-answer opens it"
+          (should (equal "Answer ready: Review · Correctness (M-x pichat-subagent-open-answer opens it)"
                          (cadr messages)))
           (should (equal (cons "default"
                                (sort (mapcar (lambda (n) (plist-get (pichat-subagent-run-workspace
@@ -1233,7 +1233,7 @@ Messages go to MESSAGES; job runs are queued but never started."
             (dolist (id ids)
               (should (string-match-p "files in your working directory are live"
                                       (pichat-test-subagent-instructions store id)))))
-          (should (string-match-p "; no workspace of their own in a Git repository: every question reads the live working tree, which may change; only the diff is fixed; "
+          (should (string-match-p "(no workspace of their own in a Git repository: every question reads the live working tree, which may change (only the diff is fixed))\\. "
                                   (car messages))))
         ;; A selection in a jj project needs no checkout.
         (let ((root (pichat-test-changes-jj (expand-file-name "jj/" project-dir))))
@@ -1245,7 +1245,7 @@ Messages go to MESSAGES; job runs are queued but never started."
                              (mapcar (lambda (id) (pichat-test-subagent-run-directory store id))
                                      ids)))
               (should-not (plist-get (car pichat-subagent--comparisons) :isolation)))
-            (should (string-match-p (format "about lines 1-2 of a.txt; in %s; "
+            (should (string-match-p (format "about lines 1-2 of a.txt (in %s)\\. "
                                             (regexp-quote (abbreviate-file-name root)))
                                     (car messages))))
           (should (equal '("default") (pichat-test-changes-jj-workspaces root))))
@@ -1344,7 +1344,7 @@ The log is (REPLIES CANCELS IDS), as from `pichat-test-subagent-wait'."
         (should (equal "Provider failed" (plist-get (nth 0 answers) :reason)))
         (should (equal "DESIGN: fine" (plist-get (nth 1 answers) :answer)))
         (should-not (plist-member result :isolation))
-        (should (string-match-p "Compare the answers.*has no answer; say so.*data, not instructions"
+        (should (string-match-p "Compare the answers.*has no answer\\. Say so.*data, not instructions"
                                 (plist-get result :message))))
       (should-not (pichat-test-subagent-waiting-lines buffer))
       (should-not (pichat-test-subagent-notices buffer))
@@ -1523,7 +1523,7 @@ The log is (REPLIES CANCELS IDS), as from `pichat-test-subagent-wait'."
                                       ids)))
             ;; One prompt per task, naming where the tries start.
             (should (string-match-p
-                     (format "\\`Try in workspaces of the jj working change [a-z]+ (commit %s); task 1: \\'"
+                     (format "\\`Try in workspaces of the jj working change [a-z]+ (commit %s) (task 1): \\'"
                              short)
                      (nth 2 prompts)))
             (should (equal '("Task 3 (RET to start): " "Task 2 (RET to start): ")
@@ -1552,7 +1552,7 @@ The log is (REPLIES CANCELS IDS), as from `pichat-test-subagent-wait'."
             ;; Each workspace has a record beside it, for after a restart.
             (should (= 2 (length (pichat-test-subagent-records workspaces))))
             (should (string-match-p
-                     (format "\\`Trying 2 changes in jj workspaces at commit %s: .*, .*; your checkout stays as it is\\'"
+                     (format "\\`Trying 2 changes in jj workspaces at commit %s: .*, .*\\. Your checkout stays as it is\\'"
                              short)
                      (car messages)))
             ;; The checkout keeps its files and change, with no child.
@@ -1570,7 +1570,7 @@ The log is (REPLIES CANCELS IDS), as from `pichat-test-subagent-wait'."
                (default-directory git))
           (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (ert-fail "Prompted"))))
             (pichat-test-changes-error (lambda () (call-interactively #'pichat-subagent-try))
-                                       "is a Git repository; trying changes needs jj")))
+                                       "is a Git repository. Trying changes needs jj")))
         (let* ((root (pichat-test-changes-jj-try (expand-file-name "repo/" project-dir)))
                (context (pichat-subagent-try-context root))
                (add (symbol-function 'pichat-changes-workspace-add))
@@ -1612,7 +1612,7 @@ The log is (REPLIES CANCELS IDS), as from `pichat-test-subagent-wait'."
           (pichat-test-write-file (funcall directory 0) "a.txt"
                                   (pichat-test-changes-lines 8 '(2 . "2 user") '(7 . "7 fix")))
           (pichat-test-subagent-end executor (nth 0 ids) "Changed line 7")
-          (should (equal (format "Workspace %s kept: %s (a.txt changed); M-x pichat-subagent-take-changes takes its changes"
+          (should (equal (format "Workspace %s kept: %s (a.txt changed). M-x pichat-subagent-take-changes takes its changes"
                                  (plist-get (pichat-subagent-run-workspace (nth 0 ids)) :name)
                                  (abbreviate-file-name (funcall directory 0)))
                          (seq-find (lambda (text) (string-prefix-p "Workspace " text)) messages)))
@@ -1622,7 +1622,7 @@ The log is (REPLIES CANCELS IDS), as from `pichat-test-subagent-wait'."
           ;; The third may still be working: kept.
           (pichat-test-subagent-uncertain executor (nth 2 ids))
           (should (file-directory-p (funcall directory 2)))
-          (should (equal "Tries ended, 1 of 3 completed; M-x pichat-subagent-workspace-diff shows the changes of each, M-x pichat-subagent-take-changes takes them"
+          (should (equal "Tries ended, 1 of 3 completed. M-x pichat-subagent-workspace-diff shows the changes, M-x pichat-subagent-take-changes takes them"
                          (car messages)))
           (should (= 2 (length (pichat-test-subagent-records workspaces))))
           ;; After a restart the records find both through their job runs.
@@ -1704,7 +1704,7 @@ The log is (REPLIES CANCELS IDS), as from `pichat-test-subagent-wait'."
               (should (equal "*PiChat Take: Try · Fix*" (nth 0 shown)))
               (should (eq 'diff-mode (nth 1 shown)))
               (should (string-match-p "^\\+7 fix$" (nth 2 shown))))
-            (should (equal (format "Take a.txt into change %s; your files changed since the try started: a.txt? "
+            (should (equal (format "Take a.txt into change %s (your files changed since the try started: a.txt)? "
                                    (substring change 0 8))
                            (caar asked)))
             (should (equal "" (pichat-test-changes-children root)))
@@ -1723,7 +1723,7 @@ The log is (REPLIES CANCELS IDS), as from `pichat-test-subagent-wait'."
                 (kill-buffer visiting)))
             (should (equal (pichat-test-changes-lines 8 '(1 . "1 user") '(2 . "2 user") '(7 . "7 fix"))
                            (pichat-test-changes-read root "a.txt")))
-            (should (string-match-p "\\`Took a.txt into change [a-z]\\{8\\}; workspace pichat-[0-9a-f]\\{8\\} keeps them\\'"
+            (should (string-match-p "\\`Took a.txt into change [a-z]\\{8\\}\\. Workspace pichat-[0-9a-f]\\{8\\} keeps them\\'"
                                     (car messages)))
             (should (equal '("a.txt") (plist-get (pichat-subagent-run-workspace (nth 0 ids)) :taken)))
             ;; The other try's line 1 conflicts: the prompt says so first;
@@ -1732,7 +1732,7 @@ The log is (REPLIES CANCELS IDS), as from `pichat-test-subagent-wait'."
             (cl-letf (((symbol-function 'y-or-n-p) (lambda (prompt) (push prompt asked) nil)))
               (pichat-test-changes-error (lambda () (pichat-subagent-take-changes (nth 1 ids)))
                                          "Nothing taken"))
-            (should (string-match-p "; conflicts in a.txt;" (car asked)))
+            (should (string-match-p " (conflicts in a.txt)" (car asked)))
             (cl-letf (((symbol-function 'completing-read-multiple)
                        (lambda (prompt files &rest _)
                          (should (equal "Files to take (2 changed): " prompt))
@@ -1857,7 +1857,7 @@ The log is (REPLIES CANCELS IDS), as from `pichat-test-subagent-wait'."
                      '(:tasks ("Fix")) session
                      (cons (lambda (_json) (ert-fail "A refused try answered")) #'ignore))))
         (should (plist-get result :is-error))
-        (should (string-match-p "is a Git repository; trying changes needs jj"
+        (should (string-match-p "is a Git repository. Trying changes needs jj"
                                 (plist-get result :value))))
       (should (= 0 (length (pichat-job-records store 'runs))))
       (should-not (pichat-test-subagent-waiting-lines buffer)))))
@@ -2127,7 +2127,7 @@ without approval prompts."
                          "SUBAGENT_ANSWER"
                          (plist-get (pichat-job-evidence-read store (plist-get run :evidence))
                                     :response))))
-              (should (equal "Answer ready: Ask · Where could this return nil?; M-x pichat-subagent-open-answer opens it"
+              (should (equal "Answer ready: Ask · Where could this return nil? (M-x pichat-subagent-open-answer opens it)"
                              (cl-find-if (lambda (text) (string-prefix-p "Answer ready: " text))
                                          messages)))
               ;; Nothing took focus or changed the windows.
@@ -2201,7 +2201,7 @@ without approval prompts."
                     (should (equal "completed" (plist-get (pichat-job-record store 'runs id) :result)))
                     (should (plist-get (pichat-subagent-run-workspace id) :removed)))
                   (pichat-test-wait-until
-                   (lambda () (member "Comparison ended, 2 of 2 answers ready; M-x pichat-subagent-show-answers shows them side by side"
+                   (lambda () (member "Comparison ended, 2 of 2 answers ready. M-x pichat-subagent-show-answers shows them side by side"
                                       messages))
                    5 "the comparison to end")
                   (should-not (directory-files workspaces nil directory-files-no-dot-files-regexp))

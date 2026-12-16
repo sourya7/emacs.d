@@ -759,7 +759,7 @@ A historical active leaf in the fresh entries blocks the restart."
          origin (lambda (blockers _state) (setq result blockers)))
         (pichat-test-wait-until (lambda () result) 2 "preflight timeout")
         (should (equal cancelled "pending-request"))
-        (should (member "Timed out waiting for Pi state; the runtime was not stopped"
+        (should (member "Timed out waiting for Pi state. The runtime was not stopped"
                         result))
         (should (eq (pichat-session-process session) proc))
         (should (process-live-p proc))))))

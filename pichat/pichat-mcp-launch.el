@@ -79,7 +79,7 @@ of the launch argv; never write it back to the explicit Tools snapshot."
                           (unless servers
                             (user-error "MCP discovery failed for %s: %s"
                                         (string-join (plist-get snapshot :names) ", ")
-                                        (or errors "no MCP servers; check project trust and pi mcp list")))
+                                        (or errors "No MCP servers. Check project trust and pi mcp list")))
                           (pcase-let ((`(,allowlist . ,probe) (pichat-mcp-launch--arguments args snapshot)))
                             (if (pichat-tool-selection-mcp-indirect-p snapshot servers)
                                 (setq cancel
@@ -111,7 +111,7 @@ of the launch argv; never write it back to the explicit Tools snapshot."
 CURRENT-P, when supplied, must still hold after processing probe events."
   (if (not (plist-get (pichat-session-tool-selection session) :mcp)) argv
     (when (pichat-transport-busy-p (pichat-session-transport session))
-      (user-error "SSH connection is busy; defer MCP launch discovery"))
+      (user-error "SSH connection is busy. Defer MCP launch discovery"))
     (let (result cancel)
       (unwind-protect
           (progn

@@ -127,7 +127,7 @@ Settled messages come first; LIVE marks those of the reply in progress."
          (count (pichat-tools-count-param params :messages pichat-chat-tools-default-messages
                                           pichat-chat-tools-max-messages 1))
          (session (or (pichat-session-by-runtime-id id)
-                      (user-error "Unknown runtime ID: %s; list chats again" id)))
+                      (user-error "Unknown runtime ID: %s. List chats again" id)))
          (messages (pichat-chat-tools--messages session)))
     (pichat-tools-json
      (append

@@ -184,13 +184,13 @@ Call with file name handlers disabled.  HANDLERS are the caller's, used
 only to recognize remote names in jj metadata."
   (unless (file-directory-p directory)
     (pichat-job-workspace--fail
-     "Workspace %s does not exist; create it or choose another" directory))
+     "Workspace %s does not exist. Create it or choose another" directory))
   (let* ((true (file-name-as-directory (file-truename directory)))
          (root (locate-dominating-file
                 true (lambda (dir) (file-directory-p (expand-file-name ".jj" dir))))))
     (unless root
       (pichat-job-workspace--fail
-       "Workspace %s is not in a jj workspace; choose one, or let runs of this job overlap"
+       "Workspace %s is not in a jj workspace. Choose one, or let runs of this job overlap"
        directory))
     (setq root (file-name-as-directory (file-truename root)))
     (let* ((dot (expand-file-name ".jj/" root))
@@ -198,7 +198,7 @@ only to recognize remote names in jj metadata."
            (incomplete
             (lambda (detail)
               (pichat-job-workspace--fail
-               "Workspace %s has incomplete jj metadata (%s); check it with jj workspace list"
+               "Workspace %s has incomplete jj metadata (%s). Check it with jj workspace list"
                root detail)))
            (repository
             (if (file-directory-p link)
@@ -212,13 +212,13 @@ only to recognize remote names in jj metadata."
                   (when (or (pichat-job-workspace--remote-p pointer handlers)
                             (pichat-job-workspace--remote-p expanded handlers))
                     (pichat-job-workspace--fail
-                     "Workspace %s names a remote repository; one run per workspace works only on this machine"
+                     "Workspace %s names a remote repository. One run per workspace works only on this machine"
                      root))
                   expanded)))))
       (unless (and (file-directory-p repository)
                    (file-directory-p (expand-file-name "store" repository)))
         (pichat-job-workspace--fail
-         "Workspace %s names a missing repository; check it with jj workspace list"
+         "Workspace %s names a missing repository. Check it with jj workspace list"
          root))
       (setq repository (file-name-as-directory (file-truename repository)))
       (unless (pichat-job-workspace--text (expand-file-name "store/type" repository))
@@ -238,7 +238,7 @@ only to recognize remote names in jj metadata."
         (let ((label (decode-coding-string name 'utf-8)))
           (unless (member name names)
             (pichat-job-workspace--fail
-             "Workspace %s (%s) is no longer a workspace of its repository; it was forgotten.  Add it again with jj workspace add, or choose another"
+             "Workspace %s (%s) is no longer registered in its repository. Add it again with jj workspace add, or choose another"
              root label))
           (let ((registered (pichat-job-workspace--registered-path repository name)))
             (when (eq registered :malformed)
@@ -247,7 +247,7 @@ only to recognize remote names in jj metadata."
                         (and (file-directory-p registered)
                              (equal (file-name-as-directory (file-truename registered)) root)))
               (pichat-job-workspace--fail
-               "Workspace %s claims to be %s, which its repository keeps at %s; it is a copy or was moved.  Use the workspace jj lists"
+               "Workspace %s claims to be %s, but the repository keeps it at %s, so it is a copy or was moved. Use the workspace jj lists"
                root label registered)))
           (list :root root :repository repository :name label
                 :instance (pichat-job-workspace--instance dot)
@@ -272,7 +272,7 @@ files are read: remote names are refused before any file access."
     (pichat-job-workspace--fail "Workspace must be an absolute directory"))
   (when (file-remote-p directory)
     (pichat-job-workspace--fail
-     "Workspace %s is remote; one run per workspace works only on this machine"
+     "Workspace %s is remote. One run per workspace works only on this machine"
      directory))
   (let ((handlers file-name-handler-alist)
         (file-name-handler-alist nil))

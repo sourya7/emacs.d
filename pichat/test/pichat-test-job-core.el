@@ -2403,7 +2403,7 @@ and OTHER is a workspace named like W1 of another repository."
         (make-directory plain)
         (make-directory (expand-file-name ".jj/working_copy" broken) t)
         (with-temp-file (expand-file-name ".jj/repo" broken) (insert "../../nowhere/.jj/repo"))
-        (dolist (case `((,plain . "is not in a jj workspace; choose one")
+        (dolist (case `((,plain . "is not in a jj workspace. Choose one")
                         (,(expand-file-name "missing/" directory) . "does not exist")
                         (,broken . "names a missing repository")
                         ("/ssh:host:/srv/project/" . "is remote")))
@@ -2442,11 +2442,11 @@ and OTHER is a workspace named like W1 of another repository."
           (pichat-test-jj-write-view
            store-directory (seq-remove (lambda (workspace) (equal (car workspace) "forgotten"))
                                        (pichat-test-jj--workspaces store-directory)))
-          (refused forgotten "(forgotten) is no longer a workspace of its repository; it was forgotten"))
+          (refused forgotten "(forgotten) is no longer registered in its repository"))
         ;; A copy of a workspace claims a name the repository keeps elsewhere.
         (let ((copy (expand-file-name "ws/copy/" directory)))
           (copy-directory (directory-file-name w1) (directory-file-name copy) t t)
-          (refused copy "claims to be one, which its repository keeps at"))
+          (refused copy "claims to be one, but the repository keeps it at"))
         ;; A workspace created again at the same path is another workspace.
         (let ((before (pichat-job-workspace-identity w2)))
           (delete-directory (expand-file-name ".jj" w2) t)
@@ -2488,7 +2488,7 @@ and OTHER is a workspace named like W1 of another repository."
         (with-temp-file (expand-file-name ".jj/repo" w2) (insert pointer))
         (let ((err (should-error (pichat-job-workspace-identity w2)
                                  :type 'pichat-job-workspace-error)))
-          (should (string-match-p "names a remote repository; one run per workspace works only on this machine"
+          (should (string-match-p "names a remote repository. One run per workspace works only on this machine"
                                   (cadr err))))
         ;; The background check before the queued run starts says the same.
         (should (string-match-p "names a remote repository"
@@ -2815,7 +2815,7 @@ and OTHER is a workspace named like W1 of another repository."
           (should (file-directory-p (expand-file-name ".jj" two)))
           (let ((reason (pichat-job-workspace-recheck store queued)))
             (should (string-match-p (concat "\\`Workspace " (regexp-quote two)
-                                            " (two) is no longer a workspace of its repository")
+                                            " (two) is no longer registered in its repository")
                                     reason))
             (should-error (pichat-job-claim store queued) :type 'pichat-job-error)
             (should (equal "queued" (plist-get (pichat-job-record store 'runs queued) :state)))
@@ -2831,7 +2831,7 @@ and OTHER is a workspace named like W1 of another repository."
                            (list (plist-get now :root) (plist-get now :repository)
                                  (plist-get now :name)))))
           (let ((reason (pichat-job-workspace-recheck store queued)))
-            (should (equal reason (format "Workspace %s was replaced after the run was queued; check it and start the job again"
+            (should (equal reason (format "Workspace %s was replaced after the run was queued. Check it and start the job again"
                                           one)))
             (should-error (pichat-job-claim store queued) :type 'pichat-job-error)
             (should (equal "queued" (plist-get (pichat-job-record store 'runs queued) :state)))))))))

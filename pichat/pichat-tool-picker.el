@@ -1002,7 +1002,7 @@ MODEL and added EXTENSIONS also apply to discovery, whose results can be
 reused from the owner's DISCOVERY draft.  A list already open on the same
 DISCOVERY is discarded without calling its callback.  Return the buffer."
   (when (eq (plist-get preset :tools) :default)
-    (user-error "Preset %s uses Pi defaults; Tools cannot customize it" (plist-get preset :name)))
+    (user-error "Preset %s uses Pi defaults. Tools cannot customize it" (plist-get preset :name)))
   (pcase-let* ((`(,runtime-cwd . ,probe-context)
                 (pichat-tool-picker-discovery-context
                  preset directory transport executable model extensions))

@@ -414,7 +414,7 @@ changed by this operation."
                  (eq (pichat-session-buffer session) origin)
                  (= editor-generation
                     (buffer-local-value 'pichat-chat--editor-generation origin)))
-      (user-error "PiChat clipboard destination changed; acquire again"))
+      (user-error "PiChat clipboard destination changed. Acquire it again"))
     (with-current-buffer origin
       ;; Output waits can run timers: validate all retained records again,
       ;; not only the pending list used by `pichat-chat--add-attachment'.

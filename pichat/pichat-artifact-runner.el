@@ -119,7 +119,7 @@ it need not represent a live RPC process.")
   "Describe output availability, omitting Emacs-only paths when FOR-AGENT."
   (cond
    (pichat-artifact-runner--output-file
-    (format "Output: %s; %soutput at %s (%d bytes captured%s)"
+    (format "Output: %s, %soutput at %s (%d bytes captured%s)"
             (if pichat-artifact-runner--preview-truncated
                 "preview shown" "full output shown in view")
             (if (> pichat-artifact-runner--discarded-bytes 0)
@@ -128,21 +128,21 @@ it need not represent a live RPC process.")
             pichat-artifact-runner--output-bytes
             (concat
              (if (> pichat-artifact-runner--discarded-bytes 0)
-                 (format "; %d bytes discarded at safety limit"
+                 (format ", %d bytes discarded at safety limit"
                          pichat-artifact-runner--discarded-bytes) "")
              (if pichat-artifact-runner--session ""
-               "; Emacs-local, Pi access not verified"))))
+               ", Emacs-local, Pi access not verified"))))
    (pichat-artifact-runner--capture-error
     (concat "Output: full output unavailable to Pi ("
             (pichat-artifact-result-bounded pichat-artifact-runner--capture-error)
             ")"
             (if (or for-agent (not pichat-artifact-runner--staging)) ""
-              (format "; Emacs-only staging file: %s"
+              (format ". Emacs-only staging file: %s"
                       pichat-artifact-runner--staging))))
    (pichat-artifact-runner--staging
     (if (eq pichat-artifact-runner--status 'publishing)
-        "Output: preview shown; publishing full output to Pi's host"
-      "Output: preview shown; collecting full output (not yet available to Pi)"))
+        "Output: preview shown. Publishing full output to Pi's host"
+      "Output: preview shown. Collecting full output (not yet available to Pi)"))
    (t "Output: preview shown")))
 
 (defun pichat-artifact-runner--agent-output-description ()
@@ -151,13 +151,13 @@ it need not represent a live RPC process.")
    (pichat-artifact-runner--output-file
     (concat "Output excerpt — "
             (if (> pichat-artifact-runner--discarded-bytes 0)
-                (format "INCOMPLETE output at %s (%d bytes captured; %d discarded)"
+                (format "INCOMPLETE output at %s (%d bytes captured, %d discarded)"
                         pichat-artifact-runner--output-file
                         pichat-artifact-runner--output-bytes
                         pichat-artifact-runner--discarded-bytes)
               (format "full output: %s" pichat-artifact-runner--output-file))
             (unless pichat-artifact-runner--session
-              " (Emacs-local; Pi access not verified)")))
+              " (Emacs-local, Pi access not verified)")))
    (pichat-artifact-runner--capture-error
     (concat "Output excerpt — full output unavailable: "
             (pichat-artifact-result-bounded pichat-artifact-runner--capture-error)))
@@ -192,7 +192,7 @@ it need not represent a live RPC process.")
             (cond (pichat-artifact-runner--artifact-runtime-path
                    (format "\nRendered PNG: %s" pichat-artifact-runner--artifact-runtime-path))
                   (pichat-artifact-runner--artifact-file
-                   "\nRendered PNG is not verified Pi-accessible; see the result view")
+                   "\nRendered PNG is not verified Pi-accessible. See the result view")
                   (t ""))
             (if pichat-artifact-runner--result-error
                 (format "\nRender error: %s"
@@ -418,7 +418,7 @@ Keep both bounded and spool output if either exceeds its limit."
           (when (and preview-overflow (not pichat-artifact-runner--preview-truncated))
             (setq pichat-artifact-runner--preview-truncated t)
             (goto-char (point-max))
-            (insert "\n[Preview limit reached; run continues]\n")))))))
+            (insert "\n[Preview limit reached. Run continues]\n")))))))
 
 (defun pichat-artifact-runner--timeout (process)
   "Stop PROCESS on deadline and report the timeout in its result buffer."
@@ -502,7 +502,7 @@ responsibility for executable checks, resource limits, and cancellation."
        (setq directory (file-name-as-directory temporary-file-directory)))
       ('origin-host
        (unless (and (stringp directory) (file-name-absolute-p directory))
-         (user-error "Captured execution directory is unavailable; select the artifact again")))
+         (user-error "Captured execution directory is unavailable. Select the artifact again")))
       ('emacs
        (when (and session
                   (eq (pichat-transport-kind (pichat-session-transport session)) 'ssh))

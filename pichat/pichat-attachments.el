@@ -100,11 +100,11 @@ This does not apply to file-output handlers or interactive screenshots."
     (user-error "PiChat attachment limit is %d images"
                 pichat-attachments-max-count))
   (when (> bytes pichat-attachments-max-file-bytes)
-    (user-error "Image is too large (%d bytes; limit %d)"
+    (user-error "Image is too large (%d bytes, limit %d)"
                 bytes pichat-attachments-max-file-bytes))
   (let ((total (+ bytes (pichat-attachments-total-bytes attachments))))
     (when (> total pichat-attachments-max-total-bytes)
-      (user-error "PiChat attachment total is too large (%d bytes; limit %d)"
+      (user-error "PiChat attachment total is too large (%d bytes, limit %d)"
                   total pichat-attachments-max-total-bytes))))
 
 (defun pichat-attachments-read-image-file (path &optional existing)
@@ -144,7 +144,7 @@ This does not apply to file-output handlers or interactive screenshots."
                   pichat-attachments-max-file-bytes)))
   (let ((total (pichat-attachments-total-bytes attachments)))
     (when (> total pichat-attachments-max-total-bytes)
-      (user-error "PiChat attachment total is too large (%d bytes; limit %d)"
+      (user-error "PiChat attachment total is too large (%d bytes, limit %d)"
                   total pichat-attachments-max-total-bytes)))
   attachments)
 

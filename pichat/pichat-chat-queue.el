@@ -163,7 +163,7 @@ Never resend remaining items or overwrite a draft edited while RPC is pending."
                        (pichat-chat--update-recovery-status))
                      (when unknown
                        (pichat-chat-set-status
-                        'queue-recall "[Queue recalled as text; unmatched images were not restored]")
+                        'queue-recall "[Queue recalled as text: unmatched images were not restored]")
                        (message "PiChat: unmatched queue images were not restored"))))))))
          (lambda (_response _session)
            (unless finished
@@ -172,7 +172,7 @@ Never resend remaining items or overwrite a draft edited while RPC is pending."
                (with-current-buffer buffer
                  (when (eq token pichat-chat--queue-recall)
                    (setq pichat-chat--queue-recall nil)
-                   (pichat-chat-set-status 'queue-recall "[Pi queue recall failed; queue not restored]")))))))
+                   (pichat-chat-set-status 'queue-recall "[Pi queue recall failed: queue not restored]")))))))
       (error (setq pichat-chat--queue-recall nil)
              (signal (car err) (cdr err))))))
 

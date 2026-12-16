@@ -150,7 +150,7 @@ the underlying canonical/live source text and block display state are intact."
           (overlay-put overlay 'font-lock-face 'link)
           (overlay-put overlay 'mouse-face 'highlight)
           (overlay-put overlay 'help-echo
-                       "RET or mouse-1: visit; C-c C-w: copy location")
+                       "RET or mouse-1: visit · C-c C-w: copy location")
           (overlay-put overlay 'keymap pichat-chat-tool-location-map)
           (overlay-put overlay 'pichat-tool-location location)
           (unless found
@@ -161,7 +161,7 @@ the underlying canonical/live source text and block display state are intact."
               'font-lock-face 'link
               'mouse-face 'highlight
               'help-echo
-              "RET or mouse-1: visit; C-c C-w: copy location"
+              "RET or mouse-1: visit · C-c C-w: copy location"
               'keymap pichat-chat-tool-location-map
               'pichat-tool-location location)))
           (overlay-put overlay 'evaporate t)

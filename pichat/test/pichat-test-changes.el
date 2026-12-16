@@ -364,7 +364,7 @@ Its working change edits line 2 of the 8 lines of a.txt."
           (should-not (plist-member copy :diff)))
         (let ((git (pichat-test-changes-git (expand-file-name "git/" directory))))
           (pichat-test-changes-error (lambda () (pichat-changes-working-copy git))
-                                     "is a Git repository; trying changes needs jj"))
+                                     "is a Git repository. Trying changes needs jj"))
         (pichat-test-changes-error (lambda () (pichat-changes-working-copy directory))
                                    "in no jj or Git repository")))))
 

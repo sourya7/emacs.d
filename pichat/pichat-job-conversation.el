@@ -195,7 +195,7 @@ stopped or restarted, or its Pi session source changed."
             ("model" "Model changed during guarded dispatch")
             ("ownership" "Originating chat ownership lost") ("busy" "Conversation busy or queued")
             ("queue" "Job queue is full") (_ "Conversation could not be verified"))
-          "; scheduled prompt not sent"))
+          ". Scheduled prompt not sent"))
 
 (defun pichat-job-conversation-current-p (capture &optional guard)
   "Whether CAPTURE can be sent now, optionally under exact owned GUARD."
@@ -303,9 +303,9 @@ stale callbacks."
                                       (setf (plist-get capture :verified-model)
                                             (pichat-job-conversation--model (plist-get capture :session)))
                                       (setq phase 'completing) (funcall success) (setq phase 'done))
-                                  (fail "Conversation changed, busy, or queued; prompt not sent"))))
+                                  (fail "Conversation changed, busy, or queued. Prompt not sent"))))
                             #'fail))
-               (error (fail "Conversation history changed or could not be verified; prompt not sent")))))
+               (error (fail "Conversation history changed or could not be verified. Prompt not sent")))))
            #'fail))))
 
 (defun pichat-job-conversation-outcome (capture cache prompt)

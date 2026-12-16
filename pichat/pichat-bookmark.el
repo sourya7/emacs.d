@@ -27,7 +27,7 @@
   (condition-case nil
       (progn
         (unless (file-regular-p file)
-          (user-error "PiChat bookmark requires an existing saved session file; try after Pi saves it"))
+          (user-error "PiChat bookmark requires a saved session file. Try after Pi saves it"))
         (with-temp-buffer
           (let ((coding-system-for-read 'utf-8-unix))
             (insert-file-contents file nil 0 pichat-bookmark--header-limit))
@@ -40,7 +40,7 @@
             (unless (and (listp header) (equal (plist-get header :type) "session"))
               (user-error "PiChat saved session has no session header"))
             header)))
-    (file-error (user-error "Cannot read the PiChat saved session file; check the target and access"))
+    (file-error (user-error "Cannot read the PiChat saved session file. Check the target and access"))
     (json-parse-error (user-error "PiChat saved session header is not valid JSON"))))
 
 (defun pichat-bookmark-make-record (session &optional entry-id)
@@ -49,7 +49,7 @@ ENTRY-ID must come from a synchronized history row, not chat point."
   (unless (eq (pichat-session-backend-id session) 'pi)
     (user-error "This PiChat backend does not support saved-session bookmarks"))
   (when (eq (pichat-session-persistence session) 'ephemeral)
-    (user-error "Cannot bookmark an ephemeral PiChat session; use a persistent runtime"))
+    (user-error "Cannot bookmark an ephemeral PiChat session. Use a persistent runtime"))
   (let ((id (pichat-session-id session))
         (runtime-file (pichat-session-session-file session))
         (transport (pichat-session-transport session))
@@ -57,7 +57,7 @@ ENTRY-ID must come from a synchronized history row, not chat point."
         (owner (pichat-session-owner-directory session)))
     (unless (and (stringp id) (not (string-blank-p id))
                  (pichat-bookmark--native-path-p runtime-file))
-      (user-error "PiChat has no saved session file yet; try after Pi saves it"))
+      (user-error "PiChat has no saved session file yet. Try after Pi saves it"))
     (unless (and (pichat-transport-p transport)
                  (memq (pichat-transport-kind transport) '(local ssh)))
       (user-error "This PiChat target does not support saved-session bookmarks"))
@@ -130,7 +130,7 @@ ENTRY-ID must come from a synchronized history row, not chat point."
          (runtime-file (funcall get 'pichat-runtime-file))
          (cwd (funcall get 'pichat-runtime-cwd)))
     (unless (eql (funcall get 'pichat-version) pichat-bookmark--version)
-      (user-error "Unsupported PiChat bookmark version; recreate the bookmark"))
+      (user-error "Unsupported PiChat bookmark version. Recreate the bookmark"))
     (unless (and (stringp id) (not (string-blank-p id))
                  (or (null entry) (and (stringp entry) (not (string-blank-p entry))))
                  (pichat-bookmark--native-path-p runtime-file)
@@ -139,7 +139,7 @@ ENTRY-ID must come from a synchronized history row, not chat point."
                  (pcase kind
                    ('local (null prefix))
                    ('ssh (and (stringp prefix) (equal prefix (file-remote-p prefix))))))
-      (user-error "Invalid PiChat bookmark identity or target provenance; recreate the bookmark"))
+      (user-error "Invalid PiChat bookmark identity or target provenance. Recreate the bookmark"))
     (let* ((transport (pichat-transport-resolve
                        (if prefix (concat prefix "/") "/")
                        (unless (and prefix (equal target (concat "tramp:" prefix)))
@@ -163,9 +163,9 @@ ENTRY-ID must come from a synchronized history row, not chat point."
                           (when-let* ((path (plist-get (pichat-path-resolve-to-runtime
                                                         host-cwd context) :path)))
                             (directory-file-name path))))
-        (user-error "PiChat bookmark target or path mapping changed; restore it or recreate the bookmark"))
+        (user-error "PiChat bookmark target or path mapping changed. Restore it or recreate the bookmark"))
       (when (pichat-transport-busy-p transport)
-        (user-error "PiChat bookmark target is busy; retry the jump"))
+        (user-error "PiChat bookmark target is busy. Retry the jump"))
       (let ((header (pichat-bookmark--saved-header file)))
         (unless (equal id (plist-get header :id))
           (user-error "PiChat saved session ID does not match the bookmark"))
@@ -182,7 +182,7 @@ TRANSPORT, RUNTIME-FILE and ID describe the bookmarked source."
              (candidate (pichat-session-transport session))
              (candidate-file (pichat-session-session-file session)))
         (when (equal key (plist-get claim :key))
-          (user-error "PiChat restart holds the saved session writer claim; resolve it before jumping"))
+          (user-error "PiChat restart holds the saved session writer claim. Resolve it before jumping"))
         (when (and (pichat-session-alive-p session) candidate-file
                    (eq (pichat-transport-kind transport) (pichat-transport-kind candidate))
                    (equal (pichat-transport-tramp-prefix transport)
@@ -195,7 +195,7 @@ TRANSPORT, RUNTIME-FILE and ID describe the bookmarked source."
                        (equal (pichat-transport-id transport) (pichat-transport-id candidate))
                        (equal runtime-file candidate-file)
                        (equal id (pichat-session-id session)))
-            (user-error "A conflicting PiChat runtime hosts this saved file; inspect the runtime manager"))
+            (user-error "A conflicting PiChat runtime hosts this saved file. Inspect the runtime manager"))
           (setq host session))))))
 
 (defun pichat-bookmark--await (start seconds)
@@ -204,7 +204,7 @@ Wait at most SECONDS for RPC delivery, returning the callback result or
 signalling a user error.  The predicate expires on timeout, quit or return."
   (let ((waiting t) done result reason)
     (unwind-protect
-        (with-timeout (seconds (user-error "PiChat bookmark timed out; check the runtime before retrying"))
+        (with-timeout (seconds (user-error "PiChat bookmark timed out. Check the runtime before retrying"))
           (funcall start
                    (lambda (value error)
                      (when (and waiting (not done))
@@ -246,7 +246,7 @@ and host working directories."
                       (unless uncertain (pichat-release-saved-session-file key token))
                       (funcall complete nil
                                (if uncertain
-                                   "PiChat SSH writer exit is unverified; confirm it before reopening from a fresh Emacs"
+                                   "PiChat SSH writer exit is unverified. Confirm it before reopening from a fresh Emacs"
                                  (or (plist-get response :error) "Could not open the saved Pi session"))))))
                  ;; Keep the claim through outstanding RPCs even if the user quits waiting.
                  (setq handed-off t))

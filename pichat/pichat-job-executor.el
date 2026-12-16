@@ -184,7 +184,7 @@ not-notified) and :reason; it lasts only while Emacs runs."
       ("sending" "Sending to the starting chat")
       ("waiting" "Waiting for the starting chat's compaction to finish")
       ("sent" "Sent to the starting chat")
-      ("queued" "Sent; queued after the starting chat's current work")
+      ("queued" "Sent. Queued after the starting chat's current work")
       (_ (concat "Not notified: " (or (plist-get delivery :reason) "unknown reason"))))))
 
 (defun pichat-job-executor--chains-check (executor)
@@ -313,7 +313,7 @@ Retain identical timers: refreshing a late timer must not skip its due work."
                              ;; or spin/retry the same overdue occurrence.
                              (pichat-job-executor-schedule-stop executor)
                              (setf (pichat-job-executor-schedule-error executor)
-                                   (format "Scheduling stopped (%s); inspect storage and restart Emacs"
+                                   (format "Scheduling stopped (%s). Inspect storage and restart Emacs"
                                            (car err)))
                              (pichat-job-executor-notify-changed executor)
                              (message "%s" (pichat-job-executor-schedule-error executor))))))))
@@ -338,11 +338,11 @@ Retain identical timers: refreshing a late timer must not skip its due work."
 Retire its original timer before hooks or startup can process nested events."
   (when (or (pichat-job-executor-schedules-closed executor)
             (pichat-job-executor-schedule-error executor))
-    (user-error "Scheduling is stopped; inspect storage and restart Emacs"))
+    (user-error "Scheduling is stopped. Inspect storage and restart Emacs"))
   (unless (and (equal expected (plist-get (pichat-job-record (pichat-job-executor-store executor) 'jobs id)
                                         :schedule))
                (pichat-job-schedule-run-now-p expected))
-    (user-error "Schedule changed; reopen its report"))
+    (user-error "Schedule changed. Reopen its report"))
   (let ((run
          (condition-case err
              (pichat-job-schedule-dispatch
@@ -352,13 +352,13 @@ Retire its original timer before hooks or startup can process nested events."
             ;; Never let the original timer send later after a failed write.
             (pichat-job-executor-schedule-stop executor)
             (setf (pichat-job-executor-schedule-error executor)
-                  (format "Scheduling stopped (%s); inspect storage and restart Emacs" (car err)))
+                  (format "Scheduling stopped (%s). Inspect storage and restart Emacs" (car err)))
             (pichat-job-executor-notify-changed executor)
             (signal (car err) (cdr err))))))
     (pichat-job-executor-schedule-refresh executor)
     (pichat-job-executor-notify-changed executor)
     (when run (pichat-job-executor-pump executor))
-    (unless run (user-error "Not submitted; inspect the schedule's current reason"))
+    (unless run (user-error "Not submitted. Inspect the schedule's current reason"))
     run))
 
 (defun pichat-job-executor--conversation-dispatch (executor id expected &optional run-now)
@@ -384,11 +384,11 @@ EXPECTED must be the exact run reviewed by the caller.  Existing live authority,
 queue limits and fresh pre-submission verification remain mandatory."
   (when (or (pichat-job-executor-schedules-closed executor)
             (pichat-job-executor-schedule-error executor))
-    (user-error "Scheduling is stopped; inspect storage and restart Emacs"))
+    (user-error "Scheduling is stopped. Inspect storage and restart Emacs"))
   (unless (and (equal expected (pichat-job-record (pichat-job-executor-store executor) 'runs id))
                (pichat-job-conversation-p expected)
                (equal (plist-get expected :state) "scheduled"))
-    (user-error "Scheduled continuation changed; reopen its report"))
+    (user-error "Scheduled continuation changed. Reopen its report"))
   (let ((run
          (condition-case err
              (pichat-job-executor--conversation-dispatch executor id expected t)
@@ -396,14 +396,14 @@ queue limits and fresh pre-submission verification remain mandatory."
             ;; A failed commit must not leave the old timer able to send later.
             (pichat-job-executor-schedule-stop executor)
             (setf (pichat-job-executor-schedule-error executor)
-                  (format "Scheduling stopped (%s); inspect storage and restart Emacs" (car err)))
+                  (format "Scheduling stopped (%s). Inspect storage and restart Emacs" (car err)))
             (pichat-job-executor-notify-changed executor)
             (signal (car err) (cdr err))))))
     ;; Remove the original callback before hooks or startup can process events.
     (pichat-job-executor-schedule-refresh executor)
     (pichat-job-executor-notify-changed executor)
     (when run (pichat-job-executor-pump executor))
-    (unless run (user-error "Not sent; inspect the continuation's current reason"))
+    (unless run (user-error "Not sent. Inspect the continuation's current reason"))
     run))
 
 (defun pichat-job-executor--run (execution)
@@ -664,13 +664,13 @@ shown in a window is kept; its runtime is forgotten when it is killed."
               pichat-rpc-internal-request
               (and (stringp command) (string-prefix-p "get_" command))
               (equal command "extension_ui_response"))
-    (user-error "This is a job-owned chat; use Jobs to run, repeat or cancel work")))
+    (user-error "This is a job-owned chat. Use Jobs to run, repeat or cancel work")))
 
 (defun pichat-job-executor--guard-kill ()
   "Keep an active job chat owner alive until job cancellation is resolved."
   (if-let* ((execution (bound-and-true-p pichat-job-executor--buffer-execution)))
       (if (pichat-job-execution-retired execution) t
-        (message "Active job owns this chat; cancel it through Jobs before killing") nil)
+        (message "Active job owns this chat. Cancel it through Jobs before killing") nil)
     t))
 
 (defun pichat-job-executor--call (execution type payload continuation)
@@ -818,7 +818,7 @@ last response stays empty.  No domain success is inferred from prose."
                ;; Keep the agent's own error in the reason: an after-run job
                ;; gets no conversation to classify the failure from.
                (pichat-job-executor--uncertain
-                execution (concat "Agent stopped abnormally; tool descendants need inspection"
+                execution (concat "Agent stopped abnormally. Tool descendants need inspection"
                                   (when-let* (((not (pichat-job-execution-cancelling execution)))
                                               (error (plist-get outcome :reason)))
                                     (concat ": " error))))
@@ -930,7 +930,7 @@ REASON is the explanation and EVIDENCE describes what changed."
          ;; In-memory invalidation is final even if storage cannot record it.
          (pichat-job-executor-schedule-stop executor)
          (setf (pichat-job-executor-schedule-error executor)
-               (format "Conversation scheduling stopped (%s); inspect storage" (car err)))
+               (format "Conversation scheduling stopped (%s). Inspect storage" (car err)))
          (pichat-job-executor-notify-changed executor))))))
 
 (defun pichat-job-executor--conversation-observe (executor id capture)
@@ -952,10 +952,10 @@ REASON is the explanation and EVIDENCE describes what changed."
                              (not (if submitted (pichat-job-conversation-source-p capture)
                                     (pichat-job-conversation-unchanged-p capture)))))
                 (pichat-job-executor--conversation-invalidated
-                 executor id (and submitted "Conversation ownership lost after possible submission; inspect before release")
+                 executor id (and submitted "Conversation ownership lost after possible submission. Inspect before release")
                  (pichat-job-conversation-invalidation capture event (plist-get payload :command)))))))
          (kill (lambda () (pichat-job-executor--conversation-invalidated
-                           executor id "Originating chat closed; scheduled prompt not sent or completion uncertain"
+                           executor id "Originating chat closed. Scheduled prompt not sent or completion uncertain"
                            '(:code "ownership" :event "chat-closed" :fields ["chat-owner"])))))
     (setf (plist-get capture :handlers) nil (plist-get capture :kill-hook) kill)
     (dolist (event '(rpc-input-sending rpc-event session-rebinding session-ended
@@ -977,7 +977,7 @@ once and the run is observed even if a later step exits non-locally.  A later
 error only reaches FAILURE as a report; a quit propagates."
   (when (or (pichat-job-executor-schedules-closed executor)
             (pichat-job-executor-schedule-error executor))
-    (user-error "Scheduling is stopped; inspect storage and restart Emacs"))
+    (user-error "Scheduling is stopped. Inspect storage and restart Emacs"))
   (unless (pichat-job--text-p prompt) (user-error "Enter a continuation prompt first"))
   (let ((session (plist-get capture :session)) (completing nil))
     (pichat-job-conversation-verify
@@ -992,9 +992,9 @@ error only reaches FAILURE as a report; a quit propagates."
             (condition-case err (funcall success response)
               ((error quit)
                (unless completing
-                 (funcall failed "Cannot verify conversation; prompt not sent"))
+                 (funcall failed "Cannot verify conversation. Prompt not sent"))
                (when (eq (car err) 'quit) (signal (car err) (cdr err))))))
-          (lambda (_response _session) (funcall failed "Cannot verify conversation; prompt not sent")))))
+          (lambda (_response _session) (funcall failed "Cannot verify conversation. Prompt not sent")))))
      (lambda ()
        (setq completing t)
        (let (id)
@@ -1002,7 +1002,7 @@ error only reaches FAILURE as a report; a quit propagates."
              (progn
                (unless (and (or (not current) (funcall current))
                             (pichat-job-conversation-current-p capture))
-                 (user-error "Composer or conversation changed; reopen scheduling"))
+                 (user-error "Composer or conversation changed. Reopen scheduling"))
                (setq id (pichat-job-conversation-schedule
                          (pichat-job-executor-store executor)
                          (pichat-job-conversation-spec capture prompt)
@@ -1027,7 +1027,7 @@ error only reaches FAILURE as a report; a quit propagates."
                        (pichat-job-executor-schedule-refresh executor)
                        (pichat-job-executor-notify-changed executor))
                    (pichat-job-executor--conversation-invalidated
-                    executor id "Conversation changed after authorization; scheduled prompt not sent")))
+                    executor id "Conversation changed after authorization. Scheduled prompt not sent")))
              (error (funcall failure (pichat-chat-diagnostics-safe-summary-text (error-message-string err))))))))
      failure)))
 
@@ -1051,7 +1051,7 @@ error only reaches FAILURE as a report; a quit propagates."
               (unless (or (eq pichat-job-executor--input-owner execution)
                           (eq (pichat-rpc-command-intent command) 'inspection)
                           (equal command "extension_ui_response"))
-                (user-error "A scheduled attempt owns this chat; use Jobs to cancel or inspect it")))
+                (user-error "A scheduled attempt owns this chat. Use Jobs to cancel or inspect it")))
             (pichat-session-input-guard session) (pichat-job-execution-guard execution))
       (with-current-buffer (plist-get capture :buffer)
         (setf (pichat-job-execution-previous-buffer-execution execution) pichat-job-executor--buffer-execution)
@@ -1352,11 +1352,11 @@ Retire the runs' executions only after the store commits."
       (pichat-job-executor-pump executor))
      ((and execution (pichat-job-execution-cleanup execution)
            (pichat-job-executor--owned-p execution))
-      (user-error "Completion captured; runtime cleanup is in progress"))
+      (user-error "Completion captured. Runtime cleanup is in progress"))
      ((and execution (pichat-job-executor--owned-p execution))
       (when (and (pichat-job-execution-borrowed execution)
                  (not (pichat-job-executor--source-p execution)))
-        (user-error "Captured conversation changed; abort will not target another source"))
+        (user-error "Captured conversation changed. Abort will not target another source"))
       (cond
        ((not (pichat-job-execution-session execution))
         (pichat-job-executor--advance execution "finished"
@@ -1369,7 +1369,7 @@ Retire the runs' executions only after the store commits."
         (pichat-job-executor--deadline execution "Cancellation did not establish settled execution")
         (pichat-job-executor--call execution "abort" nil (lambda (_ack) nil))
         (pichat-job-executor-notify-changed executor))))
-     (t (user-error "This run is not cancellable; inspect its recorded state")))))
+     (t (user-error "This run is not cancellable. Inspect its recorded state")))))
 
 (defun pichat-job-executor-session-run (executor session)
   "Return the ID of EXECUTOR's job run now executing in SESSION, or nil.

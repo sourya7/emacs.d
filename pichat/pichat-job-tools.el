@@ -105,7 +105,7 @@
          :start (pichat-job-tools--instant (plist-get rule :start)))
    (if (equal (plist-get rule :kind) "interval")
        (list :interval_seconds (plist-get rule :seconds)
-             :semantics (concat "Elapsed interval anchored at start; not wall-clock or "
+             :semantics (concat "Elapsed interval anchored at start, not wall-clock or "
                                 "calendar recurrence, so local times shift across DST changes. "
                                 "Missed ticks while Emacs is not running are not replayed."))
      (list :semantics "One occurrence at start while Emacs is running."))))
@@ -124,7 +124,7 @@
    ((pichat-job-executor-schedule-error owner)
     (list :status "stopped" :detail (pichat-job-executor-schedule-error owner)))
    ((pichat-job-executor-schedules-closed owner)
-    (list :status "stopped" :detail "Scheduling was stopped; restart Emacs to resume."))
+    (list :status "stopped" :detail "Scheduling was stopped. Restart Emacs to resume."))
    (t (list :status "running"))))
 
 (defun pichat-job-tools--schedule (owner job)
@@ -139,7 +139,7 @@
              :live_timer (if live t :false)
              :next (if enabled (pichat-job-tools--instant (plist-get schedule :next)) :null))
        (when (and enabled (not live))
-         (list :warning "Enabled, but no timer is running; see scheduling status."))
+         (list :warning "Enabled, but no timer is running. See scheduling status."))
        (when last
          (list :last_occurrence
                (append (list :state (plist-get last :state)
@@ -210,7 +210,7 @@
   "Return saved job ID from STORE or fail with an actionable message."
   (or (seq-find (lambda (job) (equal id (plist-get job :id)))
                 (pichat-job-records store 'jobs))
-      (user-error "Unknown saved job ID: %s; list saved jobs again" id)))
+      (user-error "Unknown saved job ID: %s. List saved jobs again" id)))
 
 (defun pichat-job-tools--run-id-param (params)
   "Read the job run ID from PARAMS or signal if it is invalid."
@@ -220,7 +220,7 @@
   "Return job run ID from STORE or fail with an actionable message."
   (or (seq-find (lambda (run) (equal id (plist-get run :id)))
                 (pichat-job-records store 'runs))
-      (user-error "Unknown job run ID: %s; inspect the saved job's runs again" id)))
+      (user-error "Unknown job run ID: %s. Inspect the saved job's runs again" id)))
 
 (defun pichat-job-tools--input-param (params)
   "Return PARAMS input text, or nil when absent; bounds are checked by the job."
@@ -324,19 +324,19 @@ Every check runs before the first store change, so an error changes nothing."
      ((eq enabled 'absent)
       (user-error "Give kind to set timing, or enabled to switch existing timing"))
      ((null current)
-      (user-error "Saved job %s has no timing; give kind and start" id)))
+      (user-error "Saved job %s has no timing. Give kind and start" id)))
     ;; After a replacement the timing is disabled, so enabling is needed.
     (let ((enable (and (eq enabled t) (or replace (not was-enabled))))
           (project (pichat-job-tools--project owner job)))
       (when (and project current (not (equal project (plist-get (plist-get job :schedule) :project))))
-        (user-error "This schedule belongs to another project; change it in Jobs"))
+        (user-error "This schedule belongs to another project. Change it in Jobs"))
       (when (and rule (plist-get (plist-get job :spec) :input))
         (user-error "Saved job %s takes run input, so it cannot be scheduled" id))
       (when enable
         (when (pichat-job-executor-schedule-error owner)
           (user-error "%s" (pichat-job-executor-schedule-error owner)))
         (unless (pichat-job-schedule-next (if kind-p rule current) (float-time))
-          (user-error "This one-time schedule is in the past; give a future start"))
+          (user-error "This one-time schedule is in the past. Give a future start"))
         ;; Validate the saved job's configuration without launching it.
         (pichat-job-launch-prepare (plist-get (pichat-job-bind job project) :spec)))
       (when replace
@@ -355,7 +355,7 @@ Every check runs before the first store change, so an error changes nothing."
                         (concat (let ((text (string-join (nreverse changes) ", ")))
                                   (concat (upcase (substring text 0 1)) (substring text 1)))
                                 ". "
-                                "Queued or active runs are unaffected; Emacs must keep running "
+                                "Queued or active runs are unaffected. Emacs must keep running "
                                 "and missed occurrences are not replayed.")
                       "Nothing changed.")
            :scheduling (pichat-job-tools--scheduling owner)
@@ -413,23 +413,23 @@ unfinished run, nothing starts and the result names that run with
                   id (plist-get pending :id) (plist-get pending :state)
                   (cond
                    ((equal (plist-get pending :id) (pichat-job-tools--caller-run owner))
-                    "; it is this runtime's own run")
+                    ". It is this runtime's own run")
                    ((equal (plist-get pending :state) "uncertain")
-                    "; it is uncertain, so only the user can release it in Jobs; stop and report")
-                   (t "; inspect or cancel it first"))))
+                    ". It is uncertain, so only the user can release it in Jobs. Stop and report")
+                   (t ". Inspect or cancel it first"))))
     ;; Check input before submitting, with the same rules as Jobs → Run job.
     (pichat-job-input-check (plist-get job :spec) input)
     (let* ((caller (pichat-job-tools--caller-run owner))
            (chain (and caller (pichat-job-chain store caller)))
            (_ (when (and chain (>= (length (plist-get chain :members)) pichat-jobs-max-chain-runs))
-                (user-error "Run chain of %s already has %d runs, the limit (pichat-jobs-max-chain-runs); stop and report to the user"
+                (user-error "Run chain of %s already has %d runs, the limit (pichat-jobs-max-chain-runs). Stop and report to the user"
                             (plist-get chain :root) (length (plist-get chain :members)))))
            ;; A chat may answer each finish notification with another run:
            ;; bound the runs it starts without a message from the user.
            (chat (and (not caller) pichat-tools-calling-session))
            (_ (when (and chat (>= (pichat-job-executor-chat-runs owner chat)
                                   pichat-jobs-max-notified-runs))
-                (user-error "This chat already started %d job runs since the user's last message, the limit (pichat-jobs-max-notified-runs); stop, report to the user and wait for their reply"
+                (user-error "This chat already started %d job runs since the user's last message, the limit (pichat-jobs-max-notified-runs). Stop, report to the user and wait for their reply"
                             (pichat-job-executor-chat-runs owner chat))))
            (_ (when (and followup (not chat))
                 (user-error "Only a chat can defer a run's after-run job")))
@@ -467,10 +467,10 @@ unfinished run, nothing starts and the result names that run with
               :state (plist-get run :state)
               :message (cond
                         (duplicate
-                         (concat duplicate ". Inspect that run with pichat_job_run_inspect; "
+                         (concat duplicate ". Inspect that run with pichat_job_run_inspect. "
                                  "do not start the task again."))
                         (waiting
-                         "Queued; it starts when admitted. Timing is unchanged.")
+                         "Queued with unchanged timing. It starts when admitted.")
                         (t "Submitted. Timing is unchanged.")))
         (when duplicate (list :duplicate t))
         (when waiting (list :waiting_for waiting))
@@ -500,7 +500,7 @@ Scheduled and queued runs are removed; active runs are asked to abort."
                        (equal project (pichat-job-tools--project owner run)))
             (user-error "Cancel this run from its starting chat or Jobs")))))
     (when (equal id (pichat-job-tools--caller-run owner))
-      (user-error "Job run %s is this runtime's own run; it cannot cancel itself" id))
+      (user-error "Job run %s is this runtime's own run. It cannot cancel itself" id))
     (pichat-job-executor-cancel owner id)
     (let ((run (pichat-job-record store 'runs id)))
       (pichat-tools-json
@@ -649,7 +649,7 @@ otherwise, without reading any evidence."
      ((not origin)
       (user-error "This job run was not started by the stop of another run, so it can read no evidence"))
      ((not (equal origin id))
-      (user-error "Run %s is not the run whose stop started this run; only the evidence of %s is readable"
+      (user-error "Run %s is not the run whose stop started this run. Only the evidence of %s is readable"
                   id origin)))
     (pichat-job-tools--find-run store id)))
 
@@ -665,7 +665,7 @@ otherwise, without reading any evidence."
   "Return the user and assistant message nodes of EVIDENCE's conversation.
 System, custom and metadata entries are not messages here."
   (unless (eql (plist-get evidence :version) 2)
-    (user-error "The conversation of this run was saved in an older form; open the run in Jobs to read it"))
+    (user-error "The conversation of this run was saved in an older form. Open the run in Jobs to read it"))
   (condition-case nil
       ;; Evidence arrays are vectors; the transcript builder reads lists.
       (let ((entries (json-parse-string
@@ -678,7 +678,7 @@ System, custom and metadata entries are not messages here."
                            (memq (pichat-transcript-node-role node) '(user assistant))))
                     (pichat-transcript-nodes
                      (pichat-pi-build-canonical-transcript-from-entries entries))))
-    (error (user-error "The saved conversation of this run could not be read; inspect the work itself"))))
+    (error (user-error "The saved conversation of this run could not be read. Inspect the work itself"))))
 
 (defun pichat-job-tools--bounded (key text limit)
   "Return KEY with TEXT cut to LIMIT, and a truncation flag when cut.
@@ -829,10 +829,10 @@ Newest messages come first into the result, until the count or
         (id (plist-get run :id)))
     (cond
      ((null evidence)
-      (user-error "Run %s has no saved evidence; this does not show that no work was done, so inspect the work itself"
+      (user-error "Run %s has no saved evidence, so inspect the work itself rather than assume no work was done"
                   id))
      ((plist-get evidence :error)
-      (user-error "The saved evidence of run %s is unreadable (%s); inspect the work itself"
+      (user-error "The saved evidence of run %s is unreadable (%s). Inspect the work itself"
                   id (pichat-tools-display-text (plist-get evidence :error) 200))))
     evidence))
 
@@ -844,7 +844,7 @@ next offset.  Only the immutable evidence is read, never the run's
 messages or tool calls.  The caller decides who may read RUN; see
 `pichat-job-tools-run-evidence' for an after-run job's own origin."
   (unless (equal "finished" (plist-get run :state))
-    (user-error "Run %s is %s; its final reply is not available yet"
+    (user-error "Run %s is %s. Its final reply is not available yet"
                 (plist-get run :id) (plist-get run :state)))
   (append
    (list :run_id (plist-get run :id) :state (plist-get run :state)

@@ -131,7 +131,7 @@
       (check switch '(:blockers ("SSH restart requires verified Linux actual-Pi process identity"))
              "^Blocked: SSH restart requires verified" "RET Restart · manual → coding")
       (check switch '(:empty-unwritten t)
-             "^New empty Pi session; keep chat and draft$" "RET Restart · manual → coding")
+             "^New empty Pi session, keep chat and draft$" "RET Restart · manual → coding")
       (check tools nil "RET Restart · new tools")
       (check (pichat-reconfigure-select-extensions base '("./guard.ts")) nil
              "RET Restart · new extensions")

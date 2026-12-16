@@ -39,7 +39,7 @@ returns nil and cannot accept a selection."
     (if (eq baseline :default)
         (progn
           (when selection
-            (user-error "Preset %s uses Pi defaults; Tools cannot customize it"
+            (user-error "Preset %s uses Pi defaults. Tools cannot customize it"
                         (plist-get preset :name)))
           nil)
       (let ((builtins (if selection (plist-get selection :builtins) baseline))
@@ -105,7 +105,7 @@ PRESET-NAME names its preset in the refusal.  A snapshot with
 :unexpanded sources lacks the tools of the preset's (SOURCE . :all)
 groups, so a runtime started from it would silently miss them."
   (when-let* ((sources (plist-get snapshot :unexpanded)))
-    (user-error "Preset %s includes future tools of %s; launch it from `pichat-launch' (which discovers them first) or choose its tools with x Tools"
+    (user-error "Preset %s includes future tools of %s. Launch it from `pichat-launch' (which discovers them first) or choose its tools with x Tools"
                 preset-name (string-join sources ", ")))
   snapshot)
 
@@ -138,7 +138,7 @@ selected tool is unavailable or cannot be selected."
              (exposure (plist-get tool :exposure)))
         (unless (and (plist-get tool :eligible)
                      (pichat-tool-selection-mcp-exposure-p exposure))
-          (user-error "MCP tool %s/%s is not available for selection; check pi mcp list on the target"
+          (user-error "MCP tool %s/%s is not available for selection. Check pi mcp list on the target"
                       (car pair) (cdr pair)))
         (when (member exposure pichat-tool-selection--indirect-mcp-exposures)
           (setq indirect t))))

@@ -127,7 +127,7 @@ Only Save writes the saved job.  Run and timing are separate actions."
   (interactive)
   (unless (and (derived-mode-p 'pichat-job-definitions-mode)
                pichat-job-definition-ui--roots)
-    (user-error "Open discovery again to refresh files; reviews are snapshots"))
+    (user-error "Open discovery again to refresh files. Reviews are snapshots"))
   (let* ((roots pichat-job-definition-ui--roots)
          (scan (pichat-job-definition-discover (car roots) (cadr roots))))
     (setq pichat-job-definition-ui--definitions (plist-get scan :definitions)
@@ -210,7 +210,7 @@ opens the job store, resolves execution settings or initializes the executor."
                      pichat-job-definition-ui--session)))
     (pichat-transient-check-target
      (and (pichat-job-definition-ui--current-p session) session)
-     "Import context changed; reopen the file row")))
+     "Import context changed. Reopen the file row")))
 
 (defun pichat-job-definition-ui--show (session)
   "Show SESSION in the same menu, without preparing or recapturing."
@@ -377,7 +377,7 @@ STORE names after-run jobs; without it the field shows the saved job ID."
       (when-let* ((changes (pichat-job-definition-ui--changes session)))
         (list (concat "Changes    " (string-join changes ", "))))
       (when (and review (pichat-job-import-review-diverged review))
-        (list (propertize "Native edits will be replaced; confirmation required" 'face 'warning))))
+        (list (propertize "Native edits will be replaced. Confirmation required" 'face 'warning))))
      "\n")))
 
 (defun pichat-job-definition-ui--field (field &optional session)
@@ -413,7 +413,7 @@ STORE names after-run jobs; without it the field shows the saved job ID."
         (let ((review (pichat-job-import-prepare
                        (pichat-jobs-store) (plist-get session :record) refresh)))
           (unless (pichat-job-definition-ui--current-p session)
-            (user-error "Import context changed; reopen the file row"))
+            (user-error "Import context changed. Reopen the file row"))
           (setf (plist-get session :review) review)
           (pichat-job-definition-ui--show session))
       ((error quit)
@@ -447,15 +447,15 @@ STORE names after-run jobs; without it the field shows the saved job ID."
         (progn
           (unless review (user-error "Review the job first"))
           (unless (eq (pichat-job-import-review-store review) (pichat-jobs-store))
-            (user-error "Owning store changed; discover and review again"))
+            (user-error "Owning store changed. Discover and review again"))
           (let ((replace (pichat-job-import-review-diverged review)))
             (when (and replace
                        (not (yes-or-no-p "Overwrite native edits? ")))
-              (user-error "Import cancelled; nothing saved"))
+              (user-error "Import cancelled, nothing saved"))
             (unless (and (pichat-job-definition-ui--current-p session)
                          (eq (current-buffer) origin) (eq review (plist-get session :review))
                          (eq (pichat-job-import-review-store review) (pichat-jobs-store)))
-              (user-error "Import context changed; discover and review again"))
+              (user-error "Import context changed. Discover and review again"))
             (pichat-job-import-commit review replace)
             (pichat-job-definition-ui--close session)
             (when-let* ((executor (pichat-jobs-executor)))
@@ -563,7 +563,7 @@ This view never recaptures."
                 ("unchanged" "Already up to date") ("refresh" "Update")
                 (action (capitalize action))) "\n")
       (when (pichat-job-import-review-diverged review)
-        (insert (propertize "Native edits will be replaced; confirmation required\n" 'face 'warning))))
+        (insert (propertize "Native edits will be replaced. Confirmation required\n" 'face 'warning))))
     (insert "File: " (plist-get record :file) "\nWorkspace: "
             (abbreviate-file-name (or (plist-get spec :directory) (plist-get record :directory) "Selected project"))
             " · " (or (plist-get (plist-get (plist-get spec :configuration) :transport) :id)

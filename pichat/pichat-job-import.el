@@ -21,7 +21,7 @@
          (root (plist-get record :root))
          (file (plist-get record :file)))
     (unless (and (member scope '("global" "project")) (stringp root) (stringp file))
-      (pichat-job-definition--fail "Invalid source record; discover definitions again"))
+      (pichat-job-definition--fail "Invalid source record. Discover definitions again"))
     (let* ((scan (pichat-job-definition-discover
                   (when (equal scope "global") root)
                   (when (equal scope "project") root)))
@@ -34,7 +34,7 @@
       (unless (equal current record)
         (pichat-job-definition--fail
          "%s: %s" file (if diagnostic (plist-get diagnostic :message)
-                        "Source missing, changed or unavailable; discover and review again")))
+                        "Source missing, changed or unavailable. Discover and review again")))
       current)))
 
 (defun pichat-job-import--job (store identity)
@@ -43,7 +43,7 @@
                                (equal (plist-get (plist-get job :source) :identity) identity))
                              (pichat-job-records store 'jobs))))
     (when (> (length matches) 1)
-      (pichat-job--fail "Conflicting saved source identities; inspect the store"))
+      (pichat-job--fail "Conflicting saved source identities. Inspect the store"))
     (car matches)))
 
 (defun pichat-job-import--authored-digest (record)
@@ -76,10 +76,10 @@ job being updated, which cannot follow itself."
       (cond
        ((null matches)
         (pichat-job-definition--fail
-         "after_job: no imported %s job with ID %s; import it first" scope id))
+         "after_job: no imported %s job with ID %s. Import it first" scope id))
        ((cdr matches)
         (pichat-job-definition--fail
-         "after_job: several imported %s jobs have ID %s; delete the extra ones" scope id))
+         "after_job: several imported %s jobs have ID %s. Delete the extra ones" scope id))
        ((equal (plist-get (car matches) :id) self)
         (pichat-job-definition--fail "after_job cannot name this job itself"))
        (t (car matches))))))
@@ -123,12 +123,12 @@ A job with one run per workspace whose directory is not a verified jj
 workspace yet is saved, but cannot run until it is."
   (append
    (when (plist-get (plist-get after-job :spec) :after-job-id)
-     (list "The after-run job has its own after-run job; it is ignored when that job runs as a follow-up"))
+     (list "The after-run job has its own after-run job. It is ignored when that job runs as a follow-up"))
    (when (and (plist-get spec :directory) (equal (pichat-job-concurrency spec) "workspace"))
      (condition-case err
          (progn (pichat-job-workspace-identity (plist-get spec :directory)) nil)
        (pichat-job-workspace-error
-        (list (concat (cadr err) "; the job cannot run until it is fixed")))
+        (list (concat (cadr err) ". The job cannot run until it is fixed")))
        (file-error (list (error-message-string err)))))))
 
 (defun pichat-job-import-prepare (store record &optional refresh)
@@ -191,9 +191,9 @@ The source path records the last modifying import, not each observed rename."
           (pichat-job-store-check store)
           (unless (and (equal (pichat-job-store-data store) (pichat-job-import-review-baseline review))
                        (equal (pichat-job-store-bytes store) (pichat-job-import-review-bytes review)))
-            (pichat-job--fail "Store changed since import review; prepare and review again"))
+            (pichat-job--fail "Store changed since import review. Prepare and review again"))
           (when (and (pichat-job-import-review-diverged review) (not replace-native-edits))
-            (user-error "Saved job has native edits; explicitly confirm their reviewed replacement"))
+            (user-error "Saved job has native edits. Confirm their reviewed replacement"))
           (if (equal (pichat-job-import-review-action review) "unchanged")
               (pichat-job-import-review-job-id review)
             (pichat-job-save store (pichat-job-import-review-spec review)

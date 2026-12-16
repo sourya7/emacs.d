@@ -151,7 +151,7 @@
 (defun pichat-test-manager-actions--assert-stale (command)
   "Assert COMMAND refuses a stale capture and asks to reopen Actions."
   (let ((err (should-error (call-interactively command) :type 'user-error)))
-    (should (string-suffix-p "; reopen Actions" (cadr err)))))
+    (should (string-suffix-p ". Reopen Actions" (cadr err)))))
 
 (ert-deftest pichat-manager-actions-refuses-runtime-forgotten-after-opening ()
   (pichat-test-manager-actions--with-manager

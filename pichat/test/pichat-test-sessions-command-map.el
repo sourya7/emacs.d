@@ -85,7 +85,7 @@
                             (pichat-sessions-activate-at-point)
                             :type 'user-error)))
                 (should (string-match-p
-                         "not in the active transcript; press v"
+                         "not in the active transcript. Press v"
                          (cadr error)))))))
       (kill-buffer chat))))
 

@@ -710,7 +710,7 @@ does not depend on the current buffer."
     (setq pichat-artifact-runner--discarded-bytes 100)
     (should (string-search "INCOMPLETE output at /tmp/test-output.txt"
                            (pichat-artifact-runner--report)))
-    (should (string-search "5000 bytes captured; 100 discarded"
+    (should (string-search "5000 bytes captured, 100 discarded"
                            (pichat-artifact-runner--report)))))
 
 (ert-deftest pichat-artifacts-runner-selection-and-rejections ()
@@ -773,7 +773,7 @@ does not depend on the current buffer."
               (setq staging pichat-artifact-runner--staging)
               (should (= stops 0))
               (should (equal "abcd" pichat-artifact-runner--captured-output))
-              (should (string-match-p "\\[Preview limit reached; run continues\\]"
+              (should (string-match-p "\\[Preview limit reached\\. Run continues\\]"
                                       (buffer-string)))
               (with-temp-buffer
                 (insert-file-contents staging)

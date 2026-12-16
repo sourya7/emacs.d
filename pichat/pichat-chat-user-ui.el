@@ -141,7 +141,7 @@ must reset SOURCE even when returning to the same Pi session."
                       (overlay-put overlay 'pichat-user-suffix suffix)
                       (overlay-put overlay 'keymap pichat-chat-user-ui-map)
                       (overlay-put overlay 'mouse-face 'highlight)
-                      (overlay-put overlay 'help-echo "RET/TAB/click: fold message; w: copy full text")
+                      (overlay-put overlay 'help-echo "RET/TAB/click: fold message · w: copy full text")
                       (push overlay pichat-chat-user-ui--overlays)
                       (push suffix pichat-chat-user-ui--overlays)
                       (pichat-chat-user-ui--present overlay expanded)))

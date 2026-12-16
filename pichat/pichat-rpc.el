@@ -140,7 +140,7 @@ input; input commands also count as user input for SESSION."
   (when-let* ((operation (pichat-session-restart-operation session)))
     (unless (and (plist-get operation :token)
                  (eq pichat-rpc-operation-token (plist-get operation :token)))
-      (user-error "PiChat runtime is restarting; RPC input is temporarily unavailable")))
+      (user-error "PiChat runtime is restarting. RPC input is temporarily unavailable")))
   (when (and (stringp command)
              (not (eq (pichat-rpc-command-intent command) 'inspection)))
     ;; Record submitted-input intent even if Pi later rejects or handles it.
@@ -277,7 +277,7 @@ Supported keys include `:persistence', `:preset-spec', `:tools', an exact
 `:model' reference and added `:extensions' (specs passed as `-e').
 Complete local commands cannot safely be amended."
   (when (plist-member launch-options :execution)
-    (user-error "Obsolete :execution option; select a PiChat :preset instead"))
+    (user-error "Obsolete :execution option. Select a PiChat :preset instead"))
   (let ((persistence (or (plist-get launch-options :persistence) 'persistent))
         (preset (plist-get launch-options :preset-spec))
         (model (plist-get launch-options :model))
@@ -309,7 +309,7 @@ Complete local commands cannot safely be amended."
     (when (and (pichat-presets-overrides-p preset) pichat-rpc-command
                (not structured-p))
       (user-error
-       "Configured PiChat presets require a structured Pi command; choose standard for this wrapper"))
+       "Configured PiChat presets require a structured Pi command. Choose standard for this wrapper"))
     (append (list :persistence persistence :preset-spec preset :model model)
             (when extensions (list :extensions extensions)))))
 
@@ -455,7 +455,7 @@ A local startup failure retains a diagnostic."
   ;; Startup is synchronous; callers such as Jobs and restart defer rather
   ;; than waiting inside another acquisition on the same SSH connection.
   (when (pichat-transport-busy-p (pichat-session-transport session))
-    (user-error "SSH connection is busy; defer Pi startup"))
+    (user-error "SSH connection is busy. Defer Pi startup"))
   (when (pichat-session-rpc-startup-control session)
     (pichat-tool-runtime-dispose session))
   (pichat-rpc--retire-process-state session)

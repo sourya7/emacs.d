@@ -457,11 +457,11 @@ Markup characters remain visible; this is fontification only."
         (buffer (current-buffer))
         (generation pichat-chat--source-generation))
     (unless (eq buffer (pichat-chat-owned-buffer session t))
-      (user-error "PiChat chat source is not synchronized; try again after it loads"))
+      (user-error "PiChat chat source is not synchronized. Try again after it loads"))
     (let ((record (pichat-bookmark-make-record session)))
       (unless (and (= generation pichat-chat--source-generation)
                    (eq buffer (pichat-chat-owned-buffer session t)))
-        (user-error "PiChat chat source changed during bookmark capture; try again"))
+        (user-error "PiChat chat source changed during bookmark capture. Try again"))
       record)))
 
 (define-derived-mode pichat-chat-mode text-mode "PiChat"
@@ -809,7 +809,7 @@ When DEFER-SYNC is non-nil, wait for a subsequent authoritative state reply."
         (setq pichat-chat--sync-in-flight nil
               pichat-chat--sync-pending nil
               pichat-chat--source-rebinding-p t)
-        (pichat-chat-set-status 'restart "[runtime reloading; snapshot retained]"))
+        (pichat-chat-set-status 'restart "[runtime reloading: snapshot retained]"))
     (pichat-chat--reset-for-source nil nil t)
     (setq pichat-chat--source-bound-p nil
           pichat-chat--source-rebinding-p t)
@@ -844,7 +844,7 @@ conversation; an unwritten empty source may commit a verified new Pi session."
   (clrhash pichat-chat--extension-widgets)
   (pichat-chat--project-extension-statuses)
   (pichat-chat--render-extension-widgets)
-  (pichat-chat-set-status 'restart "[runtime restarting; snapshot retained]")
+  (pichat-chat-set-status 'restart "[runtime restarting: snapshot retained]")
   pichat-chat--restart-staging)
 
 (defun pichat-chat-staged-restart (buffer)
@@ -878,7 +878,7 @@ staging state for explicit recovery."
                         (plist-get staging :session-id))
                  (equal (pichat-session-session-file session)
                         (plist-get staging :session-file)))
-      (user-error "Restart source changed; retained chat snapshot was not replaced"))
+      (user-error "Restart source changed. Retained chat snapshot was not replaced"))
     (pichat-chat--project-restart-cache cache)
     (setq pichat-chat--restart-staging nil
           pichat-chat--source-rebinding-p nil)
@@ -1043,7 +1043,7 @@ Creating ownership never displays a window or activates pending dialog requests.
   (when (and (not pichat-chat--inhibit-edit-guard)
              pichat-chat--input-start
              (< beg (marker-position pichat-chat--input-start)))
-    (user-error "PiChat transcript is read-only; edit at the current prompt")))
+    (user-error "PiChat transcript is read-only. Edit at the current prompt")))
 
 (defmacro pichat-chat--with-buffer-edit (&rest body)
   "Run BODY while allowing PiChat to edit the chat buffer.
@@ -1254,7 +1254,7 @@ performs no acquisition and updates inactive windows showing the chat too."
                         (pichat-chat--format-token-count output)
                         (if estimated "~" "")))
                (help
-                (format "%s accumulated request usage across %s round%s%s; not context-window occupancy"
+                (format "%s accumulated request usage across %s round%s%s, not context-window occupancy"
                         (if estimated "Estimated" "Reported")
                         (or rounds "?")
                         (if (equal rounds 1) "" "s")
@@ -1513,7 +1513,7 @@ straightforward to exercise without synthesizing mouse input."
        (let ((level (pichat-session-thinking-level session)))
          (pichat-chat--mode-line-control
           (format ".%s" (pichat-chat--compact-thinking-level level))
-          (format "mouse-1: cycle Pi thinking level; current: %s (available: %s)"
+          (format "mouse-1: cycle Pi thinking level (current: %s, available: %s)"
                   (or level "unknown")
                   (string-join
                    (pichat-chat--model-thinking-levels
@@ -1521,7 +1521,7 @@ straightforward to exercise without synthesizing mouse input."
           pichat-chat--thinking-mode-line-map)))
       ('error
        (pichat-chat--mode-line-control
-        ".!" "Pi rejected the last thinking-level request; mouse-1 retries"
+        ".!" "Pi rejected the last thinking-level request (mouse-1 retries)"
         pichat-chat--thinking-mode-line-map))
       ((or 'disabled 'unsupported) nil)
       (_
@@ -2047,7 +2047,7 @@ Nested calls in another buffer establish an independent transaction."
       (pichat-chat--refresh-attachment-status))
     (when (cl-some (lambda (record) (not (plist-get record :known))) records)
       (pichat-chat-set-status
-       'queue-recall "[Queue recalled as text; unmatched images were not restored]")
+       'queue-recall "[Queue recalled as text: unmatched images were not restored]")
       (message "PiChat: unmatched queue images were not restored"))))
 
 (defun pichat-chat--clear-queue-before-abort-success
@@ -4561,7 +4561,7 @@ EVENT and PLIST are the agent settlement event and payload."
                     (format "[diagnostic] %s" (plist-get record :summary)))
                   (reverse selected) "\n")
                  3600 nil nil "\n[additional notice text omitted]")
-                "\n[C-c C-0: dismiss notices; M-x pichat-show-diagnostics: report]")))))
+                "\n[C-c C-0: dismiss notices, M-x pichat-show-diagnostics: report]")))))
     (pichat-chat--schedule-diagnostic-notice-expiry session records)))
 
 (defun pichat-chat-dismiss-diagnostic-notices ()
@@ -5172,7 +5172,7 @@ This is an edit-only guard; a stopped runtime is still a valid draft target."
 (defun pichat-chat-draft--require-current (target)
   "Signal if captured draft TARGET no longer names its original source."
   (unless (pichat-chat-draft-current-p target)
-    (user-error "PiChat draft destination changed; capture it again")))
+    (user-error "PiChat draft destination changed. Capture it again")))
 
 (defun pichat-chat-draft-text (target)
   "Return TARGET's current editable text, including concurrent edits.
@@ -5276,7 +5276,7 @@ positions cannot survive repaint safely.  No RPC or optional picker is needed."
 Ignore Imenu's NAME and POSITION.  Like user-turn navigation, land on the
 visible block start without changing the user's disclosure choices."
   (unless (pichat-chat-draft-current-p target)
-    (user-error "PiChat Imenu source changed; rebuild the index"))
+    (user-error "PiChat Imenu source changed. Rebuild the index"))
   (let ((buffer (pichat-chat-draft-target-buffer target)))
     (with-current-buffer buffer
       (unless (and (pichat-transcript-p pichat-chat--canonical-transcript)
@@ -5303,7 +5303,7 @@ visible block start without changing the user's disclosure choices."
   (let ((token (pichat-chat-source-token)))
     (unless (pichat-chat-navigation-response-current-p
              response pichat-chat--canonical-transcript token)
-      (user-error "PiChat response source changed; snapshot preserved"))
+      (user-error "PiChat response source changed. Snapshot preserved"))
     (pichat-chat-navigation-select-response
      pichat-chat--canonical-transcript
      (pichat-chat-navigation-response-node-key response)
@@ -5314,7 +5314,7 @@ visible block start without changing the user's disclosure choices."
   (let ((token (pichat-chat-source-token)))
     (unless (pichat-chat-navigation-response-current-p
              response pichat-chat--canonical-transcript token)
-      (user-error "PiChat response source changed; snapshot preserved"))
+      (user-error "PiChat response source changed. Snapshot preserved"))
     (pichat-chat-navigation-adjacent-response
      pichat-chat--canonical-transcript
      (pichat-chat-navigation-response-node-key response) direction token)))
@@ -5324,7 +5324,7 @@ visible block start without changing the user's disclosure choices."
   (let ((token (pichat-chat-source-token)))
     (unless (pichat-chat-navigation-response-current-p
              response pichat-chat--canonical-transcript token)
-      (user-error "PiChat response source changed; snapshot preserved"))
+      (user-error "PiChat response source changed. Snapshot preserved"))
     (let* ((start (and (markerp pichat-chat--canonical-start)
                        (marker-position pichat-chat--canonical-start)))
            (end (and (markerp pichat-chat--canonical-end)
@@ -5336,7 +5336,7 @@ visible block start without changing the user's disclosure choices."
                   (pichat-chat-navigation-response-node-key response)))))
       (or position
           (user-error
-           "PiChat response is no longer projected; snapshot preserved")))))
+           "PiChat response is no longer projected. Snapshot preserved")))))
 
 ;;;###autoload
 (defun pichat-chat-view-response ()

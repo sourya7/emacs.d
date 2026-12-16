@@ -87,12 +87,12 @@ the result view closes and the chat is shown."
           (target pichat-artifact-result--draft-target))
       (when (and pichat-artifact-result--ready-function
                  (not (funcall pichat-artifact-result--ready-function)))
-        (user-error "Code run is active; wait to share, or copy with w (g y in Evil)"))
+        (user-error "Code run is active. Wait to share, or copy with w (g y in Evil)"))
       (unless (pichat-chat-draft-current-p target)
-        (user-error "Originating PiChat source changed; copy with w (g y in Evil)"))
+        (user-error "Originating PiChat source changed. Copy with w (g y in Evil)"))
       (pichat-chat-draft-append target report)
       (pichat-view-return origin t)
-      (message "Inserted code-run result in draft; review and send explicitly"))))
+      (message "Inserted code-run result in draft. Send it when ready"))))
 
 (defvar-keymap pichat-artifact-result-mode-map
   :parent pichat-view-mode-map

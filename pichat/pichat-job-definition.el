@@ -162,7 +162,7 @@ This only resolves a path; it does not scan files or infer an execution target."
          (directory (plist-get definition :directory)))
     (when (equal scope "global")
       (when directory
-        (pichat-job-definition--fail "Omit directory for global jobs; choose a project at run time"))
+        (pichat-job-definition--fail "Omit directory for global jobs. Choose a project at run time"))
       (unless (equal (or (plist-get (plist-get definition :target) :name) "local") "local")
         (pichat-job-definition--fail "Global jobs require a local target")))
     (when-let* ((link (plist-get definition :after-job)))
@@ -257,7 +257,7 @@ Never initializes a store, resolves launch settings, spawns Pi or writes files."
             (setq diagnostics
                   (append diagnostics
                           (list (list :file (plist-get record :file)
-                                      :message "Duplicate authored ID in this scope; give files distinct IDs or remove duplicate files"))))
+                                      :message "Duplicate authored ID in this scope. Give files distinct IDs or remove duplicate files"))))
           (push record valid)))
       (list :definitions (vconcat (nreverse valid))
             :diagnostics (vconcat diagnostics)))))

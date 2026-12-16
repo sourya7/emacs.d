@@ -65,7 +65,7 @@ area."
            (pichat-chat-diagnostics-record
             session :origin 'event-handler
             :message "PiChat event consumer failed" :condition err)))
-       (message "PiChat event handler failed; inspect PiChat diagnostics")))))
+       (message "PiChat event handler failed. Inspect PiChat diagnostics")))))
 
 (provide 'pichat-events)
 ;;; pichat-events.el ends here

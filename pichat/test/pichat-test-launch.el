@@ -875,7 +875,7 @@ checks a saved session's target against its resolved owner scope."
                   (should (eq preferred (pichat-test-launch-ret nil context)))
                   (should (eq preferred synchronized))
                   (should (eq preferred pichat-current-session)))
-                (should (equal (format "PiChat: current chat unavailable (%s); using preferred launch"
+                (should (equal (format "PiChat: current chat unavailable (%s). Using preferred launch"
                                        reason)
                                notice))))))))))
 
@@ -1115,7 +1115,7 @@ checks a saved session's target against its resolved owner scope."
          (draft (pichat-reconfigure-select-preset base 'coding))
          (scope (list :base base :draft draft :empty-unwritten t))
          (transient--prefix (pichat-test-reconfigure-prefix scope)))
-    (should (string-match-p "New empty Pi session; keep chat and draft"
+    (should (string-match-p "New empty Pi session, keep chat and draft"
                             (pichat--reconfigure-action-heading)))))
 
 (ert-deftest pichat-reconfigure-empty-restart-confirms-concisely ()

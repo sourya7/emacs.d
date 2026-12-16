@@ -672,7 +672,7 @@
           (should-not (pichat-session-alive-p runtime))
           ;; A displayed chat keeps its completed runtime until it is killed.
           (should (memq runtime (pichat-session-list)))
-          (should (member "This runtime is owned by a job; use its job actions"
+          (should (member "This runtime is owned by a job. Use its job actions"
                           (pichat-reconfigure--chat-blockers runtime)))
           (should (kill-buffer (pichat-session-buffer runtime)))
           (should-not (memq runtime (pichat-session-list)))
@@ -2643,7 +2643,7 @@
       (should-not tabulated-list-entries)
       (should (string-match-p "No runs yet.  TAB shows saved jobs" (buffer-string)))
       (pichat-jobs-toggle)
-      (should (string-match-p "No saved jobs.  \\+ writes one; i lists job files" (buffer-string)))
+      (should (string-match-p "No saved jobs.  \\+ writes one. i lists job files" (buffer-string)))
       ;; Only saved jobs: Runs stays empty, Jobs lists them.
       (pichat-job-save store (pichat-test-job-spec project-dir))
       (revert-buffer nil t)
@@ -3322,7 +3322,7 @@ runs twice at once without another saved job."
           (pichat-jobs)
           (pichat-jobs--select worker)
           (let ((err (should-error (pichat-test-jobs-run-key "r") :type 'user-error)))
-            (should (string-match-p "not in a jj workspace; choose one, or let runs of this job overlap"
+            (should (string-match-p "not in a jj workspace. Choose one, or let runs of this job overlap"
                                     (cadr err)))))))))
 
 (ert-deftest pichat-jobs-run-in-a-workspace-whose-subdirectory-leads-elsewhere-starts-nothing ()
@@ -3397,7 +3397,7 @@ opens that run's report and starts nothing."
           ;; A saved job with two unfinished runs never stands for one of them.
           (pichat-jobs)
           (pichat-jobs--select worker)
-          (should (string-match-p "2 unfinished runs; choose one"
+          (should (string-match-p "2 unfinished runs. Choose one"
                                   (error-message-string
                                    (should-error (pichat-jobs-goto-blocker) :type 'user-error)))))))))
 
@@ -3491,7 +3491,7 @@ A caller never supplies the task, and Repeat checks it again."
         (pichat-job-edit-concurrency))
       ;; The project is not a jj workspace: saving says so and saves nothing.
       (let ((err (should-error (pichat-job-edit-save) :type 'user-error)))
-        (should (string-match-p "not in a jj workspace; choose one, or let runs of this job overlap"
+        (should (string-match-p "not in a jj workspace. Choose one, or let runs of this job overlap"
                                 (cadr err))))
       (should (equal plain (plist-get (pichat-job-record store 'jobs job) :spec)))
       (cl-letf (((symbol-function 'read-directory-name) (lambda (&rest _) w1)))
@@ -3587,7 +3587,7 @@ A caller never supplies the task, and Repeat checks it again."
           (pichat-jobs--select job)
           (call-interactively (key-binding (kbd "b")))
           (should (equal pichat-jobs--detail (cons 'runs first)))
-          (should (string-match-p "1 of 1 in use; showing an active run" (car messages)))
+          (should (string-match-p "1 of 1 in use. Showing an active run" (car messages)))
           (with-current-buffer jobs
             (should (eq (pichat-jobs--view) 'jobs))
             (should (equal (tabulated-list-get-id) job)))
@@ -5016,7 +5016,7 @@ A caller never supplies the task, and Repeat checks it again."
       (pichat-test-job-press "Set schedule…")
       (pichat-job-delete store job)
       (let ((err (should-error (pichat-job-schedule-apply settings-scope) :type 'user-error)))
-        (should (string-match-p "Job deleted; reopen Jobs"
+        (should (string-match-p "Job deleted. Reopen Jobs"
                                 (error-message-string err)))))))
 
 (ert-deftest pichat-job-schedule-ui-stale-picker-and-confirmation-cannot-change-job ()
@@ -7966,7 +7966,7 @@ Labels in IGNORE are left out."
                     ((symbol-function 'pichat-job-executor-pump)
                      (lambda (&rest _) (ert-fail "Deletion dispatched work"))))
             (pichat-test-job-press "Delete chain…"))
-          (should (member "2 runs deleted; evidence and saved sessions retained" messages)))
+          (should (member "2 runs deleted. Evidence and saved sessions retained" messages)))
         (should (equal (list alone) (mapcar (lambda (run) (plist-get run :id))
                                             (append (pichat-job-records store 'runs) nil))))))))
 
@@ -8105,7 +8105,7 @@ With AGE (days), backdate the run's finish time."
         (pichat-jobs-flag-old-runs 30)
         (should (equal (list done) pichat-jobs--flags))
         (should (equal (car messages)
-                       "Flagged 1 run in 1 chain; skipped 2 chains with unfinished, scheduled, newer or other runs"))
+                       "Flagged 1 run in 1 chain. Skipped 2 chains with unfinished, scheduled, newer or other runs"))
         ;; A prefix argument includes every finished result.
         (pichat-jobs-flag-old-runs 30 t)
         (should (seq-set-equal-p (list done failed) pichat-jobs--flags))
@@ -8119,7 +8119,7 @@ With AGE (days), backdate the run's finish time."
         (revert-buffer nil t)
         (pichat-jobs-flag-old-runs 30 t)
         (should-not pichat-jobs--flags)
-        (should (string-prefix-p "Flagged 0 runs in 0 chains; skipped 2 chains" (car messages))))
+        (should (string-prefix-p "Flagged 0 runs in 0 chains. Skipped 2 chains" (car messages))))
       ;; The old command name still works, with an obsolescence note.
       (should (eq (indirect-function 'pichat-jobs-mark-old-runs)
                   (indirect-function 'pichat-jobs-flag-old-runs)))
@@ -8238,7 +8238,7 @@ ANSWER gets the list of candidate strings and returns the choice.  Bind
         ;; A run without an answer is left out and counted.
         (pichat-jobs-copy-answers (list w1 r1))
         (should (equal (format "# Worker (%s)\n\nAnswer one" r1) (current-kill 0)))
-        (should (equal "Copied 1 answer; 1 run without an answer left out" (car messages)))
+        (should (equal "Copied 1 answer. 1 run without an answer left out" (car messages)))
         (should-error (pichat-jobs-copy-answers (list w1 w2)) :type 'user-error)
         ;; Mixed: flagging r1's chain shows D over its selection tag.
         (pichat-jobs--select w1)
@@ -8274,7 +8274,7 @@ ANSWER gets the list of candidate strings and returns the choice.  Bind
         (should-not (pichat-test-jobs-marked-rows))
         ;; With only a selection, x explains that marks do not delete.
         (should (string-match-p
-                 "No runs flagged for deletion; m only selects, d flags"
+                 "No runs flagged for deletion. m only selects, d flags"
                  (cadr (should-error (pichat-jobs-delete-flagged) :type 'user-error))))
         (should (pichat-job-record store 'runs r2))
         ;; The selection survives changing views; Jobs rows cannot be selected.

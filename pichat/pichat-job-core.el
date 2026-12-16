@@ -215,7 +215,7 @@ A declared prompt requires nonblank INPUT; undeclared jobs reject it."
      ((and input (not (stringp input)))
       (pichat-job--fail "Run input must be text"))
      ((and input (> (length input) pichat-job-input-max-length))
-      (pichat-job--fail "Run input exceeds %d characters; shorten it"
+      (pichat-job--fail "Run input exceeds %d characters. Shorten it"
                         pichat-job-input-max-length))
      ((and input (string-match-p "\0" input))
       (pichat-job--fail "Run input cannot contain NUL characters"))
@@ -265,7 +265,7 @@ Include filesystem identity so a replacement checkout cannot inherit work."
      ((plist-get config :portable)
       (unless (and project (equal project (pichat-job-project (plist-get project :root)))
                    (equal (plist-get (plist-get config :transport) :kind) "local"))
-        (pichat-job--fail "Missing or changed local project; choose a project again"))
+        (pichat-job--fail "Missing or changed local project. Choose a project again"))
       (let* ((copy (pichat-job--copy job)) (bound (plist-get copy :spec))
              (root (plist-get project :root)))
         (setf (plist-get bound :directory) root
@@ -273,7 +273,7 @@ Include filesystem identity so a replacement checkout cannot inherit work."
               (plist-get (plist-get bound :configuration) :runtime-directory) root)
         copy))
      ((and identity (equal "global" (aref identity 0)))
-      (pichat-job--fail "Incompatible global job; reimport its definition"))
+      (pichat-job--fail "Incompatible global job. Reimport its definition"))
      (t job))))
 
 (defun pichat-job--validate-spec (spec)
@@ -304,7 +304,7 @@ Include filesystem identity so a replacement checkout cannot inherit work."
                  (not (equal (plist-get (plist-get (plist-get spec :configuration) :transport)
                                         :kind)
                              "local")))
-        (pichat-job--fail "One run per workspace needs a local target; SSH workspaces are not supported"))))
+        (pichat-job--fail "One run per workspace needs a local target. SSH workspaces are not supported"))))
   ;; Old snapshots retain their resource metadata for historical fidelity only.
   (when (and (plist-member spec :resources) (not (vectorp (plist-get spec :resources))))
     (pichat-job--fail "Invalid legacy job resource metadata"))
@@ -646,7 +646,7 @@ explicitly at executor startup, not on UI refresh."
       (pichat-job--fail "Job store is locked by another Emacs")))
   (unless (equal (pichat-job-store-bytes store)
                  (pichat-job--read-bytes (pichat-job-store-file store)))
-    (pichat-job--fail "Job store changed on disk; reload before writing"))
+    (pichat-job--fail "Job store changed on disk. Reload before writing"))
   store)
 
 (defun pichat-job--commit (store data)
@@ -659,7 +659,7 @@ explicitly at executor startup, not on UI refresh."
                          "\n") 'utf-8-unix))
          temporary locked)
     (when (> (length bytes) pichat-job--max-file-bytes)
-      (pichat-job--fail "Job store size limit reached; nothing was written"))
+      (pichat-job--fail "Job store size limit reached. Nothing was written"))
     (make-directory directory t)
     (unwind-protect
         (progn
@@ -671,7 +671,7 @@ explicitly at executor startup, not on UI refresh."
               (setq locked t)))
           (unless (equal (pichat-job-store-bytes store)
                          (pichat-job--read-bytes file))
-            (pichat-job--fail "Job store changed on disk; reload before writing"))
+            (pichat-job--fail "Job store changed on disk. Reload before writing"))
           (setq temporary (make-temp-file (expand-file-name ".pichat-jobs-" directory)))
           (set-file-modes temporary #o600)
           (let ((coding-system-for-write 'no-conversion)
@@ -700,7 +700,7 @@ an unreferenced private file, never a reference to uncommitted evidence."
          (digest (secure-hash 'sha256 bytes))
          (file (pichat-job--evidence-file store digest)) temporary)
     (when (> (length bytes) pichat-job-evidence-max-bytes)
-      (pichat-job--fail "Run evidence exceeds 8 MiB; completion not recorded"))
+      (pichat-job--fail "Run evidence exceeds 8 MiB. Completion not recorded"))
     (make-directory (file-name-directory file) t)
     (when (file-symlink-p (directory-file-name (file-name-directory file)))
       (pichat-job--fail "Evidence directory cannot be a symbolic link"))
@@ -840,12 +840,12 @@ inspection.  Never change another run's immutable provenance or report."
                    (equal id (plist-get trigger :requested-by))
                    (equal id (plist-get (plist-get other :dispatch) :run-id)))))
            (plist-get data :runs))
-      (pichat-job--fail "Another run references this run; deletion refused"))
+      (pichat-job--fail "Another run references this run. Deletion refused"))
     (when (seq-some
            (lambda (job)
              (equal id (plist-get (plist-get (plist-get job :schedule) :last) :run-id)))
            (plist-get data :jobs))
-      (pichat-job--fail "Schedule history references this run; deletion refused"))
+      (pichat-job--fail "Schedule history references this run. Deletion refused"))
     (pichat-job--hide-sessions data (list run))
     (setf (plist-get data :runs)
           (vconcat (seq-remove (lambda (other) (equal id (plist-get other :id)))
@@ -890,18 +890,18 @@ file names stay hidden from saved-session browsing."
          (runs (mapcar (lambda (id) (pichat-job--find data :runs id)) ids)))
     (unless ids (pichat-job--fail "No runs to delete"))
     (unless (seq-every-p (lambda (run) (equal (plist-get run :state) "finished")) runs)
-      (pichat-job--fail "Only finished runs can be deleted; nothing deleted"))
+      (pichat-job--fail "Only finished runs can be deleted. Nothing deleted"))
     ;; Links from deleted runs to kept ones are harmless; the reverse would
     ;; leave a kept run's provenance dangling.
     (seq-doseq (run (plist-get data :runs))
       (unless (member (plist-get run :id) ids)
         (when (seq-some (lambda (link) (member link ids)) (pichat-job--run-references run))
-          (pichat-job--fail "Another run references a run; nothing deleted"))))
+          (pichat-job--fail "Another run references a run. Nothing deleted"))))
     (when (seq-some
            (lambda (job)
              (member (plist-get (plist-get (plist-get job :schedule) :last) :run-id) ids))
            (plist-get data :jobs))
-      (pichat-job--fail "Schedule history references a run; nothing deleted"))
+      (pichat-job--fail "Schedule history references a run. Nothing deleted"))
     (pichat-job--hide-sessions data runs)
     (setf (plist-get data :runs)
           (vconcat (seq-remove (lambda (run) (member (plist-get run :id) ids))
@@ -976,7 +976,7 @@ NOW is an optional explicit Unix instant.  Past one-shots cannot be enabled."
                              (plist-get schedule :rule) (or now (float-time))))))
     (when enabled (pichat-job-bind job (plist-get schedule :project)))
     (when (and enabled (not next))
-      (pichat-job--fail "Schedule is in the past; Run now or reschedule"))
+      (pichat-job--fail "Schedule is in the past. Run now or reschedule"))
     (setf (plist-get schedule :enabled) (if enabled t :false)
           (plist-get schedule :next) next
           (plist-get schedule :token) (pichat-job--id "schedule")
@@ -1049,7 +1049,7 @@ EXPECTED must match the job's current schedule."
     (unless (and (equal schedule expected)
                  (equal (plist-get (plist-get schedule :rule) :kind) "once")
                  (member (plist-get (plist-get schedule :last) :state) '("missed" "skipped")))
-      (pichat-job--fail "Schedule changed; reopen job details"))
+      (pichat-job--fail "Schedule changed. Reopen job details"))
     (setf (plist-get schedule :enabled) :false
           (plist-get schedule :next) nil
           (plist-get schedule :last)
@@ -1109,7 +1109,7 @@ Return :context and optional :warning requiring review before submission."
   (let* ((context (pichat-job-context store run))
          (evidence (plist-get context :evidence))
          (warning (when (plist-get context :warning)
-                    (concat (plist-get context :warning) "; inspect actual work before continuing"))))
+                    (concat (plist-get context :warning) ". Inspect actual work before continuing"))))
     (list :context
           (condition-case err
               ;; This string is nested in the persisted continuation record.
@@ -1122,7 +1122,7 @@ Return :context and optional :warning requiring review before submission."
                       :evidence evidence :warning warning)
                 :null-object nil :false-object :false)
                'utf-8)
-            (error (user-error "Cannot prepare previous run context (%s); inspect the run before continuing"
+            (error (user-error "Cannot prepare previous run context (%s). Inspect the run before continuing"
                                (car err))))
           :warning warning)))
 
@@ -1247,7 +1247,7 @@ A saved job with a task adapter never runs without its task."
               (plist-get given :label))))
      ((or (plist-get (plist-get origin :task) :role)
           (and job (pichat-job-task-adapter job "work")))
-      (pichat-job--fail "This job works on a task; check the task again and start it from Jobs or a job tool")))))
+      (pichat-job--fail "This job works on a task. Check the task again and start it from Jobs or a job tool")))))
 
 (defun pichat-job--deferred-p (data review)
   "Return non-nil if REVIEW's origin run in DATA defers its follow-up.
@@ -1310,7 +1310,7 @@ Return the requesting review for a correction, nil for fresh work."
                                             matches)
                                 matches)))))
         (signal 'pichat-job-duplicate
-                (list (format "Task %s already has run %s (%s); nothing was started"
+                (list (format "Task %s already has run %s (%s). Nothing was started"
                               (or (plist-get run :label) (plist-get task :key))
                               (plist-get run :id) (plist-get run :state))
                       (plist-get run :id)))))
@@ -1351,7 +1351,7 @@ out of the chosen workspace, for example through a symlink, is refused."
     (unless (and (seq-empty-p (plist-get config :mappings))
                  (not (eq (plist-get config :strict) t))
                  (equal (plist-get spec :directory) (plist-get config :runtime-directory)))
-      (pichat-job--fail "Workspace choice needs a target without path mappings; change the job's workspace with Edit")))
+      (pichat-job--fail "Workspace choice needs a target without path mappings. Change the job's workspace with Edit")))
   (let ((own (pichat-job--workspace (plist-get spec :directory)))
         (chosen (pichat-job--workspace directory))
         (copy (pichat-job--copy spec)))
@@ -1360,7 +1360,7 @@ out of the chosen workspace, for example through a symlink, is refused."
                         directory (plist-get own :root)))
     (let ((final (pichat-job--workspace (pichat-job-workspace-in own chosen))))
       (unless (pichat-job-workspace-same-p final chosen)
-        (pichat-job--fail "Workspace %s: the job's directory %s leads to %s, outside it; choose another workspace or change the job's workspace with Edit"
+        (pichat-job--fail "Workspace %s: the job's directory %s leads to %s, outside it. Choose another workspace or change the job's workspace with Edit"
                           (plist-get chosen :root)
                           (file-relative-name (plist-get own :directory) (plist-get own :root))
                           (plist-get final :directory)))
@@ -1525,7 +1525,7 @@ constructor inside its originating transition's atomic transaction."
     (when task
       (setq workspace (nth 1 task) label (or label (nth 2 task)))
       (when (plist-get options :directory)
-        (pichat-job--fail "A run on a task works in the task's workspace; it cannot choose another"))
+        (pichat-job--fail "A run on a task uses the task's workspace"))
       ;; Atomic with the commit: two requests for one task never both queue.
       (when (equal (plist-get (car task) :role) "work")
         (let ((review (pichat-job--duplicate data (car task) requested-by settled)))
@@ -1533,7 +1533,7 @@ constructor inside its originating transition's atomic transaction."
             (unless (and (equal workspace (plist-get previous :workspace))
                          (equal (plist-get (car task) :key)
                                 (plist-get (plist-get previous :task) :key)))
-              (pichat-job--fail "Task or workspace changed; check the original run"))))))
+              (pichat-job--fail "Task or workspace changed. Check the original run"))))))
     ;; Follow-ups wait in admission instead; see `pichat-job-admission'.
     (when (and job-id (not lifecycle)
                (pichat-job--conflicting-run runs job-id
@@ -1552,12 +1552,12 @@ constructor inside its originating transition's atomic transaction."
       ;; The run holds the workspace the user chose, never another one its
       ;; directory turned out to be in.
       (when (and chosen (not (pichat-job-workspace-same-p chosen workspace)))
-        (pichat-job--fail "Workspace %s changed while the run was being queued; try again"
+        (pichat-job--fail "Workspace %s changed while the run was being queued. Try again"
                           (plist-get chosen :root)))
       ;; Repeat and Continue work stay in the earlier run's workspace.
       (when-let* ((earlier (plist-get origin :workspace)))
         (unless (pichat-job-workspace-same-p earlier workspace)
-          (pichat-job--fail "Workspace of the earlier run changed (%s); run the saved job again"
+          (pichat-job--fail "Workspace of the earlier run changed (%s). Run the saved job again"
                             (plist-get earlier :root)))))
     (unless (equal (plist-get (plist-get spec :configuration) :mode)
                    (and (plist-get options :destination) "conversation"))
@@ -1625,7 +1625,7 @@ constructor inside its originating transition's atomic transaction."
                         (condition-case err
                             (pichat-job--copy context)
                           ;; Never expose transcript contents in error data.
-                          (error (user-error "Cannot copy previous run context (%s); inspect the run before continuing"
+                          (error (user-error "Cannot copy previous run context (%s). Inspect the run before continuing"
                                              (car err))))))))
       (setf (plist-get data :runs) (vconcat runs (vector run)))
       (copy-sequence (plist-get run :id)))))
@@ -1650,7 +1650,7 @@ and cancelling that record succeed or fail together."
     (when (or pending replace)
       (unless (and pending (equal pending replace)
                    (member (plist-get pending :state) '("scheduled" "queued")))
-        (pichat-job--fail "Review the pending attempt; active or uncertain work cannot be replaced"))
+        (pichat-job--fail "Review the pending attempt. Active or uncertain work cannot be replaced"))
       (setf (plist-get pending :state) "finished"
             (plist-get pending :result) "cancelled"
             (plist-get pending :reason) "Replaced by explicitly authorized schedule"
@@ -1679,7 +1679,7 @@ instead of queuing.  A persistence failure leaves the record unchanged."
         (unless reason
           (pichat-job--stamp run :invalidation
                              '(:code "queue" :event "verification" :fields ["queue"])))
-        (setq reason (or reason "Job queue is full; scheduled prompt not sent")))
+        (setq reason (or reason "Job queue is full. Scheduled prompt not sent")))
       (setf (plist-get run :state) (if reason "finished" "queued")
             (plist-get run :result) (and reason "cancelled")
             (plist-get run :reason) reason
@@ -1827,14 +1827,14 @@ references stay consistent.  Evidence and saved session files are retained."
          (members (append (plist-get (pichat-job--chain data id) :members) nil))
          (ids (mapcar (lambda (run) (plist-get run :id)) members)))
     (unless (equal ids expected)
-      (pichat-job--fail "Run chain changed; review it again"))
+      (pichat-job--fail "Run chain changed. Review it again"))
     (unless (seq-every-p (lambda (run) (equal (plist-get run :state) "finished")) members)
-      (pichat-job--fail "Every run in the chain must be finished; deletion refused"))
+      (pichat-job--fail "Every run in the chain must be finished. Deletion refused"))
     (when (seq-some
            (lambda (job)
              (member (plist-get (plist-get (plist-get job :schedule) :last) :run-id) ids))
            (plist-get data :jobs))
-      (pichat-job--fail "Schedule history references a run in this chain; deletion refused"))
+      (pichat-job--fail "Schedule history references a run in this chain. Deletion refused"))
     (pichat-job--hide-sessions data members)
     (setf (plist-get data :runs)
           (vconcat (seq-remove (lambda (run) (member (plist-get run :id) ids))
@@ -1860,7 +1860,7 @@ refused.  QUEUE-LIMIT caps the queue.  Nothing is retried."
       (pichat-job--fail "Run %s has no follow-up waiting to be dispatched" id))
     (unless (and (equal "finished" (plist-get run :state))
                  (equal "completed" (plist-get run :result)))
-      (pichat-job--fail "Run %s did not complete; inspect it instead" id))
+      (pichat-job--fail "Run %s did not complete. Inspect it instead" id))
     (unless (and (equal "manual" (plist-get trigger :kind))
                  (not (plist-get trigger :repeat-of))
                  (not (plist-get trigger :continue-of))
@@ -2047,9 +2047,9 @@ changes nothing."
           (let ((now (pichat-job--workspace directory)))
             (unless (pichat-job-workspace-same-p now recorded)
               (if (equal (plist-get now :root) (plist-get recorded :root))
-                  (format "Workspace %s was replaced after the run was queued; check it and start the job again"
+                  (format "Workspace %s was replaced after the run was queued. Check it and start the job again"
                           (plist-get now :root))
-                (format "Workspace changed after the run was queued: %s is now in %s; check it and start the job again"
+                (format "Workspace changed after the run was queued: %s is now in %s. Check it and start the job again"
                         directory (plist-get now :root)))))
         (pichat-job-error (cadr err))))))
 
@@ -2172,8 +2172,8 @@ This deliberately cannot infer remote survival or safe release from Emacs exit."
            run :dispatch
            (list :state "interrupted" :run-id id
                  :reason (if (equal (plist-get child :state) "queued")
-                             "Follow-up was queued at restart; not replayed"
-                           "Follow-up interrupted; delivery uncertain, not replayed"))))))
+                             "Follow-up was queued at restart and not replayed"
+                           "Follow-up interrupted: delivery uncertain, not replayed"))))))
     (seq-doseq (run (plist-get data :runs))
       (let ((state (plist-get run :state)))
         (when (member state '("scheduled" "queued" "starting" "running" "settling"))
@@ -2181,14 +2181,14 @@ This deliberately cannot infer remote survival or safe release from Emacs exit."
           (setf (plist-get run :state) (if (member state '("scheduled" "queued")) "finished" "uncertain")
                 (plist-get run :result) (and (member state '("scheduled" "queued")) "cancelled")
                 (plist-get run :reason) (if (member state '("scheduled" "queued"))
-                                            "Not dispatched; queue not replayed after restart"
-                                          "Execution interrupted; inspect before releasing its slot")
+                                            "Not dispatched. Queue not replayed after restart"
+                                          "Execution interrupted. Inspect before releasing its slot")
                 (plist-get run :updated-at) (pichat-job--now))
           (when (and (or (plist-get run :after-job)
                          (plist-get (plist-get run :spec) :after-job-id))
                      (not (plist-get run :dispatch)))
             (pichat-job--stamp run :dispatch
-                               '(:state "interrupted" :reason "Interrupted before follow-up dispatch; not replayed")))
+                               '(:state "interrupted" :reason "Interrupted before follow-up dispatch and not replayed")))
           (when (member state '("scheduled" "queued"))
             (pichat-job--stamp run :finished-at (plist-get run :updated-at))))))
     (let ((now (float-time)))
@@ -2203,7 +2203,7 @@ This deliberately cannot infer remote survival or safe release from Emacs exit."
                   (plist-get schedule :enabled) (if next t :false)
                   (plist-get schedule :last)
                   (list :due due :state (if next "skipped" "missed")
-                        :reason "Emacs restarted; missed work not replayed")
+                        :reason "Emacs restarted. Missed work was not replayed")
                   (plist-get job :updated-at) (pichat-job--now))))))
     (when changed (pichat-job--commit store data))
     changed))
@@ -2221,7 +2221,7 @@ The executor must prevent further callbacks from dispatching this job run."
     (setf (plist-get run :state) "finished"
           (plist-get run :result) "needs-review"
           (plist-get run :reason)
-          (concat "Manually released; shutdown not verified: " acknowledgement)
+          (concat "Manually released. Shutdown not verified: " acknowledgement)
           (plist-get run :updated-at) (pichat-job--now))
     (pichat-job--stamp run :resolved-at (plist-get run :updated-at))
     (pichat-job--commit store data)))

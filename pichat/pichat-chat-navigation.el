@@ -221,7 +221,7 @@ buffer and its text intact.  Applying never submits the prompt to Pi."
   (unless (derived-mode-p 'pichat-chat-compose-mode)
     (user-error "Not in a PiChat compose buffer"))
   (unless (buffer-live-p pichat-chat-compose-target-buffer)
-    (user-error "PiChat compose target is no longer live; text preserved"))
+    (user-error "PiChat compose target is no longer live. Text preserved"))
   (unless (functionp pichat-chat-compose-replace-function)
     (user-error "PiChat compose target has no replacement function"))
   (let* ((raw (buffer-substring-no-properties (point-min) (point-max)))
@@ -239,7 +239,7 @@ buffer and its text intact.  Applying never submits the prompt to Pi."
     (with-current-buffer target
       (when (and target-valid-function
                  (not (funcall target-valid-function target-token)))
-        (user-error "PiChat compose target source changed; text preserved"))
+        (user-error "PiChat compose target source changed. Text preserved"))
       (setq target-point (funcall replace-function text point-offset)))
     (pichat-chat-navigation--compose-close-and-return
      compose-buffer target target-point)
@@ -255,7 +255,7 @@ buffer and its text intact.  Applying never submits the prompt to Pi."
   (let ((target pichat-chat-compose-target-buffer)
         (compose-buffer (current-buffer)))
     (unless (buffer-live-p target)
-      (user-error "PiChat compose target is no longer live; text preserved"))
+      (user-error "PiChat compose target is no longer live. Text preserved"))
     (let ((point (with-current-buffer target (point))))
       (pichat-chat-navigation--compose-close-and-return
        compose-buffer target point))

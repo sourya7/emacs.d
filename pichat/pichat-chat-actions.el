@@ -39,7 +39,7 @@ The target expires when the chat, Pi session or process changes."
           (eq (plist-get scope :process) (pichat-session-process session))
           (equal (plist-get scope :generation)
                  (pichat-session-process-generation session)))
-     "Chat or runtime changed; reopen Actions")
+     "Chat or runtime changed. Reopen Actions")
     (pichat-chat-draft-target-buffer target)))
 
 (defun pichat-chat-actions--invoke (scope command)

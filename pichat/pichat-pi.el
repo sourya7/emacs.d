@@ -478,7 +478,7 @@ or tool activity groups.  Context-edit replacement data is never included."
             ;; Context edits change future model input, not raw UI history.
             ("context_edit"
              (history-record
-              entry (format "context edit: %s %s (model context only; raw history unchanged)"
+              entry (format "context edit: %s %s (model context only, raw history unchanged)"
                             (if (null (plist-get entry :replacement)) "Omit" "Replace")
                             (or (plist-get entry :targetId) "unknown target"))))
             ("usage" nil)

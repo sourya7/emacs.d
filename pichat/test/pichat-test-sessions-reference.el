@@ -270,7 +270,7 @@
                (should-error (pichat-sessions-switch-at-point)
                              :type 'user-error))))
         (should (equal (cadr error)
-                       "History entries are not session files; use pichat-sessions-browse-files"))))
+                       "History entries are not session files. Use pichat-sessions-browse-files"))))
     (should-not prompted)
     (should-not sent)))
 

@@ -371,7 +371,7 @@ The execution is registered with EXECUTOR but has no process."
             ;; As in Jobs, one unfinished run per saved job; the error names it.
             (pichat-test-job-tool-error "pichat_job_run_now" (list :job_id job)
                                         (concat "unfinished run " (plist-get run :id)
-                                                " (queued); inspect or cancel")))
+                                                " (queued). Inspect or cancel")))
           (let ((pichat-jobs-queue-limit 1))
             (pichat-test-job-tool-error "pichat_job_run_now" (list :job_id other) "queue is full"))
           ;; A run waiting for a slot says why.
@@ -1074,7 +1074,7 @@ The worker and reviewer are new saved jobs in PROJECT-DIR.  Return
                          ;; Free the job slot for the next case.
                          (pichat-test-job-tools-finish store review)))))
         ;; Never captured: refused, and not read as an empty conversation.
-        (funcall refused nil "has no saved evidence; this does not show that no work was done")
+        (funcall refused nil "has no saved evidence, so inspect the work itself rather than assume no work was done")
         ;; Removed or changed after capture.
         (funcall refused (pichat-test-job-tools-evidence "Report")
                  "saved evidence of run .* is unreadable (.*Run evidence missing or changed"
@@ -1084,7 +1084,7 @@ The worker and reviewer are new saved jobs in PROJECT-DIR.  Return
                                                   :evidence)))))
         ;; An older capture holds Markdown only.
         (funcall refused '(:version 1 :response "Report" :transcript "t")
-                 "saved in an older form; open the run in Jobs")
+                 "saved in an older form. Open the run in Jobs")
         ;; Entries the transcript cannot be built from.
         (funcall refused
                  (pichat-test-job-tools-evidence
@@ -1601,7 +1601,7 @@ chat's own synchronization) are left unanswered."
       (should (string-match-p "ended failed (Broke)" (plist-get (plist-get (car sent) :payload) :message)))
       (pichat-test-chain-answer (car sent) "queued")
       (should (equal "queued" (pichat-test-chain-delivery executor root)))
-      (should (equal "Sent; queued after the starting chat's current work"
+      (should (equal "Sent. Queued after the starting chat's current work"
                      (pichat-job-executor-chain-delivery-text
                       (pichat-job-executor-chain-entry executor root))))
       ;; Repeat from Jobs: the chain finishes again, so the chat is told again.
@@ -1786,7 +1786,7 @@ chat's own synchronization) are left unanswered."
 
 (defconst pichat-test-chat-run-limit-error
   (concat "already started 2 job runs since the user.s last message, "
-          "the limit (pichat-jobs-max-notified-runs); stop")
+          "the limit (pichat-jobs-max-notified-runs). Stop")
   "The refusal of a third chat-started run with a limit of 2.")
 
 (ert-deftest pichat-job-tools-chat-run-limit-refuses-until-the-user-writes ()

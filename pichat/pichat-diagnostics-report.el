@@ -315,7 +315,7 @@ Only abnormal values are highlighted; descriptive words are dimmed."
             (concat (if (string-empty-p text) "empty (owning live stderr buffer)\n"
                       (pichat-chat-diagnostics--print-value text))
                     (when (< end (point-max)) "\n[stderr truncated by PiChat]\n"))))
-      "unavailable (no owning live stderr buffer); captured stderr, if any, is in failure records\n")))
+      "unavailable (no owning live stderr buffer). Captured stderr, if any, is in failure records\n")))
 
 (defun pichat-diagnostics-report--system-prompt (session)
   "Read SESSION's stored prompt from its current canonical entry cache."

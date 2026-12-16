@@ -116,7 +116,7 @@ made through it are never overwritten by a second copy."
       (setq store (pichat-job-store-open pichat-jobs-file)
             pichat-jobs--owned-store store))
     (unless (equal (expand-file-name pichat-jobs-file) (pichat-job-store-file store))
-      (user-error "Jobs already owns another metadata file; restart before changing it"))
+      (user-error "Jobs already owns another metadata file. Restart before changing it"))
     store))
 
 (defun pichat-jobs--engine ()
@@ -278,7 +278,7 @@ REASON is `same-job' when an earlier run of the same saved job goes first,
   '(("job" "One per job" "one run of this job at a time (default)")
     ("workspace" "One per workspace"
      "one run at a time in each jj workspace, shared by jobs with this setting")
-    ("parallel" "Independent" "runs overlap, for example read-only research; not a sandbox"))
+    ("parallel" "Independent" "runs overlap, for example read-only research (not a sandbox)"))
   "Concurrency settings as (VALUE NAME DESCRIPTION).")
 
 (defun pichat-jobs-concurrency-text (value)
@@ -397,7 +397,7 @@ Sorting by a column replaces this order."
   "Return the line explaining an empty list in the current view."
   (substitute-command-keys
    (pcase (pichat-jobs--view)
-     ('jobs "No saved jobs.  \\<pichat-jobs-mode-map>\\[pichat-job-new] writes one; \\[pichat-job-definitions] lists job files.")
+     ('jobs "No saved jobs.  \\<pichat-jobs-mode-map>\\[pichat-job-new] writes one. \\[pichat-job-definitions] lists job files.")
      (_ (if (or pichat-jobs--filter pichat-jobs--attention-only pichat-jobs--chain)
             "No runs match this filter.  \\<pichat-jobs-mode-map>\\[pichat-jobs-toggle] changes the view."
           "No runs yet.  \\<pichat-jobs-mode-map>\\[pichat-jobs-toggle] shows saved jobs.")))))
@@ -566,7 +566,7 @@ values; see `pichat-jobs--load'."
      (delq nil
            (list (if (zerop active)
                      (propertize "Idle" 'help-echo
-                                 (format "No job run active; %d run slots"
+                                 (format "No job run active (%d run slots)"
                                          pichat-jobs-max-concurrency))
                    (propertize (format (if compact "%d/%d" "%d/%d active")
                                        active pichat-jobs-max-concurrency)
@@ -785,7 +785,7 @@ tasks), signal a user error instead of choosing one."
                                         (not (equal (plist-get run :state) "finished"))))
                                  runs)))
     (when (cdr unfinished)
-      (user-error "This job has %d unfinished runs; choose one in Runs"
+      (user-error "This job has %d unfinished runs. Choose one in Runs"
                   (length unfinished)))
     (or (car unfinished) (pichat-jobs--latest store job-id runs))))
 
@@ -811,7 +811,7 @@ echo area says why."
     (cond
      ((equal (pichat-jobs--state owner run) "Needs input")
       (pichat-jobs--open-chat owner (plist-get run :id))
-      (message "Answer in this chat; Jobs keeps its row"))
+      (message "Answer in this chat"))
      ((memq (car blocking) '(same-job workspace))
       (let ((other (pichat-job-record store 'runs (cdr blocking))))
         (if (and (eq pichat-jobs--kind 'runs)
@@ -841,21 +841,21 @@ echo area says why."
         (message "Waiting for a free run slot: %d of %d in use%s"
                  (seq-count active-p (pichat-job-records store 'runs))
                  pichat-jobs-max-concurrency
-                 (cond (row "; point is on the first active run")
-                       (other "; showing an active run")
+                 (cond (row ". Point is on the first active run")
+                       (other ". Showing an active run")
                        (t "")))))
-     ((eq (car blocking) 'ready) (message "Nothing blocks this run; it starts next"))
+     ((eq (car blocking) 'ready) (message "Nothing blocks this run"))
      ((equal state "uncertain")
       (pichat-jobs--show-detail owner 'runs (plist-get run :id))
       (message "Inspect what the run did, then use Actions → Release reservation…"))
      ((and (equal state "finished") (pichat-jobs--problem-p run))
       (pichat-jobs--show-detail owner 'runs (plist-get run :id))
       (message "%s" (if (pichat-jobs--attention-p owner run)
-                        "Read the result; Actions offers Continue work and Repeat"
+                        "Read the result. Actions offers Continue work and Repeat"
                       "An old result: a Repeat or Continue work replaced it, or it is no longer recent")))
-     ((equal state "scheduled") (message "Scheduled; nothing blocks it yet"))
-     ((equal state "finished") (message "Finished; nothing needs you here"))
-     (t (message "%s; nothing blocks it" (pichat-jobs--state owner run))))))
+     ((equal state "scheduled") (message "Scheduled"))
+     ((equal state "finished") (message "Finished"))
+     (t (message "%s" (pichat-jobs--state owner run))))))
 
 (defun pichat-jobs-delete ()
   "Confirm deletion of the selected job definition, preserving run history."
@@ -872,11 +872,11 @@ echo area says why."
          (title (pichat-jobs--display (plist-get (plist-get job :spec) :title))))
     (when (y-or-n-p (format "Delete job ‘%s’? " title))
       (unless (equal job (pichat-job-record store 'jobs id))
-        (user-error "Job changed; review it again before deleting"))
+        (user-error "Job changed. Review it again before deleting"))
       (pichat-job-delete store id)
       (pichat-job-executor-schedule-refresh owner)
       (pichat-jobs--changed owner)
-      (message "Job deleted; run history preserved"))))
+      (message "Job deleted. Run history preserved"))))
 
 (defun pichat-jobs-delete-run ()
   "Confirm deletion of the exact run at point or in the current run report.
@@ -901,7 +901,7 @@ files are retained."
            (format "Delete run ‘%s’? "
                    (pichat-jobs--display (plist-get (plist-get run :spec) :title))))
       (pichat-job-executor-delete-run owner id)
-      (message "Run deleted; evidence and saved session retained"))))
+      (message "Run deleted. Evidence and saved session retained"))))
 
 (defun pichat-jobs--delete-chain (owner id)
   "Confirm and delete the whole run chain of run ID belonging to OWNER."
@@ -911,12 +911,12 @@ files are retained."
          (open (seq-count (lambda (run) (not (equal (plist-get run :state) "finished")))
                           members)))
     (unless (zerop open)
-      (user-error "%d run%s in this chain %s not finished; wait or cancel first"
+      (user-error "%d run%s in this chain %s not finished. Wait or cancel first"
                   open (if (= open 1) "" "s") (if (= open 1) "is" "are")))
     (when (y-or-n-p
            (format "Delete %d runs? " (length members)))
       (pichat-job-executor-delete-chain owner id (mapcar (lambda (run) (plist-get run :id)) members))
-      (message "%d runs deleted; evidence and saved sessions retained" (length members)))))
+      (message "%d runs deleted. Evidence and saved sessions retained" (length members)))))
 
 ;;; Selection
 
@@ -944,7 +944,7 @@ Return nil elsewhere.  Signal a `user-error' in the saved Jobs view,
 whose rows are jobs."
   (cond ((derived-mode-p 'pichat-jobs-mode)
          (when (eq pichat-jobs--kind 'jobs)
-           (user-error "These rows are saved jobs; TAB shows job runs"))
+           (user-error "These rows are saved jobs. TAB shows job runs"))
          (tabulated-list-get-id))
         ((eq (car pichat-jobs--detail) 'chain)
          (get-text-property (point) 'pichat-job-run-id))
@@ -967,7 +967,7 @@ run at point in Jobs or in this report, else one run read with PROMPT."
 (defun pichat-jobs--existing-run (id)
   "Return job run ID's record, or signal a `user-error' when it is gone."
   (condition-case nil (pichat-job-record (pichat-jobs-store) 'runs id)
-    (pichat-job-error (user-error "Job run deleted; refresh the list"))))
+    (pichat-job-error (user-error "Job run deleted. Refresh the list"))))
 
 (defun pichat-jobs--marks-changed ()
   "Redraw the selection and deletion tags of every Jobs list."
@@ -1057,7 +1057,7 @@ are left out and counted in the echo area."
     (kill-new (mapconcat #'identity (reverse parts) "\n\n"))
     (message "Copied %d answer%s%s" (length parts) (if (cdr parts) "s" "")
              (if (zerop missing) ""
-               (format "; %s without an answer left out" (pichat-jobs--runs-count missing))))))
+               (format ". %s without an answer left out" (pichat-jobs--runs-count missing))))))
 
 (defun pichat-jobs--candidate (label id)
   "Return the completion candidate of a job or job run: \"LABEL (ID)\"."
@@ -1154,7 +1154,7 @@ waits for or the runs of its run chain."
           "Cancel run: " (lambda (run) (pichat-jobs--cancellable-p (pichat-jobs--engine) run)))))
   (let ((owner (pichat-jobs--engine)))
     (unless (pichat-jobs--cancellable-p owner (pichat-jobs--existing-run id))
-      (user-error "This run is not queued or running; nothing to cancel"))
+      (user-error "This run is not queued or running. Nothing to cancel"))
     (pichat-jobs--cancel owner id)))
 
 ;;; Deletion flags
@@ -1194,7 +1194,7 @@ a member."
 (defun pichat-jobs--flags-buffer ()
   "Signal unless the current buffer is a Jobs list of job runs."
   (unless (and (derived-mode-p 'pichat-jobs-mode) (eq pichat-jobs--kind 'runs))
-    (user-error "Deletion flags apply to job runs; press TAB to list them")))
+    (user-error "Deletion flags apply to job runs. Press TAB to list them")))
 
 (defun pichat-jobs-flag ()
   "Flag the run at point, with its whole run chain, for deletion.
@@ -1207,8 +1207,8 @@ changes; they leave the selection alone."
   (let* ((id (pichat-jobs-id-at-point))
          (chain (pichat-jobs--chain-deletable (pichat-jobs--store) id)))
     (pcase (cdr chain)
-      ('unfinished (user-error "Run chain has unfinished runs; cannot flag it"))
-      ('scheduled (user-error "A schedule's last occurrence is in this run chain; cannot flag it")))
+      ('unfinished (user-error "Run chain has unfinished runs. Cannot flag it"))
+      ('scheduled (user-error "A schedule's last occurrence is in this run chain. Cannot flag it")))
     (setq pichat-jobs--flags (seq-union pichat-jobs--flags (car chain)))
     (pichat-jobs--show-marks)
     (forward-line 1)
@@ -1257,7 +1257,7 @@ Nothing is deleted until you delete the flagged runs."
     (message "Flagged %s in %d chain%s%s" (pichat-jobs--runs-count flagged) chains
              (if (= chains 1) "" "s")
              (if (zerop (+ blocked mixed)) ""
-               (format "; skipped %d chain%s with unfinished, scheduled, newer or other runs"
+               (format ". Skipped %d chain%s with unfinished, scheduled, newer or other runs"
                        (+ blocked mixed) (if (= (+ blocked mixed) 1) "" "s"))))))
 
 (define-obsolete-function-alias 'pichat-jobs-mark-old-runs
@@ -1289,14 +1289,14 @@ remaining run references.  TARGET is an Actions target; see
       (user-error "%s"
                   (substitute-command-keys
                    (if (pichat-jobs-selected-runs)
-                       "No runs flagged for deletion; \\<pichat-jobs-mode-map>\\[pichat-jobs-mark] only selects, \\[pichat-jobs-flag] flags"
-                     "No runs flagged for deletion; \\<pichat-jobs-mode-map>\\[pichat-jobs-flag] flags one"))))
+                       "No runs flagged for deletion. \\<pichat-jobs-mode-map>\\[pichat-jobs-mark] only selects, \\[pichat-jobs-flag] flags"
+                     "No runs flagged for deletion. \\<pichat-jobs-mode-map>\\[pichat-jobs-flag] flags one"))))
     ;; A chain can grow after flagging; deleting part of it is refused anyway.
     (dolist (id ids)
       (let ((chain (condition-case nil (pichat-jobs--chain-deletable store id)
-                     (pichat-job-error (user-error "A flagged run was deleted; flag again")))))
+                     (pichat-job-error (user-error "A flagged run was deleted. Flag again")))))
         (unless (and (null (cdr chain)) (null (seq-difference (car chain) ids)))
-          (user-error "A flagged run chain changed; unflag it and flag it again"))))
+          (user-error "A flagged run chain changed. Unflag it and flag it again"))))
     (when (y-or-n-p (format "Delete %s%s? " (pichat-jobs--runs-count (length ids))
                             (if (zerop hidden) "" (format " (%d not shown)" hidden))))
       (let ((digests (delete-dups
@@ -1483,7 +1483,7 @@ per workspace asks which jj workspace of its repository to use."
                       nil))))
       (when run-id
         (let ((run (pichat-job-record (pichat-jobs--store) 'runs run-id)))
-          (message "PiChat job queued%s%s; your current chat is unchanged"
+          (message "PiChat job queued%s%s. Your current chat is unchanged"
                    (if (plist-get run :task)
                        (concat " for " (pichat-jobs--label run))
                      "")
@@ -1499,9 +1499,9 @@ before anything is queued; the store checks it again."
     (let ((input (read-string (format "%s: " prompt) initial
                               'pichat-job-input-history)))
       (when (string-blank-p input)
-        (user-error "This job needs run input; nothing queued"))
+        (user-error "This job needs run input. Nothing queued"))
       (when (> (length input) pichat-job-input-max-length)
-        (user-error "Run input exceeds %d characters; nothing queued"
+        (user-error "Run input exceeds %d characters. Nothing queued"
                     pichat-job-input-max-length))
       input)))
 
@@ -1532,7 +1532,7 @@ another unfinished run on that task signals `pichat-job-duplicate'."
          (task (pichat-job-task-adapter job "work"))
          ;; Refuse before asking anything when the job cannot run now.
          (_ (when-let* ((pending (pichat-job-conflicting-run store id nil task)))
-              (user-error "This job already has an unfinished run (%s); wait for it or cancel it"
+              (user-error "This job already has an unfinished run (%s). Wait for it or cancel it"
                           (pichat-jobs--status owner pending))))
          (directory (when (and (not task) (not project) (equal (pichat-job-concurrency spec) "workspace"))
                       (pichat-jobs--read-workspace owner spec)))
@@ -1614,7 +1614,7 @@ leads out of the chosen workspace."
     (unless (and session (buffer-live-p (pichat-session-buffer session))
                  (or (not (pichat-job-execution-borrowed execution))
                      (pichat-job-conversation-source-p (pichat-job-execution-borrowed execution) t)))
-      (user-error "Owning chat/source unavailable; this report cannot open another conversation"))
+      (user-error "Owning chat/source unavailable. This report cannot open another conversation"))
     (pichat-chat-open session)))
 
 (defun pichat-jobs--cancel (owner id)
@@ -2132,7 +2132,7 @@ instead of opening a duplicate."
                      (not (plist-get (pichat-reconfigure-source-claim conflict) :key))
                      conflict)))
       (when (and conflict (not own))
-        (user-error "Runtime %s still hosts this saved session; open or stop it first"
+        (user-error "Runtime %s still hosts this saved session. Open or stop it first"
                     (pichat-jobs--runtime-label conflict)))
       (unless (and (file-regular-p host-file) (file-readable-p host-file))
         (user-error "The captured saved session is not readable on its target"))
@@ -2142,7 +2142,7 @@ instead of opening a duplicate."
         (when own
           (pichat-stop-session own)
           (when-let* ((other (pichat-saved-session-file-writer key)))
-            (user-error "Runtime %s still hosts this saved session; try again once it has stopped"
+            (user-error "Runtime %s still hosts this saved session. Try again once it has stopped"
                         (pichat-jobs--runtime-label other))))
         (let ((token (pichat-reserve-saved-session-file key)) (previous pichat-current-session))
           (condition-case err
@@ -2283,7 +2283,7 @@ lives in Actions."
                 :object-type 'plist :array-type 'list
                 :null-object nil :false-object :json-false)
                (point) (point))
-            (insert (propertize "Structured preview unavailable for this older capture; showing captured Markdown.\n\n"
+            (insert (propertize "Structured preview unavailable for this older capture. Showing captured Markdown.\n\n"
                                 'face 'shadow)
                     (plist-get evidence :transcript))))
         (setq-local truncate-lines nil)
@@ -2778,7 +2778,7 @@ A list scope opened without a row returns nil; it offers only list entries."
   (let ((list (eq (plist-get scope :origin-kind) 'list)))
     (pichat-transient-check-target
      (pichat-jobs--actions-origin-p scope)
-     (if list "List changed; reopen Actions" "Report changed; reopen Actions"))
+     (if list "List changed. Reopen Actions" "Report changed. Reopen Actions"))
     (let* ((detail (plist-get scope :detail))
            (record (and (cdr detail)
                         (condition-case nil
@@ -2787,10 +2787,10 @@ A list scope opened without a row returns nil; it offers only list entries."
                           (pichat-job-error nil)))))
       (pichat-transient-check-target
        (or record (and list (null (cdr detail))))
-       (if (eq (car detail) 'jobs) "Job deleted; reopen Jobs" "Job run deleted; reopen Jobs"))
+       (if (eq (car detail) 'jobs) "Job deleted. Reopen Jobs" "Job run deleted. Reopen Jobs"))
       (pichat-transient-check-target
        (or (not (eq (car detail) 'jobs)) (equal record (plist-get scope :original)))
-       "Job changed; reopen Actions")
+       "Job changed. Reopen Actions")
       record)))
 
 (defun pichat-jobs--action (scope action)
@@ -2801,7 +2801,7 @@ A list scope opened without a row returns nil; it offers only list entries."
     (with-current-buffer (plist-get scope :origin)
       (unless (seq-some (lambda (item) (eq (nth 3 item) action))
                         (pichat-jobs--menu-items scope record))
-        (user-error "Action no longer available; reopen Actions"))
+        (user-error "Action no longer available. Reopen Actions"))
       (setf (plist-get scope :closed) t))
     ;; Navigation may select a new buffer; do not restore the old one over it.
     (set-buffer (plist-get scope :origin))
@@ -2831,11 +2831,11 @@ A list scope opened without a row returns nil; it offers only list entries."
       ('run-now (pichat-job-executor-schedule-run-now owner id (plist-get record :schedule)))
       ('conversation-run-now
        (unless (equal record (plist-get scope :original))
-         (user-error "Scheduled continuation changed; reopen Actions"))
+         (user-error "Scheduled continuation changed. Reopen Actions"))
        (pichat-job-executor-conversation-run-now owner id record))
       ('conversation-reschedule
        (unless (equal record (plist-get scope :original))
-         (user-error "Scheduled continuation changed; reopen Actions"))
+         (user-error "Scheduled continuation changed. Reopen Actions"))
        (pichat-jobs--compose-reschedule owner record
                                         (pichat-jobs--reschedule-source owner record)))
       ('dismiss
@@ -2859,7 +2859,7 @@ A list scope opened without a row returns nil; it offers only list entries."
       ('recheck
        (pichat-job-executor-recheck-exit
         owner id (lambda (success reason)
-                   (message "%s" (if success "Pi exit confirmed; reservation remains held"
+                   (message "%s" (if success "Pi exit confirmed. Reservation remains held"
                                    (or reason "Exit not confirmed")))))))))
 
 (defun pichat-jobs--action-key (scope action key)
@@ -3040,7 +3040,7 @@ When a row includes COMMAND after ACTION, use that command instead."
   (let* ((list (derived-mode-p 'pichat-jobs-mode))
          (detail (cond (list (cons pichat-jobs--kind (tabulated-list-get-id)))
                        ((eq (car pichat-jobs--detail) 'chain)
-                        (user-error "Open a run's report first; Actions are there"))
+                        (user-error "Open a run's report to use Actions"))
                        ((and pichat-jobs--detail (null pichat-jobs--section))
                         pichat-jobs--detail)
                        (t (user-error "Open a job or run report first"))))
@@ -3049,7 +3049,7 @@ When a row includes COMMAND after ACTION, use that command instead."
                           (pichat-job-record (pichat-jobs--store) (car detail) (cdr detail))
                         (pichat-job-error nil)))))
     (unless (or record (and list (null (cdr detail))))
-      (user-error (if list "%s deleted; refresh the list" "Job deleted; reopen Jobs")
+      (user-error (if list "%s deleted. Refresh the list" "Job deleted. Reopen Jobs")
                   (if (eq (car detail) 'jobs) "Job" "Run")))
     (pichat-jobs--actions-scope detail record)
     (pichat-job--watch-quit)
@@ -3117,7 +3117,7 @@ redraws the report and does nothing."
                  (seq-some (lambda (item) (eq (nth 3 item) action))
                            (pichat-jobs--action-items pichat-jobs--owner 'runs record)))
       (pichat-jobs--render-detail)
-      (user-error "The run changed; check the updated report"))
+      (user-error "The run changed. Check the updated report"))
     (pichat-jobs--action (pichat-jobs--actions-scope (cons 'runs id) record) action)))
 
 (defun pichat-jobs--insert-run-link (owner run number)
@@ -3199,7 +3199,7 @@ Actions.  PiChat's own note stays in Diagnostics."
       (insert "- whether Pi still runs: ")
       (pichat-jobs--insert-command record 'recheck "Recheck remote Pi exit")
       (insert "\n"))
-    (insert "Then release its reservation in Actions; that does not stop tools.\n")))
+    (insert "Then release its reservation in Actions. That does not stop tools.\n")))
 
 (defun pichat-jobs--insert-fold (key label)
   "Insert a disclosure line for KEY with LABEL that keeps point on refresh."
@@ -3438,7 +3438,7 @@ are folded below it."
                    (equal (plist-get (plist-get schedule :last) :state) "submitted"))
         (pichat-job-schedule-ui-insert owner record)))
     (when (pichat-job-source-diverged-p record)
-      (insert (propertize "Saved edits differ from last import; reimport requires replacement confirmation.\n"
+      (insert (propertize "Saved edits differ from last import. Reimport requires replacement confirmation.\n"
                           'face 'warning)))
     (insert (format "Workspace: %s · %s%s\n\n"
                     (propertize (abbreviate-file-name (or (plist-get spec :directory) "Selected project"))
@@ -3490,7 +3490,7 @@ are folded below it."
      ((eq pichat-jobs--section 'diagnostics)
       (insert "Recorded execution diagnostics\n\n"
               (or (plist-get record :reason) "No execution note recorded.")
-              "\n\nRuntime logs are unavailable; no retained runtime.\n"))
+              "\n\nRuntime logs are unavailable (no retained runtime).\n"))
      (t
       (if (eq kind 'jobs)
           (pichat-jobs--render-job owner record)
@@ -3653,7 +3653,7 @@ CAPTURE identifies a conversation when composing a scheduled continuation."
 In a job composer buffer, also take the buffer's text as the instructions."
   (pichat-transient-check-target
    (pichat-job--settings-current-p scope)
-   "Job context changed or closed; reopen the composer")
+   "Job context changed or closed. Reopen the composer")
   (when (pichat-job--composer-pending scope) (user-error "Finish the pending picker first"))
   (pichat-job--compose-sync scope))
 
@@ -3695,12 +3695,12 @@ SAVE creates a definition only.  Failures retain a recoverable detached draft."
               (setq capture (pichat-job-continuation-context
                              store (pichat-job-record store 'runs continuation)))
               (when (plist-get capture :warning)
-                (unless (yes-or-no-p "Context incomplete; continue? ")
+                (unless (yes-or-no-p "Continue with incomplete context? ")
                   (user-error "Continuation not submitted"))))
             ;; Capture/confirmation may have processed asynchronous events.
             (unless (and (pichat-job--settings-current-p scope)
                          (eq (pichat-job--composer-pending scope) token))
-              (user-error "Job context changed; reopen the composer"))
+              (user-error "Job context changed. Reopen the composer"))
             (setq id
                   (if save (pichat-job-save store spec)
                     (pichat-job-executor-submit-options
@@ -3720,18 +3720,18 @@ SAVE creates a definition only.  Failures retain a recoverable detached draft."
              (save
               (pichat-jobs--changed owner)
               (pichat-jobs--show-detail owner 'jobs id)
-              (message "Saved job; nothing started"))
+              (message "Saved job. Nothing started"))
              ((pichat-job--composer-editor scope)
               (pichat-jobs--show-detail owner 'runs id)
-              (message "PiChat queued %s once; no job saved" id))
+              (message "PiChat queued %s once. No job saved" id))
              (t
               ;; There is no setup view to kill, and no worker chat to select.
               (pichat-view-focus (pichat-job--composer-origin scope))
-              (message "PiChat queued %s; inspect it in Jobs → Runs" id)))))
+              (message "PiChat queued %s. Inspect it in Jobs → Runs" id)))))
       ((error quit)
        (if (and scope (pichat-job--composer-closed scope))
            (when-let* ((id (pichat-job--composer-submitted-run-id scope)))
-             (message "PiChat queued %s before error; inspect Jobs → Runs" id))
+             (message "PiChat queued %s before error. Inspect Jobs → Runs" id))
          (when (and scope (eq (pichat-job--composer-pending scope) token))
            (setf (pichat-job--composer-pending scope) nil))
          (pichat-job--settings-show scope))
@@ -3755,8 +3755,8 @@ SAVE creates a definition only.  Failures retain a recoverable detached draft."
         (setf (pichat-job--composer-pending scope) nil)))
     (unless (and (pichat-job--settings-current-p scope)
                  (eq draft (pichat-job--composer-draft scope)))
-      (user-error "Job draft changed; save it again"))
-    (when (string-empty-p name) (user-error "Job name is required; nothing saved"))
+      (user-error "Job draft changed. Save it again"))
+    (when (string-empty-p name) (user-error "Job name is required. Nothing saved"))
     (let ((updated (copy-tree draft t)))
       (setf (plist-get updated :title) name (plist-get updated :dirty) t)
       (setf (pichat-job--composer-draft scope) updated))))
@@ -3895,7 +3895,7 @@ Ask for a name, and a model when none is chosen."
                                                  (pichat-presets-resolve
                                                   (intern (plist-get preset :name))))))
                            (error t)))
-                "\nCurrent preset differs or is unavailable; captured settings remain in use.")
+                "\nCurrent preset differs or is unavailable. Captured settings remain in use.")
               (when-let* ((run (and (plist-get draft :continue-of) (pichat-job--composer-run scope)))
                           (warning (plist-get
                                     (pichat-job-continuation-context
@@ -4044,7 +4044,7 @@ a job composer buffer is open already, show it instead.  Return it."
         (progn
           (pichat-view-display open 'pichat-compose)
           (message "%s" (substitute-command-keys
-                         "A job draft is open; \\<pichat-job-compose-mode-map>\
+                         "A job draft is open. \\<pichat-job-compose-mode-map>\
 \\[pichat-job-compose-discard] discards it"))
           open)
       (let* ((directory (or directory default-directory))
@@ -4065,10 +4065,10 @@ a job composer buffer is open already, show it instead.  Return it."
   "Return the composer of this job composer buffer; make the text its surface."
   (let ((scope pichat-job--settings))
     (unless (and (derived-mode-p 'pichat-job-compose-mode) scope)
-      (user-error "Not a job composer buffer; use M-x pichat-job-new"))
+      (user-error "Not a job composer buffer. Use M-x pichat-job-new"))
     (pichat-transient-check-target
      (pichat-job--settings-current-p scope)
-     "Job draft closed; start another with M-x pichat-job-new")
+     "Job draft closed. Start another with M-x pichat-job-new")
     (setf (pichat-job--composer-editor scope) 'text)
     scope))
 
@@ -4108,7 +4108,7 @@ Ask first when the buffer has text."
   (when pichat-job--settings
     (pichat-job--close-context pichat-job--settings))
   (pichat-view-close (current-buffer) t)
-  (message "Job draft discarded; nothing started"))
+  (message "Job draft discarded. Nothing started"))
 
 (defun pichat-job--continuation-notice-context ()
   "Return this chat's exact notice context, rejecting rebound/dead sources."
@@ -4117,7 +4117,7 @@ Ask first when the buffer has text."
                  (eq (current-buffer) (plist-get capture :buffer))
                  (pichat-job-conversation-notice-p capture)
                  (pichat-job-record (pichat-job-executor-store owner) 'runs id))
-      (user-error "Scheduled-continuation notice is stale; inspect Jobs Runs"))
+      (user-error "Scheduled-continuation notice is stale. Inspect Jobs Runs"))
     (list owner id capture)))
 
 (defun pichat-job-review-continuation ()
@@ -4159,7 +4159,7 @@ Check availability only; capture and verify history when opening the composer."
   "Review RUN's prompt in a fresh capture of exact live SOURCE for OWNER.
 Opening or cancelling this composer leaves the original job run unchanged."
   (unless (and source (pichat-job-conversation-notice-p source))
-    (user-error "Originating conversation unavailable; schedule from its chat"))
+    (user-error "Originating conversation unavailable. Schedule from its chat"))
   (let* ((capture (pichat-job-conversation-capture (plist-get source :session)))
          (spec (pichat-job-conversation-spec capture (plist-get (plist-get run :spec) :instructions))))
     (pichat-job--compose owner 'schedule spec nil capture)))
@@ -4206,7 +4206,7 @@ This stages the time only; Schedule remains a separate explicit action."
     (unwind-protect
         (let ((due (pichat-job-schedule-ui-read-time (pichat-job--composer-due scope))))
           (unless (and (pichat-job--settings-current-p scope) (eq token (pichat-job--composer-pending scope)))
-            (user-error "Conversation or composer changed; reopen scheduling"))
+            (user-error "Conversation or composer changed. Reopen scheduling"))
           (unless (> due (float-time)) (user-error "Choose a future time"))
           (setf (pichat-job--composer-due scope) due))
       (when (eq token (pichat-job--composer-pending scope)) (setf (pichat-job--composer-pending scope) nil))
@@ -4216,7 +4216,7 @@ This stages the time only; Schedule remains a separate explicit action."
   "Authorize exactly this reviewed one-shot; save no reusable definition."
   (interactive)
   (let* ((scope (pichat-transient-check-target
-                 (pichat-job--menu-composer) "Composer closed; reopen Schedule"))
+                 (pichat-job--menu-composer) "Composer closed. Reopen Schedule"))
          (capture (pichat-job--composer-conversation scope))
          (owner (pichat-job--composer-owner scope)) (token (list 'schedule))
          (due (pichat-job--composer-due scope)) (draft (pichat-job--composer-draft scope))
@@ -4225,7 +4225,7 @@ This stages the time only; Schedule remains a separate explicit action."
          (failed (lambda (reason)
                    (cond
                     ((pichat-job--composer-submitted-run-id scope)
-                     (message "Scheduled %s before error; inspect Jobs: %s" (pichat-job--composer-submitted-run-id scope) reason))
+                     (message "Scheduled %s before error. Inspect Jobs: %s" (pichat-job--composer-submitted-run-id scope) reason))
                     ((eq token (pichat-job--composer-pending scope))
                      (setf (pichat-job--composer-pending scope) nil)
                      (pichat-job--settings-show scope)
@@ -4244,7 +4244,7 @@ This stages the time only; Schedule remains a separate explicit action."
                         (pichat-job-records (pichat-job-executor-store owner) 'runs))))
           (when pending
             (unless (member (plist-get pending :state) '("scheduled" "queued"))
-              (user-error "Active/uncertain work cannot be replaced; inspect Jobs"))
+              (user-error "Active/uncertain work cannot be replaced. Inspect Jobs"))
             (unless (yes-or-no-p "Replace pending attempt? ")
               (user-error "Pending attempt retained")))
           (pichat-job-executor-conversation-schedule
@@ -4253,7 +4253,7 @@ This stages the time only; Schedule remains a separate explicit action."
              (setf (pichat-job--composer-submitted-run-id scope) id)
              (pichat-job--close-context scope)
              (pichat-jobs--show-detail owner 'runs id)
-             (message "Scheduled once; nothing sent. Inspect or cancel in Jobs → Runs"))
+             (message "Scheduled once, nothing sent. Inspect or cancel in Jobs → Runs"))
            failed
            (lambda () (and (pichat-job--settings-current-p scope) (eq token (pichat-job--composer-pending scope))))))
       ((error quit)
@@ -4274,7 +4274,7 @@ This stages the time only; Schedule remains a separate explicit action."
                             (eq (pichat-job--composer-draft scope) draft)
                             (equal draft (plist-get context :snapshot)))))))
     (when (and apply-text (not valid))
-      (user-error "Job draft changed or closed; reopen its instructions"))
+      (user-error "Job draft changed or closed. Reopen its instructions"))
     (when valid
       (let ((text (buffer-substring-no-properties (point-min) (point-max))))
         (with-current-buffer origin
@@ -4504,7 +4504,7 @@ nothing: cancel the choice and keep the draft unchanged."
                        (if (not (pichat-job--settings-selected-p scope))
                            (progn
                              (pichat-job--settings-drop-picker scope token)
-                             (message "Job draft not selected; model choice cancelled, nothing started"))
+                             (message "Job draft not selected. Model choice cancelled, nothing started"))
                          (condition-case err
                              (let ((model (pichat-read-model-table-choice "Job model: " models t)))
                                (setf (plist-get (plist-get draft :profile) :model) model)
@@ -4535,7 +4535,7 @@ nothing: cancel the choice and keep the draft unchanged."
   (let ((scope (pichat-job--menu-composer)))
     (pichat-transient-check-target
      (pichat-job--settings-current-p scope)
-     "Job draft changed; reopen Execution settings")
+     "Job draft changed. Reopen Execution settings")
     (when (pichat-job--composer-pending scope) (user-error "Finish the pending picker first"))
     (when (pichat-job--composer-conversation scope) (user-error "This conversation's settings are inherited read-only"))
     (when (and (plist-get (pichat-job--composer-draft scope) :global-root)
@@ -4555,7 +4555,7 @@ nothing: cancel the choice and keep the draft unchanged."
                 (pichat-job--invalidate-capture)
                 (setq draft pichat-job--draft)))
             (unless (pichat-job--settings-current-p scope)
-              (user-error "Job draft changed; reopen its editor"))
+              (user-error "Job draft changed. Reopen its editor"))
             (let ((profile (plist-get draft :profile)))
               (pcase choice
                 ("Name" (setf (plist-get draft :title)
@@ -4621,7 +4621,7 @@ nothing: cancel the choice and keep the draft unchanged."
                 (_ (user-error "Unknown execution setting")))
               (unless (member choice '("Tools" "Model"))
                 (unless (pichat-job--settings-current-p scope)
-                  (user-error "Job draft changed; reopen its editor"))
+                  (user-error "Job draft changed. Reopen its editor"))
                 (setf (pichat-job--composer-draft scope) draft
                       (pichat-job--composer-pending scope) nil)
                 (pichat-job--settings-show scope))))
@@ -4689,7 +4689,7 @@ nothing: cancel the choice and keep the draft unchanged."
                    (and (derived-mode-p 'pichat-jobs-detail-mode)
                         (equal pichat-jobs--detail (cons 'jobs id))
                         (null pichat-jobs--section))))
-    (user-error "Job view changed; reopen Edit"))
+    (user-error "Job view changed. Reopen Edit"))
   (let* ((job (pichat-job-record (pichat-jobs--store) 'jobs id))
          (spec (plist-get job :spec))
          (draft (pichat-job--make-draft spec id default-directory (pichat-job-global-root job))))
@@ -4781,7 +4781,7 @@ its own runs, not other processes or editors using the workspace."
         (progn
           (pichat-transient-check-target
            (and (pichat-job--settings-current-p scope) (pichat-job--composer-job scope))
-           "Job changed or editor closed; reopen Edit")
+           "Job changed or editor closed. Reopen Edit")
           (when (pichat-job--composer-pending scope) (user-error "Finish the pending picker first"))
           (let ((origin (pichat-job--composer-origin scope)) (owner (pichat-job--composer-owner scope))
                 (id (plist-get (pichat-job--composer-job scope) :id)) spec)
@@ -4793,15 +4793,15 @@ its own runs, not other processes or editors using the workspace."
                 (setq spec (pichat-job--submission-spec)))
               ;; Capture or validation can process minibuffers/remote file events.
               (unless (pichat-job--settings-current-p scope)
-                (user-error "Job changed; reopen Edit"))
+                (user-error "Job changed. Reopen Edit"))
               (unless (equal spec (plist-get (pichat-job--composer-job scope) :spec))
                 (unless (pichat-job--settings-current-p scope)
-                  (user-error "Job changed; reopen Edit"))
+                  (user-error "Job changed. Reopen Edit"))
                 (pichat-job-save (pichat-jobs--store) spec id))
               (pichat-job--close-context scope)
               (pichat-jobs--changed owner)
               (when (derived-mode-p 'pichat-jobs-mode) (pichat-jobs--select id)))
-            (message "Saved job; nothing started")))
+            (message "Saved job. Nothing started")))
       ((error quit)
        (when (and scope (eq (pichat-job--composer-pending scope) token))
          (setf (pichat-job--composer-pending scope) nil))
@@ -4915,7 +4915,7 @@ Show the job's workspace and model."
     (unless (and (buffer-live-p origin)
                  (eq (current-buffer) origin) (eq pichat-job--draft draft)
                  (equal draft snapshot))
-      (user-error "Job draft changed; reopen After this run"))
+      (user-error "Job draft changed. Reopen After this run"))
     (unless (equal (plist-get draft :after-job-id) (cdr (assoc choice choices)))
       (setf (plist-get pichat-job--draft :after-job-id) (cdr (assoc choice choices))
             (plist-get pichat-job--draft :dirty) t))))

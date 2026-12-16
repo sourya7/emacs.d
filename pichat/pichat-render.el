@@ -404,7 +404,7 @@ Return nil for partial blocks or ambiguous trailing content."
                                (truncate-string-to-width (car parsed) 80 nil nil "…"))
                        'keymap pichat-render-skill-header-map
                        'mouse-face 'highlight
-                       'help-echo "RET/TAB/click: fold skill; w: copy original message"
+                       'help-echo "RET/TAB/click: fold skill · w: copy original message"
                        'pichat-skill-key key
                        'pichat-skill-text text)
                       '(font-lock-face pichat-user-block-face))))

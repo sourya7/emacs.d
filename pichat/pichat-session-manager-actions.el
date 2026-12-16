@@ -18,7 +18,7 @@
   (let* ((id (tabulated-list-get-id))
          (session (and id (pichat-session-by-runtime-id id))))
     (when (and id (not session))
-      (user-error "Runtime row is stale; refresh the manager and reopen Actions"))
+      (user-error "Runtime row is stale. Refresh the manager and reopen Actions"))
     (list :origin (current-buffer) :runtime-id id :session session
           :source (and session (pichat-session-manager--preview-source-token session))
           :process (and session (pichat-session-process session))
@@ -42,7 +42,7 @@
      (and (buffer-live-p origin)
           (with-current-buffer origin
             (and (derived-mode-p 'pichat-session-manager-mode) origin)))
-     "Runtime manager changed; reopen Actions")))
+     "Runtime manager changed. Reopen Actions")))
 
 (defun pichat-session-manager-actions--current (scope action)
   "Return SCOPE's runtime after validating it for ACTION."
@@ -59,7 +59,7 @@
           (or (not (eq action 'name))
               (equal (plist-get scope :source)
                      (pichat-session-manager--preview-source-token session))))
-     "Runtime or action changed; reopen Actions")
+     "Runtime or action changed. Reopen Actions")
     session))
 
 (defun pichat-session-manager-actions-arguments (action)

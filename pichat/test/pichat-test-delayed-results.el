@@ -74,7 +74,7 @@ to two fresh buffers; the origin is shown in the selected window."
         (pichat-view-when-current
          request (lambda () (push pichat-view-request calls)) "Thing")
         (should-not calls)
-        (should (string-match-p "Thing is ready; it continues when you return"
+        (should (string-match-p "Thing is ready\\. It continues when you return"
                                 (car messages)))
         (should (memq #'pichat-view--check-pending post-command-hook))
         ;; Another command elsewhere leaves it waiting.

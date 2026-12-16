@@ -47,7 +47,7 @@ requiring the chat module for callers that have no chat."
 (defun pichat-command--current-p (current-p)
   "Check CURRENT-P and explain why stale command work was cancelled."
   (if (funcall current-p) t
-    (message "Pi command cancelled: runtime or source changed; invoke the picker again")
+    (message "Pi command cancelled: runtime or source changed. Invoke the picker again")
     nil))
 
 (defun pichat-command--prompt-and-run (session commands &optional current-p)
@@ -93,7 +93,7 @@ capture it before prompting.  Quit at either prompt cancels silently."
        (lambda (_response response-session)
          (when (and (eq session response-session)
                     (pichat-command--current-p current-p))
-           (message "Pi command discovery failed; invoke the picker again")))))))
+           (message "Pi command discovery failed. Invoke the picker again")))))))
 
 (provide 'pichat-commands)
 ;;; pichat-commands.el ends here

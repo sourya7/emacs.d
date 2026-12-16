@@ -123,7 +123,7 @@ the program is missing, fails or takes longer than
           (cond
            (overflow 'too-large)
            ((process-live-p process)
-            (user-error "%s did not finish within %d seconds; try again"
+            (user-error "%s did not finish within %d seconds. Try again"
                         name pichat-changes--timeout))
            ((not (eql 0 (process-exit-status process)))
             (user-error "%s %s failed: %s" name
@@ -184,7 +184,7 @@ DIRECTORY has none."
 (defun pichat-changes--repository (directory)
   "Return DIRECTORY's repository, or signal a `user-error'."
   (when (file-remote-p directory)
-    (user-error "Changes of a remote project cannot be shared; ask without them"))
+    (user-error "Changes of a remote project cannot be shared. Ask without them"))
   (or (pichat-changes-repository directory)
       (user-error "%s is in no jj or Git repository" (abbreviate-file-name directory))))
 
@@ -250,7 +250,7 @@ Add :scope, :from and :to (commits; a nil :from means the parent of
      (let* ((at (pichat-changes--jj-commit repository "@" t))
             (trunk (pichat-changes--jj-commit repository "trunk()")))
        (when (nth 3 trunk)
-         (user-error "The jj revset trunk() names no bookmark here; set revset-aliases.\"trunk()\" in the repository's jj config"))
+         (user-error "The jj revset trunk() names no bookmark here. Set revset-aliases.\"trunk()\" in the repository's jj config"))
        (let ((fork (pichat-changes--jj-commit
                     repository (format "fork_point(%s | %s)" (nth 0 trunk) (nth 0 at)))))
          (append repository
@@ -347,14 +347,14 @@ diff is empty, not UTF-8 text or longer than `pichat-changes-max-diff'."
          (diff (pichat-changes--run resolved (pichat-changes--arguments resolved 'diff files)
                                     (* 4 pichat-changes-max-diff))))
     (when (or (eq diff 'too-large) (> (length diff) pichat-changes-max-diff))
-      (user-error "The diff of %s has more than %d characters (`pichat-changes-max-diff'); choose fewer files"
+      (user-error "The diff of %s has more than %d characters (`pichat-changes-max-diff'). Choose fewer files"
                   description pichat-changes-max-diff))
     (when (string-empty-p diff)
       (user-error "Nothing changed in %s%s" description (if files " in the chosen files" "")))
     (when (string-search "\0" diff)
-      (user-error "The diff of %s holds binary data; choose other files" description))
+      (user-error "The diff of %s holds binary data. Choose other files" description))
     (when (memq 'eight-bit (find-charset-string diff))
-      (user-error "The diff of %s is not UTF-8 text; choose other files" description))
+      (user-error "The diff of %s is not UTF-8 text. Choose other files" description))
     (list :vcs (plist-get resolved :vcs) :root (plist-get resolved :root)
           :scope scope :description description
           :commit (and (eq (plist-get resolved :vcs) 'jj) (plist-get resolved :to))
@@ -373,7 +373,7 @@ jj records the working copy first.  The value is a plist like that of
 a checkout of its own."
   (let ((repository (pichat-changes--repository directory)))
     (unless (eq (plist-get repository :vcs) 'jj)
-      (user-error "%s is a Git repository; trying changes needs jj, which gives each try a workspace of its own"
+      (user-error "%s is a Git repository. Trying changes needs jj, which gives each try its own workspace"
                   (abbreviate-file-name (plist-get repository :root))))
     (let ((resolved (pichat-changes--resolve repository 'working)))
       (list :vcs 'jj :root (plist-get resolved :root) :scope 'working
@@ -426,10 +426,10 @@ removed."
     (unless (and (eq (plist-get changes :vcs) 'jj) commit)
       (user-error "Only jj changes can have a workspace of their own"))
     (when (file-in-directory-p directory root)
-      (user-error "A workspace at %s would be inside the repository; choose a directory outside it"
+      (user-error "A workspace at %s would be inside the repository. Choose a directory outside it"
                   (abbreviate-file-name directory)))
     (when (file-exists-p directory)
-      (user-error "%s already exists; choose another directory"
+      (user-error "%s already exists. Choose another directory"
                   (abbreviate-file-name directory)))
     (let* ((repository (list :vcs 'jj :root root))
            (parents (pichat-changes--jj-lines
@@ -611,7 +611,7 @@ workspace holds no edits or not FILES."
            (added (seq-difference (funcall children) before))
            (trial (car added)))
       (unless (= 1 (length added))
-        (user-error "Duplicating with jj made %d commits, not one; see jj log"
+        (user-error "Duplicating with jj made %d commits instead of one"
                     (length added)))
       (condition-case err
           (let ((paths (mapcar #'pichat-changes--jj-file files)))

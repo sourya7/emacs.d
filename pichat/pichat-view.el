@@ -118,7 +118,7 @@ the user's place at that time."
       (let ((pichat-view-request nil))
         (funcall function))
     (pichat-view--wait request function)
-    (message "%s is ready; it continues when you return to buffer %s"
+    (message "%s is ready. It continues when you return to buffer %s"
              what (buffer-name request))))
 
 (defvar-local pichat-view-display-category nil

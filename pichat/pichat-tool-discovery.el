@@ -260,8 +260,8 @@ turn.  Forced SSH teardown reports uncertain remote cleanup."
                                   result-error
                                   (concat (or result-error "Pi tool probe did not shut down")
                                           (if (eq (pichat-transport-kind transport) 'ssh)
-                                              "; remote process cleanup is uncertain"
-                                            "; forced probe termination")))
+                                              ". Remote process cleanup is uncertain"
+                                            ". Forced probe termination")))
                             (dispose)))))
                (dispose))))
          (maybe-finish ()
@@ -336,7 +336,7 @@ turn.  Forced SSH teardown reports uncertain remote cleanup."
                   (cond
                    (reply (send (list :type "extension_ui_response" :id (gethash "id" data) :value reply)))
                    ((member (gethash "method" data) '("input" "select" "confirm" "editor"))
-                    (error "Tool discovery requires user interaction; configure Pi on this target first"))))))
+                    (error "Tool discovery requires user interaction. Configure Pi on this target first"))))))
              ((or "agent_start" "message_start")
               (error "Unexpected model/conversation activity in tool discovery"))))
          (stderr-filter (_proc chunk)

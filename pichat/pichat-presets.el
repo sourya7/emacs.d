@@ -159,7 +159,7 @@ Nil, :default, or a list of built-in names and extension tool groups."
   (let ((groups (pichat-presets-tool-groups value)))
     (dolist (group groups)
       (unless (pichat-presets-tool-group-p group)
-        (user-error "Invalid preset tool group; use (SOURCE \"tool\" ...) or (SOURCE . :all): %S"
+        (user-error "Invalid preset tool group. Use (SOURCE \"tool\" ...) or (SOURCE . :all): %S"
                     group))
       (unless (or (eq (cdr group) :all)
                   (pichat-presets-extension-names-p (cdr group)))
@@ -178,7 +178,7 @@ Nil, :default, or a list of built-in names and extension tool groups."
     (user-error "Invalid preset extensions: %S" value))
   (dolist (spec value)
     (when (pichat-presets--old-extension-name-p spec)
-      (user-error "Preset :extensions lists extensions to load (a path, or an npm: or git: spec); %S looks like an extension tool name: select tools in :tools as (SOURCE \"%s\" ...), and write a relative directory as ./%s"
+      (user-error "Preset :extensions lists extensions to load (a path, or an npm: or git: spec). %S looks like an extension tool name: select tools in :tools as (SOURCE \"%s\" ...), and write a relative directory as ./%s"
                   spec spec spec))
     (unless (pichat-presets-extension-spec-p spec)
       (user-error "Invalid preset extension: %S" spec)))
@@ -266,7 +266,7 @@ Thinking-level suffixes are rejected, as for authored job definitions."
             (:model
              (unless (or (null value) (eq value 'default)
                          (pichat-presets-model-p value))
-               (user-error "Invalid preset model; use provider/model or default: %S"
+               (user-error "Invalid preset model. Use provider/model or default: %S"
                            value)))
             (:tools (pichat-presets--validate-tools value))
             (_ (unless (or (null value)
@@ -481,7 +481,7 @@ names in :extensions, and optional :tool-groups and :load-extensions."
       (user-error "Preset names use letters, digits, `-', `_' or `.' (at most 64)"))
     (let ((name (intern text)))
       (when (memq name pichat-presets--reserved-names)
-        (user-error "`%s' is reserved; choose another preset name" text))
+        (user-error "`%s' is reserved. Choose another preset name" text))
       name)))
 
 (defun pichat-presets--custom-forms (file)
@@ -501,7 +501,7 @@ rewrite an ambiguous structure."
                   (push form forms))))
           (error (user-error "Cannot parse %s: %s" file (error-message-string err))))
         (when (cdr forms)
-          (user-error "%s has several custom-set-variables forms; merge them first" file))
+          (user-error "%s has several custom-set-variables forms. Merge them first" file))
         (mapcar (lambda (entry)
                   (let ((spec (and (eq (car-safe entry) 'quote) (cadr entry))))
                     (unless (and (consp spec) (symbolp (car spec)))
@@ -525,14 +525,14 @@ WHAT names the value being saved in messages; it defaults to \"a preset\"."
       (when (buffer-modified-p buffer)
         (user-error "Save or revert %s before saving %s" (buffer-name buffer) what))
       (unless (verify-visited-file-modtime buffer)
-        (user-error "%s changed on disk; revert %s before saving %s"
+        (user-error "%s changed on disk. Revert %s before saving %s"
                     file (buffer-name buffer) what)))
     ;; Custom rewrites every saved variable from memory.  Refuse when the file
     ;; holds saved values this Emacs does not, for example after another
     ;; instance saved, rather than silently discarding them.
     (dolist (entry (pichat-presets--custom-forms file))
       (unless (equal (cdr entry) (car (get (car entry) 'saved-value)))
-        (user-error "%s has saved settings this Emacs has not loaded (%s); reload it first"
+        (user-error "%s has saved settings this Emacs has not loaded (%s). Reload it first"
                     file (car entry))))
     file))
 

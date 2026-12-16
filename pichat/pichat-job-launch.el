@@ -235,7 +235,7 @@ preset or target definitions."
       (unless (and (equal directory runtime-directory)
                    (equal (plist-get spec :project) (pichat-job-project directory))
                    (eq (pichat-transport-kind transport) 'local))
-        (user-error "Project changed; start the job again")))
+        (user-error "Project changed. Start the job again")))
     (pichat-job-launch--check-extensions preset command)
     (let* ((scope (pichat-scope-for-directory directory nil transport))
            (session (pichat-session-make

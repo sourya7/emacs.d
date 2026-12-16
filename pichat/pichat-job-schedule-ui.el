@@ -23,7 +23,7 @@
   "Return the timing draft or ask the user to open one."
   (pichat-transient-check-target
    (pichat-transient-draft 'pichat-job-schedule-menu)
-   "Schedule editor closed; reopen it from job details"))
+   "Schedule editor closed. Reopen it from job details"))
 
 (defun pichat-job-schedule-ui-time (instant)
   "Format INSTANT explicitly in the Emacs host's local timezone."
@@ -57,7 +57,7 @@
     (pichat-transient-check-target
      (and (buffer-live-p origin) (not (plist-get scope :closed))
           (eq scope (buffer-local-value 'pichat-job-schedule-ui--scope origin)))
-     "Schedule editor closed; reopen it from job details")
+     "Schedule editor closed. Reopen it from job details")
     (let ((job (condition-case nil
                    (pichat-job-record
                     (pichat-job-executor-store (plist-get scope :owner))
@@ -65,7 +65,7 @@
                  (pichat-job-error nil))))
       (pichat-transient-check-target
        (and (equal job (plist-get scope :original)) job)
-       (if job "Job changed; reopen Schedule" "Job deleted; reopen Jobs")))))
+       (if job "Job changed. Reopen Schedule" "Job deleted. Reopen Jobs")))))
 
 (defun pichat-job-schedule-ui--show (draft)
   "Redisplay the staged editor for valid DRAFT."
@@ -128,7 +128,7 @@ times are rejected.  Returning a time stages it, never schedules work."
     (when org-end-time-was-given (user-error "Choose a single time, not a range"))
     (if (= (length candidates) 1) (car candidates)
       (let* ((choices (mapcar (lambda (time) (cons (pichat-job-schedule-ui-time time) time)) candidates))
-             (choice (completing-read "Repeated local time; choose offset: " choices nil t)))
+             (choice (completing-read "Repeated local time (choose offset): " choices nil t)))
         (cdr (assoc choice choices))))))
 
 (defun pichat-job-schedule-ui--edit (draft field)
@@ -240,7 +240,7 @@ EXPECTED is the reviewed job definition; refuse if it has changed."
   (let* ((schedule (plist-get expected :schedule))
          (rule (plist-get schedule :rule))
          (next (or (pichat-job-schedule-next rule (float-time))
-                   (user-error "Time has passed; reschedule this one-shot"))))
+                   (user-error "Time has passed. Reschedule this one-shot"))))
     ;; Pure preparation checks captured configuration; do not launch or discover.
     (pichat-job-launch-prepare
      (plist-get (pichat-job-bind expected (plist-get schedule :project)) :spec))
@@ -249,7 +249,7 @@ EXPECTED is the reviewed job definition; refuse if it has changed."
                    (if-let* ((root (plist-get (plist-get schedule :project) :root)))
                        (concat " in " root) "") (pichat-job-schedule-ui-time next)))
       (unless (equal expected (pichat-job-record (pichat-job-executor-store owner) 'jobs id))
-        (user-error "Job changed; review its schedule again"))
+        (user-error "Job changed. Review its schedule again"))
       (pichat-job-executor-schedule-enable owner id t))))
 
 (defun pichat-job-schedule-ui-missed-p (schedule)

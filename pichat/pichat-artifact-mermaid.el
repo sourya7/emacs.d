@@ -350,12 +350,12 @@ needs no renderer, so it also serves where images cannot be shown."
                                   "[PNG diagram]")
                     (insert "\n"))
                 (pichat-artifact-mermaid--note
-                 job "This Emacs cannot show images; read the diagram as text below."))
+                 job "This Emacs cannot show images. Read the diagram as text below."))
             (error (pichat-artifact-mermaid--note
                     job (format "PNG preview unavailable: %s" (error-message-string err)))))
           (pichat-artifact-mermaid--note
            job (or (pichat-artifact-mermaid-outline pichat-artifact-runner--code)
-                   "No text outline for this diagram type; the submitted source above is its text form.")))
+                   "No text outline for this diagram type. The source above is its text form.")))
       (when (and retained (not committed)) (delete-file retained)))))
 
 (defun pichat-artifact-mermaid--cleanup (job)
@@ -394,7 +394,7 @@ create from racing a successful removal of a not-yet-existing container."
                                  (error (pichat-artifact-mermaid--note
                                          job (error-message-string failure))))
                              (pichat-artifact-mermaid--note
-                              job (format "Cleanup unconfirmed: container %s; workspace %s. Remove manually."
+                              job (format "Cleanup unconfirmed: container %s, workspace %s. Remove manually."
                                           container workspace)))
                          (kill-buffer buffer))))))
             (setq timer (run-at-time 15 nil
@@ -422,7 +422,7 @@ create from racing a successful removal of a not-yet-existing container."
              (set-process-sentinel process #'ignore)
              (delete-process process)
              (pichat-artifact-mermaid--note
-              job (format "Creation cancellation unconfirmed: container %s; workspace %s. Inspect Docker manually."
+              job (format "Creation cancellation unconfirmed: container %s, workspace %s. Inspect Docker manually."
                           (pichat-artifact-mermaid--job-container job)
                           (pichat-artifact-mermaid--job-workspace job))))))
       (when (process-live-p process)
@@ -505,13 +505,13 @@ create from racing a successful removal of a not-yet-existing container."
                    (pichat-artifact-mermaid--stage job 'availability
                                                  '("info" "--format" "{{.ID}}"))))
                 ('availability
-                 (unless success (error "Docker daemon unavailable; see diagnostics"))
+                 (unless success (error "Docker daemon unavailable"))
                  (pichat-artifact-mermaid--offer-download job process event))
                 ('pull
-                 (unless success (error "Image download failed; see diagnostics"))
+                 (unless success (error "Image download failed"))
                  (pichat-artifact-mermaid--create job))
                 ('create
-                 (unless success (error "Container creation failed; see diagnostics"))
+                 (unless success (error "Container creation failed"))
                  (setf (pichat-artifact-mermaid--job-created job) t)
                  (pichat-artifact-mermaid--stage job 'render
                                                (list "start" "--attach"
@@ -538,7 +538,7 @@ no timeout applies while the run waits."
                                   (pichat-artifact-mermaid-download-image))
                         'follow-link t
                         'help-echo "Download the Mermaid image and render")
-    (insert " to download it and render; quit to discard the run.\n")))
+    (insert " to download it and render. Quit to discard the run.\n")))
 
 (defun pichat-artifact-mermaid-download-image ()
   "Download the missing Mermaid image for this result view, then render.
@@ -557,7 +557,7 @@ Ask first; declining ends the run without rendering."
           (pichat-artifact-mermaid--stage
            job 'pull (list "pull" (pichat-artifact-mermaid--job-image job)))
         (pichat-artifact-mermaid--fail
-         job process event "Image download declined; nothing rendered")))))
+         job process event "Image download declined. Nothing rendered")))))
 
 (defun pichat-artifact-mermaid--fail (job process event message)
   "End JOB with error MESSAGE after its finished PROCESS and EVENT."
@@ -571,7 +571,7 @@ Ask first; declining ends the run without rendering."
 (defun pichat-artifact-mermaid--run (code _directory session _spec)
   "Render CODE locally, independently of SESSION's execution host."
   (when (and (getenv "DOCKER_HOST") (not (string-empty-p (getenv "DOCKER_HOST"))))
-    (user-error "Mermaid requires a local Docker context; unset DOCKER_HOST"))
+    (user-error "Mermaid requires a local Docker context. Unset DOCKER_HOST"))
   (let* ((default-directory (file-name-as-directory temporary-file-directory))
          (docker (or (executable-find "docker") (user-error "Local Docker is not installed")))
          (workspace (make-temp-file "pichat-mermaid-" t))

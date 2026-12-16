@@ -246,7 +246,7 @@ Each line comes from `pichat-reference-format-location'."
     (unless (or ssh-default
                 (plist-get (pichat-path-resolve-to-runtime
                             probe pichat-reference--path-context) :path))
-      (user-error "Temporary reference directory is unavailable to Pi; configure pichat-reference-temp-directory: %s"
+      (user-error "Temporary reference directory is unavailable to Pi. Configure pichat-reference-temp-directory: %s"
                   dir))
     (let* ((file (make-temp-file (expand-file-name "pichat-reference-" dir)
                                  nil ".txt" text))
@@ -367,7 +367,7 @@ region, ask for a file to reference.  Do not send the draft."
     ;; Collection may prompt or wait for file I/O.  Draft editing does not
     ;; require a running process, but must retain the chosen source and owner.
     (unless (pichat-chat-draft-current-p draft-target)
-      (user-error "Reference destination changed; invoke pichat-add-reference again"))
+      (user-error "Reference destination changed. Invoke pichat-add-reference again"))
     (pichat-reference--insert-into-chat target text draft-target)
     (deactivate-mark)
     (pichat-view-pop-to-buffer target 'pichat-chat)

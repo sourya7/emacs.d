@@ -247,8 +247,8 @@
        start (point)
        `(pichat-response-view-url ,url
          help-echo ,(if (pichat-response-view-safe-url-p url)
-                        "RET: open; w/?: Vim motions (Evil) or copy/describe (Emacs)"
-                      "Opening disabled; w/?: Vim motions (Evil) or copy/describe (Emacs)")
+                        "RET: open · w/?: Vim motions (Evil) or copy/describe (Emacs)"
+                      "Opening disabled · w/?: Vim motions (Evil) or copy/describe (Emacs)")
          mouse-face highlight))
       ;; Use real buttons so generic navigation and Evil's RET binding retain
       ;; the same explicit, scheme-checked action as the link's native map.
@@ -275,7 +275,7 @@
   "Return exact MARKDOWN with a clear notice for rendering ERROR-DATA."
   (concat
    (propertize
-    (format "Rendered preview unavailable (%s); showing exact Markdown.\n\n"
+    (format "Rendered preview unavailable (%s). Showing exact Markdown.\n\n"
             (truncate-string-to-width
              (error-message-string error-data) 160 nil nil t))
     'face 'pichat-response-view-fallback-face)
@@ -351,9 +351,9 @@ When PRESERVE-POINT is non-nil, keep the approximate reading position."
 (defun pichat-response-view--call-origin (function response operation)
   "Call origin FUNCTION with RESPONSE or reject stale OPERATION."
   (unless (buffer-live-p pichat-response-view-origin-buffer)
-    (user-error "PiChat response origin is no longer live; snapshot preserved"))
+    (user-error "PiChat response origin is no longer live. Snapshot preserved"))
   (unless (functionp function)
-    (user-error "PiChat response view cannot %s; snapshot preserved" operation))
+    (user-error "PiChat response view cannot %s. Snapshot preserved" operation))
   (with-current-buffer pichat-response-view-origin-buffer
     (funcall function response)))
 
@@ -366,7 +366,7 @@ When PRESERVE-POINT is non-nil, keep the approximate reading position."
            pichat-response-view-response "refresh"))
          (width (window-body-width (selected-window))))
     (unless (pichat-chat-navigation-response-p response)
-      (user-error "PiChat response source changed; snapshot preserved"))
+      (user-error "PiChat response source changed. Snapshot preserved"))
     (pichat-response-view--replace-rendering response width t)
     (message "PiChat response view refreshed")))
 
@@ -377,9 +377,9 @@ Leave the current snapshot untouched on a boundary or failure."
          (function pichat-response-view-adjacent-function)
          (response pichat-response-view-response))
     (unless (buffer-live-p origin)
-      (user-error "PiChat response origin is no longer live; snapshot preserved"))
+      (user-error "PiChat response origin is no longer live. Snapshot preserved"))
     (unless (functionp function)
-      (user-error "PiChat response navigation is unavailable; snapshot preserved"))
+      (user-error "PiChat response navigation is unavailable. Snapshot preserved"))
     (let ((adjacent (with-current-buffer origin (funcall function response direction))))
       (if (not adjacent)
           (message "No %s settled assistant response" direction)
@@ -446,7 +446,7 @@ Leave the current snapshot untouched on a boundary or failure."
           pichat-response-view-return-function
           pichat-response-view-response "return to its origin")))
     (unless (integer-or-marker-p position)
-      (user-error "PiChat response source changed; snapshot preserved"))
+      (user-error "PiChat response source changed. Snapshot preserved"))
     (pichat-view-return origin t)
     (when (buffer-live-p origin)
       (goto-char position))))

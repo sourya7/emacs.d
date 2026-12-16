@@ -126,7 +126,7 @@ discovered, and Pi's built-in tools are not files."
 
 (defun pichat-launch-extensions--duplicates-message (duplicates)
   "Return a message naming DUPLICATES, (SPEC . FOUND) pairs."
-  (format "Pi already loads %s; unmark or remove %s"
+  (format "Pi already loads %s. Unmark or remove %s"
           (mapconcat (lambda (pair) (format "%s (discovered as %s)" (car pair) (cdr pair)))
                      duplicates ", ")
           (if (cdr duplicates) "them" "it")))

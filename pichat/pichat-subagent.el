@@ -174,7 +174,7 @@ It replaces `pichat-subagent--diff-trailer' when the run works in a jj
 workspace of its own.")
 
 (defconst pichat-subagent--scopes
-  '((working "working change" "jj: the change @; Git: uncommitted edits against HEAD")
+  '((working "working change" "jj: the change @ · Git: uncommitted edits against HEAD")
     (branch "since trunk" "everything since the fork point with trunk"))
   "Scopes of changes a review offers: (SCOPE NAME DESCRIPTION).")
 
@@ -251,7 +251,7 @@ selection :text, :buffer, :file (relative to :directory when inside it),
       (let ((start (min start end)) (end (max start end)))
         (when (= start end) (user-error "The selection is empty"))
         (when (> (- end start) pichat-subagent-max-selection)
-          (user-error "Selection has %d characters, more than `pichat-subagent-max-selection'; select less"
+          (user-error "Selection has %d characters, more than `pichat-subagent-max-selection'. Select less"
                       (- end start)))
         (let ((file (buffer-file-name (buffer-base-buffer))))
           (setq context
@@ -326,9 +326,9 @@ saved.  Signal a `user-error' outside jj repositories."
   "Return the note on CONTEXT's buffers with unsaved edits, or \"\"."
   (let ((unsaved (or (plist-get context :unsaved) 0))
         (what (if (plist-get context :edit) "the workspaces have" "the diff has")))
-    (cond ((= unsaved 1) (format "; 1 buffer has unsaved edits, %s files as saved" what))
+    (cond ((= unsaved 1) (format ". 1 buffer has unsaved edits, %s files as saved" what))
           ((> unsaved 1)
-           (format "; %d buffers have unsaved edits, %s files as saved" unsaved what))
+           (format ". %d buffers have unsaved edits, %s files as saved" unsaved what))
           (t ""))))
 
 (defun pichat-subagent--selection-description (context)
@@ -519,10 +519,10 @@ files; extension, Emacs-defined and MCP tools may do anything."
 DEFAULT non-nil means it offers Pi's default tools; UNSAFE lists the
 other tools not known to be read-only."
   (when default
-    (user-error "Preset %s offers Pi's default tools; set `pichat-subagent-preset' to a preset with only %s"
+    (user-error "Preset %s offers Pi's default tools. Set `pichat-subagent-preset' to a preset with only %s"
                 name (string-join pichat-subagent--read-only-tools ", ")))
   (when unsafe
-    (user-error "Preset %s offers tools that may change files (%s); set `pichat-subagent-preset' to a preset with only %s"
+    (user-error "Preset %s offers tools that may change files (%s). Set `pichat-subagent-preset' to a preset with only %s"
                 name (string-join unsafe ", ")
                 (string-join pichat-subagent--read-only-tools ", "))))
 
@@ -701,7 +701,7 @@ for ended, else the chat that asked."
 
 (defun pichat-subagent--notice (run label)
   "Return the message that says how RUN, labelled LABEL, ended."
-  (format "%s: %s; %s opens it"
+  (format "%s: %s (%s opens it)"
           (pichat-subagent--outcome run)
           label
           (substitute-command-keys "\\[pichat-subagent-open-answer]")))
@@ -847,7 +847,7 @@ deleted, it is kept and the echo area names it and its directory."
                    (abbreviate-file-name (plist-get workspace :directory)) reason
                    (if (and finished (plist-get workspace :base))
                        (substitute-command-keys
-                        "; \\[pichat-subagent-take-changes] takes its changes")
+                        ". \\[pichat-subagent-take-changes] takes its changes")
                      "")))))))
 
 (defun pichat-subagent-run-workspace (id)
@@ -873,7 +873,7 @@ own: nil."
                    (if (plist-get context :edit) "try" "question")
                    (pichat-subagent--short (plist-get checkout :commit))))
       ('git (concat "no workspace of their own in a Git repository: every question reads"
-                    " the live working tree, which may change; only the diff is fixed")))))
+                    " the live working tree, which may change (only the diff is fixed)")))))
 
 ;;; Comparing answers
 
@@ -982,11 +982,11 @@ non-nil for tries."
           (let ((ready (seq-count (lambda (run) (equal (plist-get run :result) "completed"))
                                   runs)))
             (if (plist-get comparison :edit)
-                (message "Tries ended, %d of %d completed; %s shows the changes of each, %s takes them"
+                (message "Tries ended, %d of %d completed. %s shows the changes, %s takes them"
                          ready (length runs)
                          (substitute-command-keys "\\[pichat-subagent-workspace-diff]")
                          (substitute-command-keys "\\[pichat-subagent-take-changes]"))
-              (message "Comparison ended, %d of %d answers ready; %s shows them side by side"
+              (message "Comparison ended, %d of %d answers ready. %s shows them side by side"
                        ready (length runs)
                        (substitute-command-keys "\\[pichat-subagent-show-answers]")))))))))
 
@@ -1083,7 +1083,7 @@ for those that ended while the agent waited for the others."
             (when (eq reason 'abort)
               (condition-case err
                   (pichat-job-executor-cancel (plist-get request :executor) member)
-                (error (message "Question not cancelled: %s; see Jobs"
+                (error (message "Question not cancelled: %s. See Jobs"
                                 (error-message-string err))))))
            ((and run (not (equal (plist-get run :state) "uncertain")))
             (pichat-subagent--deliver request run))))))))
@@ -1193,9 +1193,9 @@ model ID or part of either; case does not matter.  Signal a
      ((= 1 (length ids)) (car ids))
      ((= 1 (length partial)) (car partial))
      ((or ids partial)
-      (user-error "Model name %s matches several models; choose one of: %s"
+      (user-error "Model name %s matches several models. Choose one of: %s"
                   name (pichat-subagent--choices (or ids partial))))
-     (t (user-error "No available model matches %s; available: %s"
+     (t (user-error "No available model matches %s. Available: %s"
                     name (pichat-subagent--choices choices))))))
 
 (defun pichat-subagent--available-models (directory)
@@ -1204,7 +1204,7 @@ Wait for the listing at most `pichat-subagent--model-list-timeout'
 seconds, reading only its own output, and signal a `user-error' when it
 fails.  A remote DIRECTORY is not listed."
   (when (file-remote-p directory)
-    (user-error "Give the model as provider/model; models of a remote project are not looked up"))
+    (user-error "Give the model as provider/model. Models of a remote project are not looked up"))
   (let* ((models 'pending)
          (process (pichat-list-models-async nil (lambda (found) (setq models found))
                                             directory))
@@ -1223,7 +1223,7 @@ fails.  A remote DIRECTORY is not listed."
     (when (and (processp process) (process-live-p process))
       (delete-process process))
     (if (listp models) models
-      (user-error "Pi did not list its models; give the model as provider/model"))))
+      (user-error "Pi did not list its models. Give the model as provider/model"))))
 
 (defun pichat-subagent-delegation-model (session &optional name directory)
   "Return the model of a question that chat SESSION asks, as provider/model.
@@ -1236,7 +1236,7 @@ directories, any provider/model are taken as given."
      ((or (null name) (string-blank-p name))
       (or (and (pichat-presets-model-p own) own)
           (pichat-subagent-model)
-          (user-error "The chat has no model; give one as provider/model")))
+          (user-error "The chat has no model. Give one as provider/model")))
      ((and own (equal (downcase (string-trim name)) (downcase own))) own)
      ((and (file-remote-p directory) (pichat-presets-model-p (string-trim name)))
       (string-trim name))
@@ -1320,13 +1320,13 @@ when non-nil, gets the results of the wait, as for
 context from the chat's context instead of SCOPE and FILES."
   (let ((executor (or executor (pichat-jobs-executor t))))
     (when (pichat-job-executor-session-run executor session)
-      (user-error "A job run cannot ask another question in the background; answer from your own work"))
+      (user-error "A job run cannot ask another question in the background. Answer from your own work"))
     (let ((started (pichat-job-executor-chat-runs executor session)))
       (when (>= started pichat-jobs-max-notified-runs)
-        (user-error "This chat already started %d job runs since the user's last message, the limit (pichat-jobs-max-notified-runs); stop and wait for the user"
+        (user-error "This chat already started %d job runs since the user's last message, the limit (pichat-jobs-max-notified-runs). Stop and wait for the user"
                     started))
       (when (> (+ started count) pichat-jobs-max-notified-runs)
-        (user-error "This chat may start only %d more job runs since the user's last message (pichat-jobs-max-notified-runs); ask fewer questions"
+        (user-error "This chat may start only %d more job runs since the user's last message (pichat-jobs-max-notified-runs). Ask fewer questions"
                     (- pichat-jobs-max-notified-runs started))))
     (let* ((context (pichat-subagent-chat-context session))
            (model (pichat-subagent-delegation-model
@@ -1458,7 +1458,7 @@ QUESTION is a string, or a list of questions to compare."
 (defun pichat-subagent--submitted (question context id)
   "Say that QUESTION about CONTEXT was asked in run ID; return ID.
 Say how to open it and, for changes, what it shares."
-  (message "Asking in the background: %s%s; %s opens it"
+  (message "Asking in the background: %s%s. %s opens it"
            (pichat-subagent-label question context)
            (if-let* ((changes (plist-get context :changes)))
                (concat " about " (pichat-changes-description changes))
@@ -1469,7 +1469,7 @@ Say how to open it and, for changes, what it shares."
 (defun pichat-subagent--tried (context ids)
   "Say that tries from CONTEXT run as IDS, naming their workspaces; return IDS."
   (let ((workspaces (delq nil (mapcar #'pichat-subagent-run-workspace ids))))
-    (message "Trying %d %s in jj workspaces at commit %s: %s; your checkout stays as it is"
+    (message "Trying %d %s in jj workspaces at commit %s: %s. Your checkout stays as it is"
              (length ids) (if (cdr ids) "changes" "change")
              (pichat-subagent--short (plist-get (plist-get context :checkout) :commit))
              (mapconcat (lambda (workspace)
@@ -1481,7 +1481,7 @@ Say how to open it and, for changes, what it shares."
   "Say that questions about CONTEXT are compared in runs IDS; return IDS.
 Name where each works and how to show the answers."
   (let ((workspaces (delq nil (mapcar #'pichat-subagent-run-workspace ids))))
-    (message "Comparing %d answers in the background about %s; %s; %s shows them side by side"
+    (message "Comparing %d answers in the background about %s (%s). %s shows them side by side"
              (length ids) (pichat-subagent-context-description context)
              (cond (workspaces
                     (format "in jj workspaces at commit %s: %s"
@@ -1663,7 +1663,7 @@ they are now."
 ;;; Comparing answers side by side
 
 (defconst pichat-subagent--compare-choices
-  '((?w working "working change" "jj: the change @; Git: uncommitted edits against HEAD")
+  '((?w working "working change" "jj: the change @ · Git: uncommitted edits against HEAD")
     (?s branch "since trunk" "everything since the fork point with trunk")
     (?p nil "project" "nothing from the editor or the repository"))
   "What a comparison without a region can share: (KEY SCOPE NAME DESCRIPTION).")
@@ -1697,7 +1697,7 @@ CONTEXT shares."
       (let* ((count (1+ (length questions)))
              (question (read-string
                         (cond ((= count 1)
-                               (format "Compare answers about %s; question 1: "
+                               (format "Compare answers about %s (question 1): "
                                        (pichat-subagent-context-description context)))
                               ((= count 2) "Question 2: ")
                               (t (format "Question %d (RET to start): " count)))
@@ -1780,7 +1780,7 @@ the tries start."
       (let* ((count (1+ (length tasks)))
              (task (read-string
                     (if (= count 1)
-                        (format "Try in workspaces of %s; task 1: "
+                        (format "Try in workspaces of %s (task 1): "
                                 (pichat-subagent-context-description context))
                       (format "Task %d (RET to start): " count))
                     nil 'pichat-subagent-question-history)))
@@ -1828,7 +1828,7 @@ otherwise."
     (cond ((or (null workspace) (plist-get workspace :removed))
            (user-error "Job run %s has no workspace left" id))
           ((and editable (not (plist-get workspace :base)))
-           (user-error "Job run %s asked a question; it has no changes to take" id))
+           (user-error "Job run %s asked a question. It has no changes to take" id))
           (t workspace))))
 
 (defun pichat-subagent-read-workspace-run (prompt &optional editable)
@@ -1863,9 +1863,9 @@ WHAT says what waits for it."
   (pcase (pichat-subagent--run-state id)
     ((or 'nil "finished") nil)
     ("uncertain"
-     (user-error "Job run %s may still be working; inspect and release it in Jobs before %s"
+     (user-error "Job run %s may still be working. Inspect and release it in Jobs before %s"
                  id what))
-    (state (user-error "Job run %s is %s; let it finish or cancel it in Jobs before %s"
+    (state (user-error "Job run %s is %s. Let it finish or cancel it in Jobs before %s"
                        id state what))))
 
 ;;;###autoload
@@ -1918,10 +1918,10 @@ HEADER, when non-nil, is its header line."
           (pichat-subagent--file-names (plist-get trial :files))
           (plist-get trial :target)
           (if-let* ((conflicts (plist-get trial :conflicts)))
-              (format "; conflicts in %s" (pichat-subagent--file-names conflicts))
+              (format " (conflicts in %s)" (pichat-subagent--file-names conflicts))
             "")
           (if-let* ((since (plist-get trial :since)))
-              (format "; your files changed since the try started: %s"
+              (format " (your files changed since the try started: %s)"
                       (pichat-subagent--file-names since))
             "")))
 
@@ -1979,11 +1979,11 @@ workspace is left.  With a prefix argument, choose files."
                (append (list :taken (seq-union (plist-get workspace :taken)
                                                (plist-get trial :files)))
                        workspace))
-              (message "Took %s into change %s; workspace %s keeps them%s"
+              (message "Took %s into change %s. Workspace %s keeps them%s"
                        (pichat-subagent--file-names (plist-get trial :files))
                        (plist-get trial :target) (plist-get workspace :name)
                        (if conflicts
-                           (format "; resolve the conflicts in %s"
+                           (format ". Resolve the conflicts in %s"
                                    (pichat-subagent--file-names conflicts))
                          ""))
               conflicts))
@@ -2022,7 +2022,7 @@ otherwise choose among the runs whose workspace is left."
         (user-error "Workspace %s not removed: %s" name reason))
       (puthash id (append (list :removed t) workspace) pichat-subagent--workspaces)
       (message "Workspace %s removed%s" name
-               (if changed "; jj op log still lists its commits" "")))))
+               (if changed ". The jj op log still lists its commits" "")))))
 
 (provide 'pichat-subagent)
 ;;; pichat-subagent.el ends here

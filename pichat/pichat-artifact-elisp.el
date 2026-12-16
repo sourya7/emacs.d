@@ -108,7 +108,7 @@ Return a result associated with buffer ORIGIN and its source TOKEN."
 
 (defun pichat-artifact-elisp--report (result)
   "Make a bounded agent-facing report for RESULT."
-  (format "Emacs Lisp run in my current Emacs (private evaluation buffer; cwd: %s)\nStatus: %s\nCode:\n%s\nPrinted output:\n%s\n%s: %s"
+  (format "Emacs Lisp run in my current Emacs (private evaluation buffer, cwd: %s)\nStatus: %s\nCode:\n%s\nPrinted output:\n%s\n%s: %s"
           (pichat-artifact-result-bounded
            (pichat-artifact-elisp-result-directory result))
           (pichat-artifact-elisp-result-status result)

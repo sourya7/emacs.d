@@ -24,6 +24,7 @@
 (defvar my/plan-loop-advance)
 (defvar my/plan-loop-driver)
 (defvar pichat-tools-calling-session)
+(defvar pichat-tools-approval-summary-limit)
 (defvar pichat-jobs-max-chain-runs)
 (defvar pichat-jobs-max-notified-runs)
 (defvar pichat-job-input-max-length)
@@ -687,6 +688,76 @@ messages, tool calls or other evidence."
     (my/plan--chat-entry owner (pichat-job-chain store id))
     (pichat-tools-json (pichat-job-tools-run-reply store run params))))
 
+(defun my/plan--approval-target (plan task &optional limit)
+  "Format PLAN and optional TASK for a short plan approval question.
+When LIMIT is a positive integer, bound the returned target to at most
+LIMIT columns so trailing wording stays intact."
+  (let* ((plan (and (stringp plan) (string-trim plan)))
+         (task (and (stringp task) (string-trim task)))
+         (target
+          (cond
+           ((and plan (not (string-empty-p plan)) task (not (string-empty-p task)))
+            (format "%s · %s" plan task))
+           ((and plan (not (string-empty-p plan))) plan)
+           ((and task (not (string-empty-p task))) task))))
+    (if (and target limit)
+        (pichat-tools-display-text target limit)
+      target)))
+
+(defun my/plan--approval-question (prefix target suffix)
+  "Build a complete approval question from PREFIX, TARGET and SUFFIX.
+Bound TARGET so the whole question fits `pichat-tools-approval-summary-limit'
+without truncating SUFFIX."
+  (let* ((limit (max 1 (- pichat-tools-approval-summary-limit
+                          (string-width prefix) (string-width suffix))))
+         (bounded (pichat-tools-display-text target limit)))
+    (cons :question (concat prefix bounded suffix))))
+
+(defun my/plan--start-approval-summary (params)
+  "Return a complete approval question for `pichat_plan_start' PARAMS, or nil.
+Return (:question . TEXT) when PARAMS identify a plan and task and a
+boolean `:automatic' mode; otherwise return nil so the generic fallback
+prompt is used."
+  (let ((automatic (pichat-tools-boolean-param params :automatic))
+        (input (plist-get params :input)))
+    (when (and (memq automatic '(t nil)) (stringp input))
+      (pcase-let* ((`(,plan ,task _from _correction)
+                    (condition-case nil (my/plan-loop--parse input) (error nil)))
+                   (target (my/plan--approval-target plan task)))
+        (when target
+          (my/plan--approval-question
+           "Start " target
+           (if automatic
+               " and continue after each ACCEPT?"
+             " (one task only)?")))))))
+
+(defun my/plan--continue-approval-target (run-id)
+  "Return a short plan/task target for RUN-ID, falling back to \"run RUN-ID\"."
+  (or (condition-case nil
+          (when-let* ((owner (pichat-jobs-executor))
+                      (store (pichat-job-executor-store owner))
+                      (chain (pichat-job-chain store run-id))
+                      (first (aref (plist-get chain :members) 0))
+                      (data (my/plan-data first)))
+            (my/plan--approval-target (plist-get data :plan) (plist-get data :task)))
+        (error nil))
+      (format "run %s" run-id)))
+
+(defun my/plan--continue-approval-summary (params)
+  "Return a complete approval question for `pichat_plan_continue' PARAMS, or nil.
+Return (:question . TEXT) for stop or advance when `:run_id' is present;
+otherwise return nil so the generic fallback prompt is used."
+  (let ((run-id (plist-get params :run_id))
+        (action (plist-get params :action)))
+    (when (and (stringp run-id) (not (string-blank-p run-id))
+               (member action '("stop" "advance")))
+      (let ((target (my/plan--continue-approval-target run-id)))
+        (if (equal action "stop")
+            (my/plan--approval-question
+             "Stop " target " after the current task and review?")
+          (my/plan--approval-question
+           "Start the next task after " target "?"))))))
+
 (with-eval-after-load 'pichat-jobs
   (add-hook 'pichat-jobs-chain-report-functions #'my/plan-report))
 
@@ -704,13 +775,7 @@ messages, tool calls or other evidence."
     (my/plan-verdict params))
   (pichat-define-tool pichat_plan_start
       (:group "Plans" :mutating once :description "Ask to start a plan task, optionally continuing after ACCEPT."
-       :approval-summary (lambda (params)
-                           (concat "Chat starts review and corrections, one History line each · "
-                                   (if (eq t (plist-get params :automatic))
-                                       "Continue after each ACCEPT · " "One task only · ")
-                                   (pichat-job-tools-run-now-summary
-                                    (list :job_id (plist-get params :job_id)
-                                          :input (plist-get params :input)))))
+       :approval-summary #'my/plan--start-approval-summary
        :parameters (:type "object" :additionalProperties :json-false
                     :properties (:job_id (:type "string") :input (:type "string") :automatic (:type "boolean"))
                     :required ["job_id" "input" "automatic"]))
@@ -768,6 +833,7 @@ messages, tool calls or other evidence."
                         (plist-get params :reason)))
   (pichat-define-tool pichat_plan_continue
       (:group "Plans" :mutating t :description "Stop after this task or advance an approved chain after ACCEPT."
+       :approval-summary #'my/plan--continue-approval-summary
        :parameters (:type "object" :additionalProperties :json-false
                     :properties (:run_id (:type "string") :action (:type "string" :enum ["stop" "advance"]))
                     :required ["run_id" "action"]))

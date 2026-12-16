@@ -213,6 +213,62 @@ parameters arrive as parsed JSON (arrays as lists)."
               (should (= 2 (length (pichat-job-records store 'runs)))))
           (when (derived-mode-p 'pichat-jobs-chain-mode) (kill-buffer)))))))
 
+(ert-deftest pichat-plan-loop-approval-prompts-use-short-questions-and-fallback ()
+  (my/with-plan-chat
+    (let* ((start-tool (gethash "pichat_plan_start" pichat-tools-registry))
+           (continue-tool (gethash "pichat_plan_continue" pichat-tools-registry))
+           (root (start "a" t))
+           (prompt-for
+            (lambda (tool params)
+              (pichat-approval-format-prompt
+               (pichat-tool-name tool) params
+               (pichat-tools-approval-summary tool params session))))
+           (one-task (funcall prompt-for start-tool
+                              (list :job_id worker :input "plan: a; scope: One" :automatic :false)))
+           (automatic (funcall prompt-for start-tool
+                               (list :job_id worker :input "plan: a; scope: One" :automatic t)))
+           (stop-known (funcall prompt-for continue-tool (list :run_id root :action "stop")))
+           (advance-known (funcall prompt-for continue-tool (list :run_id root :action "advance")))
+           (stop-unknown (funcall prompt-for continue-tool (list :run_id "run-missing" :action "stop")))
+           (advance-unknown (funcall prompt-for continue-tool (list :run_id "run-missing" :action "advance")))
+           (bad-start (funcall prompt-for start-tool
+                               (list :job_id worker :input "not a plan" :automatic :false)))
+           (bad-continue (funcall prompt-for continue-tool (list :run_id root :action "bogus"))))
+      (should (equal "Start a · One (one task only)? " one-task))
+      (should (equal "Start a · One and continue after each ACCEPT? " automatic))
+      (should-not (equal one-task automatic))
+      (should (equal "Stop a · One after the current task and review? " stop-known))
+      (should (equal "Start the next task after a · One? " advance-known))
+      (should (equal "Stop run run-missing after the current task and review? " stop-unknown))
+      (should (equal "Start the next task after run run-missing? " advance-unknown))
+      (dolist (prompt (list one-task automatic stop-known advance-known stop-unknown advance-unknown))
+        (should-not (string-match-p "pichat_plan_\\|arguments\\|Allow\\?" prompt)))
+      (should (string-match-p "\\`Emacs tool pichat_plan_start, arguments.*not a plan.*Allow\\? \\'"
+                              bad-start))
+      (should (string-match-p "\\`Emacs tool pichat_plan_continue, arguments.*bogus.*Allow\\? \\'"
+                              bad-continue))
+      ;; Long task names truncate the target, keeping the mode suffix intact.
+      (let* ((long-task (make-string 300 ?x))
+             (long-input (format "plan: a; scope: %s" long-task))
+             (long-one (funcall prompt-for start-tool
+                                (list :job_id worker :input long-input :automatic :false)))
+             (long-auto (funcall prompt-for start-tool
+                                 (list :job_id worker :input long-input :automatic t)))
+             (long-stop (cl-letf (((symbol-function 'my/plan--continue-approval-target)
+                                   (lambda (_run-id) (format "a · %s" long-task))))
+                          (funcall prompt-for continue-tool (list :run_id root :action "stop"))))
+             (long-advance (cl-letf (((symbol-function 'my/plan--continue-approval-target)
+                                      (lambda (_run-id) (format "a · %s" long-task))))
+                             (funcall prompt-for continue-tool (list :run_id root :action "advance")))))
+        (should (string-suffix-p "… (one task only)? " long-one))
+        (should (string-suffix-p "… and continue after each ACCEPT? " long-auto))
+        (should-not (equal long-one long-auto))
+        (should (string-suffix-p "… after the current task and review? " long-stop))
+        (should (string-suffix-p "…? " long-advance))
+        (dolist (prompt (list long-one long-auto long-stop long-advance))
+          (should (<= (string-width (string-trim-right prompt))
+                      pichat-tools-approval-summary-limit)))))))
+
 (ert-deftest pichat-plan-loop-fresh-start-never-inherits-approval ()
   (let ((pichat-approval-policy-file (make-temp-file "plan-approval"))
         (pichat-approval-rules nil))
@@ -814,16 +870,16 @@ FETCH takes an offset and returns a page plist."
                                    :project (pichat-job-project repo))))
                  "runs only from the orchestrator chat")
         (should (= 0 (runs)))
-        ;; The tool has no mode; the approval says the chat drives the review.
+        ;; The tool has no mode; the approval prompt uses a short action question.
         (refused (lambda () (pichat-tool/pichat_plan_start
                              (list :job_id worker :input "plan: a; scope: One" :automatic :false
                                    :mode "unattended")))
                  "mode")
-        (should (string-prefix-p "Chat starts review"
-                                 (pichat-tools-approval-summary
-                                  my/test-start-tool
-                                  (list :job_id worker :input "plan: a; scope: One" :automatic :false)
-                                  session)))
+        (should (equal '(:question . "Start a · One (one task only)?")
+                       (pichat-tools-approval-summary
+                        my/test-start-tool
+                        (list :job_id worker :input "plan: a; scope: One" :automatic :false)
+                        session)))
         (let ((root (start "a" :false)))
           (should (plist-get (pichat-job-executor-chain-entry executor root) :notice))
           (should (equal "deferred" (plist-get (pichat-job-record store 'runs root) :followup))))))))

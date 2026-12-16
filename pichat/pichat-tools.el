@@ -141,8 +141,10 @@ ARGS is a plist accepting :label, :description, :parameters, :instructions,
 explicit approval for every call, even with an allow rule.  :group names
 the Tools list group; it affects presentation and selection convenience,
 never approval.  :approval-summary is evaluated to a function (for example
-#\='my-summary) called with the call's params; it returns a short human
-description shown in the approval prompt beside the raw arguments, or nil.
+#\='my-summary) called with the call's params; it returns either a short
+human description shown in the approval prompt beside the raw arguments,
+a cons (:question . TEXT) used as the complete prompt without repeating
+the tool name or raw arguments, or nil.
 BODY receives the call arguments as `params' and must return a string, usually
 `pichat-tools-json' text, or the deferral of `pichat-tools-defer' to answer
 later; any other value becomes a tool error.  The calling runtime is
@@ -340,13 +342,21 @@ releases it.  Return the number of calls abandoned."
 
 (defun pichat-tools-approval-summary (tool params &optional session)
   "Return TOOL's bounded one-line approval summary for PARAMS, or nil.
-SESSION is bound as `pichat-tools-calling-session'.  A failing summary
-function yields nil, so the prompt still shows the raw arguments."
+Return either a string description, a cons (:question . TEXT) for a
+complete prompt, or nil.  SESSION is bound as
+`pichat-tools-calling-session'.  A failing summary function yields nil,
+so the prompt still shows the raw arguments."
   (when-let* ((function (pichat-tool-approval-summary tool)))
     (condition-case nil
-        (let ((pichat-tools-calling-session session))
-          (pichat-tools-display-text (funcall function params)
-                                     pichat-tools-approval-summary-limit))
+        (let* ((pichat-tools-calling-session session)
+               (value (funcall function params)))
+          (if (and (consp value) (eq (car value) :question))
+              (when-let* ((text (pichat-tools-display-text
+                                 (cdr value) pichat-tools-approval-summary-limit))
+                          (trimmed (string-trim text)))
+                (unless (string-empty-p trimmed)
+                  (cons :question trimmed)))
+            (pichat-tools-display-text value pichat-tools-approval-summary-limit)))
       (error nil))))
 
 ;;; Helpers for tool authors

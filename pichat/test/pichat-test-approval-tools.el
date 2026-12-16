@@ -408,6 +408,36 @@
       (pichat-tools-call (gethash "pichat-test-caller" pichat-tools-registry) nil)
       (should-not seen))))
 
+(ert-deftest pichat-tools-approval-complete-question-omits-generic-wording ()
+  ;; A (:question . TEXT) summary becomes the whole prompt, without repeating
+  ;; the tool name, raw arguments or "Allow?".  Blank or malformed questions
+  ;; fall back to the generic wording.
+  (pichat-test-with-clean-state
+    (pichat-test-with-approval-file
+      (let (prompts)
+        (pichat-define-tool pichat-test-question
+            (:mutating t
+             :approval-summary (lambda (params)
+                                 (pcase (plist-get params :kind)
+                                   ("ok" (cons :question "Start alpha · One (one task only)?"))
+                                   ("blank" (cons :question "   "))
+                                   ("nil" nil))))
+          "done")
+        (cl-letf (((symbol-function 'completing-read)
+                   (lambda (prompt &rest _) (push prompt prompts) "Deny")))
+          (pichat-tools-execute-json
+           "{\"name\":\"pichat-test-question\",\"params\":{\"kind\":\"ok\"}}" nil 'all)
+          (should (equal "Start alpha · One (one task only)? " (car prompts)))
+          (should-not (string-match-p "pichat-test-question\\|arguments\\|Allow\\?" (car prompts)))
+          (pichat-tools-execute-json
+           "{\"name\":\"pichat-test-question\",\"params\":{\"kind\":\"blank\"}}" nil 'all)
+          (should (string-match-p "\\`Emacs tool pichat-test-question, arguments.*blank.*Allow\\? \\'"
+                                  (car prompts)))
+          (pichat-tools-execute-json
+           "{\"name\":\"pichat-test-question\",\"params\":{\"kind\":\"nil\"}}" nil 'all)
+          (should (string-match-p "\\`Emacs tool pichat-test-question, arguments.*nil.*Allow\\? \\'"
+                                  (car prompts))))))))
+
 (ert-deftest pichat-tools-approval-summary-describes-the-call-lazily ()
   ;; The prompt names what the call will do; raw arguments stay visible.  The
   ;; summary runs only when prompting, and a failing summary still prompts.

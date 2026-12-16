@@ -99,20 +99,37 @@ A cut text ends with a marker counting the omitted characters."
         (format "%s… [%d more characters]"
                 (substring text 0 kept) (- (length text) kept))))))
 
+(defun pichat-approval-format-prompt (tool-name params &optional summary)
+  "Return the minibuffer prompt string for TOOL-NAME with PARAMS.
+When SUMMARY is a cons (:question . TEXT) with a nonblank string TEXT,
+return TEXT as a complete prompt ending with a single space, without
+repeating TOOL-NAME, raw PARAMS or \"Allow?\".  When SUMMARY is a
+string, put it first and append the generic wording with bounded raw
+PARAMS.  Otherwise return the generic wording alone."
+  (let* ((summary (if (functionp summary) (funcall summary) summary))
+         (question (and (consp summary)
+                        (eq (car summary) :question)
+                        (stringp (cdr summary))
+                        (let ((text (string-trim (cdr summary))))
+                          (and (not (string-empty-p text)) text)))))
+    (if question
+        (concat question " ")
+      (format "%sEmacs tool %s, arguments %s. Allow? "
+              (if (stringp summary) (format "%s — " summary) "")
+              tool-name (pichat-approval--arguments-text params)))))
+
 (defun pichat-approval-prompt (tool-name params &optional summary)
   "Prompt for mutating TOOL-NAME with PARAMS; return non-nil to run it.
-Optional SUMMARY is the tool's one-line description of this call, or a
-function returning it; it comes first, then the bounded raw arguments.
+Optional SUMMARY is the tool's one-line description of this call, a
+\=(:question . TEXT) complete prompt, or a function returning either; see
+`pichat-approval-format-prompt'.
 Only *Always allow* stores a rule.  Quitting the prompt means *Deny*."
-  (let* ((summary (if (functionp summary) (funcall summary) summary))
-         (choice
-          (condition-case nil
-              (completing-read
-               (format "%sEmacs tool %s, arguments %s. Allow? "
-                       (if summary (format "%s — " summary) "")
-                       tool-name (pichat-approval--arguments-text params))
-               pichat-approval-choices nil t nil nil "Deny")
-            (quit "Deny"))))
+  (let ((choice
+         (condition-case nil
+             (completing-read
+              (pichat-approval-format-prompt tool-name params summary)
+              pichat-approval-choices nil t nil nil "Deny")
+           (quit "Deny"))))
     (pcase choice
       ("Allow once" t)
       ("Always allow" (pichat-approval-set tool-name 'allow) t)

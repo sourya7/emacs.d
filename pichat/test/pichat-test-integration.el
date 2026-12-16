@@ -2307,6 +2307,126 @@ clears MCP stays empty; an ineligible baseline or missing model starts nothing."
                                         (pichat-chat--mode-line-status))))
           (when (buffer-live-p buffer) (kill-buffer buffer))))))
 
+  (defun pichat-test-integration--rpc-state (session)
+    "Return the current Pi state plist for SESSION."
+    (plist-get (pichat-test-rpc-call session "get_state") :data))
+
+  (defun pichat-test-integration--read-settings (agent-dir)
+    "Return the parsed settings.json plist in isolated AGENT-DIR."
+    (with-temp-buffer
+      (insert-file-contents (expand-file-name "settings.json" agent-dir))
+      (json-parse-buffer :object-type 'plist
+                         :array-type 'list
+                         :null-object nil
+                         :false-object nil)))
+
+  (defun pichat-test-integration--session-recorded-thinking-level (file)
+    "Return the effective thinking level recorded in saved session FILE."
+    (let (level)
+      (with-temp-buffer
+        (insert-file-contents file)
+        (goto-char (point-min))
+        (while (not (eobp))
+          (let ((line (buffer-substring-no-properties
+                       (line-beginning-position) (line-end-position))))
+            (unless (string-blank-p line)
+              (let ((entry (json-parse-string
+                            line :object-type 'plist :array-type 'list
+                            :null-object nil :false-object nil)))
+                (when (equal "thinking_level_change" (plist-get entry :type))
+                  (setq level (plist-get entry :thinkingLevel))))))
+          (forward-line 1)))
+      level))
+
+  (ert-deftest pichat-integration-startup-thinking-overrides-saved-and-rebound-levels ()
+    (let (settings-before settings-after first-file)
+      (pichat-test-with-integration-session
+          (session :preset 'standard
+                   :settings '(:defaultThinkingLevel "minimal")
+                   :script '(:turns [(:text "first low answer")
+                                     (:text "second low answer")
+                                     (:text "fork answer")])
+                   :before-start
+                   (progn
+                     (setq settings-before
+                           (pichat-test-integration--read-settings agent-dir))
+                     (setq pichat-pi-extra-args
+                           '("--thinking" "low" "--thinking" "high"
+                             "--model" "pichat-fake/pichat-fake-reasoning"))))
+        (let ((state (lambda ()
+                       (pichat-test-integration--rpc-state session))))
+          (let ((startup (funcall state)))
+            (should (equal "high" (plist-get startup :thinkingLevel)))
+            (should (equal "pichat-fake-reasoning"
+                           (plist-get (plist-get startup :model) :id))))
+          (pichat-test-rpc-call session "set_thinking_level" (list :level "low"))
+          (should (equal "low" (plist-get (funcall state) :thinkingLevel)))
+          (pichat-test-prompt-and-wait session "record first low level")
+          (setq first-file (plist-get (funcall state) :sessionFile))
+          (should (stringp first-file))
+          (pichat-test-rpc-call session "new_session")
+          (should (equal "high" (plist-get (funcall state) :thinkingLevel)))
+          (pichat-test-rpc-call session "set_thinking_level" (list :level "low"))
+          (pichat-test-prompt-and-wait session "record second low level")
+          (let ((second-file (plist-get (funcall state) :sessionFile)))
+            (should (stringp second-file))
+            (should-not (equal first-file second-file))
+            (should (equal "low"
+                           (pichat-test-integration--session-recorded-thinking-level
+                            first-file)))
+            (pichat-test-rpc-call session "switch_session"
+                                  (list :sessionPath first-file))
+            (let ((switched (funcall state)))
+              (should (equal first-file (plist-get switched :sessionFile)))
+              (should (equal "high" (plist-get switched :thinkingLevel)))
+              (should (equal "pichat-fake-reasoning"
+                             (plist-get (plist-get switched :model) :id)))))
+          (pichat-test-rpc-call session "set_thinking_level" (list :level "low"))
+          (should (equal "low" (plist-get (funcall state) :thinkingLevel)))
+          (pichat-test-rpc-call session "new_session")
+          (should (equal "high" (plist-get (funcall state) :thinkingLevel)))
+          (pichat-test-rpc-call session "set_thinking_level" (list :level "low"))
+          (pichat-test-prompt-and-wait session "fork from a real prompt")
+          (should (equal "low" (plist-get (funcall state) :thinkingLevel)))
+          (let* ((entries (plist-get
+                           (plist-get (pichat-test-rpc-call session "get_entries")
+                                      :data)
+                           :entries))
+                 (user-entry
+                  (cl-find-if
+                   (lambda (entry)
+                     (and (equal "message" (plist-get entry :type))
+                          (equal "user"
+                                 (plist-get (plist-get entry :message) :role))))
+                   entries)))
+            (should user-entry)
+            (pichat-test-rpc-call session "set_thinking_level"
+                                  (list :level "low"))
+            (pichat-test-rpc-call session "fork"
+                                  (list :entryId (plist-get user-entry :id)))
+            (let ((forked (funcall state)))
+              (should (equal "high" (plist-get forked :thinkingLevel)))
+              (should (equal "pichat-fake-reasoning"
+                             (plist-get (plist-get forked :model) :id)))))
+          (setq settings-after
+                (pichat-test-integration--read-settings agent-dir))
+          (should (equal "minimal"
+                         (plist-get settings-before :defaultThinkingLevel)))
+          (should (equal (plist-get settings-before :defaultThinkingLevel)
+                         (plist-get settings-after :defaultThinkingLevel)))))))
+
+  (ert-deftest pichat-integration-startup-thinking-clamps-on-non-reasoning-model ()
+    (pichat-test-with-integration-session
+        (session :preset 'standard
+                 :script '(:turns [])
+                 :before-start
+                 (setq pichat-pi-extra-args '("--thinking" "high")))
+      (let* ((state (pichat-test-integration--rpc-state session))
+             (model (plist-get state :model)))
+        (should (equal "pichat-fake" (plist-get model :id)))
+        (should-not (plist-get model :reasoning))
+        (should (equal "off" (plist-get state :thinkingLevel))))))
+
   (ert-deftest pichat-integration-manager-naming-readback-and-empty-name-rejection ()
     (pichat-test-with-integration-session
         (session :script '(:turns []))

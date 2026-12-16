@@ -137,16 +137,14 @@
                    (plist-get (pichat-tool-picker--selection) :builtins)))))
 
 (ert-deftest pichat-tool-selection-changing-preset-discards-confirmed-customization ()
-  (let* ((scope (list :tool-selection '(:builtins ("read") :mcp nil)
-                      :tool-target '("/tmp/" current inferred)))
-         (transient--prefix (transient--init-prefix
-                             'pichat-launch (list :draft (pichat--launcher-draft-create :context scope)))))
-    (cl-letf (((symbol-function 'completing-read)
-               (lambda (&rest _args) "review"))
-              ((symbol-function 'yes-or-no-p)
-               (lambda (&rest _args) t)))
-      (should (equal "review"
-                     (pichat--launch-read-preset "Preset: " "manual" nil))))
+  (let ((scope (list :tool-selection '(:builtins ("read") :mcp nil)
+                     :tool-target '("/tmp/" current inferred))))
+    (pichat-test-with-launch-transient scope nil
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (&rest _args) "review"))
+                ((symbol-function 'yes-or-no-p)
+                 (lambda (&rest _args) t)))
+        (pichat-test-launch-preset-command)))
     (should-not (plist-get scope :tool-selection))
     (should-not (plist-get scope :tool-target))))
 

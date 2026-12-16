@@ -360,10 +360,11 @@ If none exists, start it with LAUNCH-OPTIONS."
 (defun pichat-normalize-launch-profile (&optional profile)
   "Return launch PROFILE checked and with every default filled in.
 PROFILE is a plist with `:scope', `:target', `:reuse', `:persistence',
-`:preset', `:tools', `:extensions', `:model', `:conversation' and
-`:display-function', as the launcher builds it.  An omitted model
+`:preset', `:tools', `:extensions', `:model', `:thinking', `:conversation'
+and `:display-function', as the launcher builds it.  An omitted model
 follows the model of an explicitly named preset; the `default' preset
 keeps Pi's default model, so that the preferred runtime can be reused.
+An omitted, nil or `default' thinking level means no override.
 Signal a `user-error' for an invalid or contradictory PROFILE."
   (let* ((backend (or (plist-get profile :backend) 'pi))
          (scope (or (plist-get profile :scope) 'current))
@@ -377,11 +378,15 @@ Signal a `user-error' for an invalid or contradictory PROFILE."
                          (pichat-presets-defined-p preset)
                          (pichat-presets-model preset))
                     'default))
+         (raw-thinking (plist-get profile :thinking))
+         (thinking (cond
+                    ((or (null raw-thinking) (eq raw-thinking 'default)) nil)
+                    ((pichat-session-normalize-thinking-level raw-thinking))))
          (explicit-reuse-p (plist-member profile :reuse))
          (reuse (or (plist-get profile :reuse)
                     (if (or (eq persistence 'ephemeral)
                             (not (eq preset 'default))
-                            tools extensions
+                            tools extensions thinking
                             (eq model 'prompt)
                             (stringp model))
                         'new
@@ -430,12 +435,14 @@ Signal a `user-error' for an invalid or contradictory PROFILE."
     (when (and (eq reuse 'preferred)
                (or (eq persistence 'ephemeral)
                    (not (eq preset 'default))
-                   tools
+                   tools thinking
                    (eq model 'prompt)
                    (stringp model)))
       (if explicit-reuse-p
           (user-error
-           "Preferred PiChat runtimes require persistent/default-model/default-preset/tools launch")
+           (if thinking
+               "Staged thinking requires an independent runtime"
+             "Preferred PiChat runtimes require persistent/default-model/default-preset/tools launch"))
         (setq reuse 'new)))
     (append (list :backend backend
                   :scope scope
@@ -448,6 +455,7 @@ Signal a `user-error' for an invalid or contradictory PROFILE."
                   :display-function display-function)
             (when conversation (list :conversation conversation))
             ;; Omitted when empty so existing profiles remain unchanged.
+            (when thinking (list :thinking thinking))
             (when extensions (list :extensions (copy-sequence extensions))))))
 
 (defun pichat--resolve-launch-scope (scope &optional directory target)
@@ -606,7 +614,9 @@ Prevent a second writer for the same saved session file."
                        :tools (plist-get profile :tools)
                        :extensions (plist-get profile :extensions)
                        :model (and (stringp (plist-get profile :model))
-                                   (plist-get profile :model))))
+                                   (plist-get profile :model)))
+                  (when (stringp (plist-get profile :thinking))
+                    (list :thinking (plist-get profile :thinking))))
                  :display-function (plist-get profile :display-function)
                  :ready (lambda (session)
                           (release)
@@ -823,7 +833,9 @@ names it."
                     :tools (copy-tree (plist-get profile :tools))
                     :extensions (copy-sequence (plist-get profile :extensions))
                     :model (and (stringp model) model)
-                    :target (unless (eq target 'inferred) target))))
+                    :target (unless (eq target 'inferred) target))
+               (when (stringp (plist-get profile :thinking))
+                 (list :thinking (plist-get profile :thinking)))))
              (previous-session pichat-current-session)
              (session
               (if (eq reuse 'preferred)
@@ -1541,17 +1553,35 @@ INITIAL is the initial input and HISTORY the history variable, by default
                           :require-match t :initial initial
                           :history (or history 'pichat-target-history)))
 
+(defun pichat-read-thinking-level (prompt &optional initial history)
+  "Read a Pi thinking level with PROMPT and return it as a string.
+INITIAL is the initial input and HISTORY the history variable, by default
+`pichat-thinking-history'."
+  (pichat-completing-read prompt pichat-session-thinking-levels
+                          'pichat-thinking-level
+                          :require-match t :initial initial
+                          :history (or history 'pichat-thinking-history)))
+
 (defun pichat--launch-preset-choices ()
   "Return default policy and registered preset names for the launcher."
   (cons "default" (mapcar #'symbol-name (pichat-presets-names))))
 
-(defun pichat-read-configuration-preset (prompt initial tools &optional defaults history)
+(defun pichat--launch-preset-name (value)
+  "Return the effective preset name for launcher option VALUE."
+  (if (or (null value) (equal value "default"))
+      'default
+    (intern value)))
+
+(cl-defun pichat-read-configuration-preset
+    (prompt initial tools &optional defaults history (effective initial))
   "Read a preset name with PROMPT, starting from the name INITIAL.
 TOOLS non-nil means the caller customized Tools, which the new preset
 discards: confirm that before a different preset is returned.  DEFAULTS
 non-nil also offers \"default\", the launcher's configured default.
 HISTORY is the history variable, by default `pichat-preset-history'.
-Return the name read, without changing anything."
+EFFECTIVE is the preset currently in effect when it differs from INITIAL,
+which may only supply the minibuffer default or history prefill.  Return the
+name read, without changing anything."
   (let* ((choices (if defaults (pichat--launch-preset-choices)
                     (mapcar #'symbol-name (pichat-presets-names))))
          (chosen (pichat-completing-read
@@ -1564,25 +1594,27 @@ Return the name read, without changing anything."
                        (plist-get (pichat-get-preset (intern choice)) :description))))
                   :require-match t :history (or history 'pichat-preset-history)
                   :default initial)))
-    (when (and tools (not (equal chosen initial))
+    (when (and tools (not (equal chosen effective))
                (not (yes-or-no-p "Discard Tools changes? ")))
       (user-error "Preset change cancelled"))
     chosen))
 
+(defvar pichat--launch-preset-current nil
+  "Effective launcher preset name while its infix reads a new choice.")
+
+(defvar pichat--launch-preset-reader-called nil
+  "Non-nil while the launcher preset reader runs.")
+
 (defun pichat--launch-read-preset (prompt initial history)
   "Read a named preset or default policy with descriptions.
-Use PROMPT, start from INITIAL and record choices in HISTORY.  If the
-choice changes, clear Tools customization and the model override."
-  (let* ((scope (pichat--launch-menu-context))
-         (chosen (pichat-read-configuration-preset
-                  prompt initial (plist-get scope :tool-selection) t history)))
-    (when (and scope (not (equal chosen initial)))
-      ;; A newly selected preset brings its own baseline and model policy.
-      (setf (plist-get scope :tool-selection) nil
-            (plist-get scope :tool-sources) nil
-            (plist-get scope :tool-target) nil
-            (plist-get scope :model) nil))
-    chosen))
+Use PROMPT, start from INITIAL and record choices in HISTORY.  Confirm
+discarding Tools against the live launcher preset, not INITIAL, which may
+only supply the minibuffer default or history prefill."
+  (setq pichat--launch-preset-reader-called t)
+  (let ((scope (pichat--launch-menu-context)))
+    (pichat-read-configuration-preset
+     prompt initial (plist-get scope :tool-selection) t history
+     (or pichat--launch-preset-current initial))))
 
 (defun pichat--launch-target-argument (arguments)
   "Return normalized target selected in Transient ARGUMENTS."
@@ -1619,9 +1651,22 @@ choice changes, clear Tools customization and the model override."
          ;; Nil follows the preset; a staged choice from `m' overrides it.
          (model (cond (prompt-p 'prompt)
                       ((plist-get context :model))))
+         (thinking-args
+          (cl-remove-if-not (lambda (arg)
+                              (and (stringp arg)
+                                   (string-prefix-p "--thinking=" arg)))
+                            arguments))
+         (_ (when (> (length thinking-args) 1)
+              (user-error "Duplicate PiChat thinking level")))
+         (thinking
+          (when-let* ((arg (car thinking-args)))
+            (let ((value (substring arg (length "--thinking="))))
+              (when (string-empty-p value)
+                (user-error "Invalid PiChat thinking level: %S" value))
+              (pichat-session-normalize-thinking-level value))))
          (independent-p (or (member "--new" arguments)
                             (eq (plist-get conversation :kind) 'saved)
-                            ephemeral-p prompt-p tools extensions
+                            ephemeral-p prompt-p tools extensions thinking
                             (memq model '(prompt)) (stringp model)
                             (not (eq preset 'default)))))
     (pichat-normalize-launch-profile
@@ -1635,6 +1680,7 @@ choice changes, clear Tools customization and the model override."
            :extensions extensions
            :conversation conversation
            :model model
+           :thinking thinking
            :display-function (or (plist-get context :display-function)
                                  #'pichat-chat-open)))))
 
@@ -1940,6 +1986,55 @@ policy (its model, or Pi's default) again."
         (pichat--launch-stage context args :model nil)
       (pichat--launch-select-model
        context args (pichat--launch-profile-from-arguments args context)))))
+
+(transient-define-suffix pichat-launch-preset ()
+  "Select this launch's preset without changing Pi's saved defaults.
+Changing the effective preset clears Tools customization, the model
+override and the staged thinking level.  Confirms before discarding
+Tools changes."
+  :class transient-option
+  :argument "--preset="
+  :choices 'pichat--launch-preset-choices
+  :reader #'pichat--launch-read-preset
+  (interactive)
+  (let* ((object (transient-suffix-object))
+         (original-value (oref object value))
+         (previous (pichat--launch-preset-name original-value))
+         (pichat--launch-preset-reader-called nil)
+         (value (let ((pichat--launch-preset-current
+                       (symbol-name previous)))
+                  (transient-infix-read object)))
+         (changed (not (eq previous (pichat--launch-preset-name value)))))
+    ;; The reader confirms its own choices; a toggle to default bypasses it
+    ;; and clears the stored option before returning.
+    (when (and changed
+               (not pichat--launch-preset-reader-called)
+               (plist-get (pichat--launch-menu-context) :tool-selection))
+      (transient-infix-set object original-value)
+      (unless (yes-or-no-p "Discard Tools changes? ")
+        (user-error "Preset change cancelled")))
+    (transient-infix-set object value)
+    (when changed
+      ;; The new preset brings its own baseline, model policy and
+      ;; thinking level instead of reusing choices tied to the old one.
+      (when-let* ((scope (pichat--launch-menu-context)))
+        (setf (plist-get scope :tool-selection) nil
+              (plist-get scope :tool-sources) nil
+              (plist-get scope :tool-target) nil
+              (plist-get scope :model) nil))
+      (when-let* ((thinking (transient-suffix-object 'pichat-launch-thinking)))
+        (transient-infix-set thinking nil))))
+  (transient--show))
+
+(transient-define-infix pichat-launch-thinking ()
+  "Set this launch's thinking level without changing Pi's saved default.
+Without a level, choose a supported Pi level for this launch only.  With
+a level, clear it so the launch follows Pi's configured or saved level
+again."
+  :class transient-option
+  :argument "--thinking="
+  :choices pichat-session-thinking-levels
+  :reader #'pichat-read-thinking-level)
 
 (defun pichat--launch-preset-tool-groups (groups names all sources)
   "Return the preset tool groups that save extension tool NAMES.
@@ -2564,9 +2659,9 @@ or a changed runtime ignores the result."
   [["Conversation"
     ("s" pichat-launch-conversation :description pichat--launch-conversation-description)]
    ["Configuration"
-    ("p" "Preset" "--preset=" :choices pichat--launch-preset-choices
-     :reader pichat--launch-read-preset)
+    ("p" "Preset" pichat-launch-preset)
     ("m" pichat-launch-model :description pichat--launch-model-description)
+    ("k" "Thinking" pichat-launch-thinking)
     ("x" pichat-launch-tools :description pichat--launch-tools-description)
     ("l" pichat-launch-extensions :description pichat--launch-extensions-description)]
    pichat--launch-switch-group]

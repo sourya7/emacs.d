@@ -367,14 +367,198 @@ Reopening the launcher records its (ARGS . SCOPE) in `staged'."
                                 (pichat--launch-profile-description profile)))))))
 
 (ert-deftest pichat-saved-presets-selecting-a-preset-restores-its-model ()
-  (let* ((scope (list :model "other/model" :tool-selection '(:builtins nil :mcp nil)))
-         (transient--prefix (transient--init-prefix
-                             'pichat-launch (list :draft (pichat--launcher-draft-create :context scope)))))
-    (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "review"))
-              ((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
-      (pichat--launch-read-preset "Preset: " "manual" nil))
+  (let ((scope (list :model "other/model"
+                     :tool-selection '(:builtins nil :mcp nil)))
+        (confirmed 0))
+    (pichat-test-with-launch-transient scope nil
+      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "review"))
+                ((symbol-function 'yes-or-no-p)
+                 (lambda (&rest _) (setq confirmed (1+ confirmed)) t)))
+        (pichat-test-launch-preset-command)))
+    (should (equal 1 confirmed))
     (should-not (plist-get scope :model))
     (should-not (plist-get scope :tool-selection))))
+
+(ert-deftest pichat-saved-presets-selecting-a-preset-clears-thinking-infix ()
+  ;; Reselecting the same preset keeps the staged level.
+  (let ((context (list :directory "/tmp/"))
+        (transient-prefer-reading-value t))
+    (pichat-test-with-launch-transient context
+        '("--preset=manual" "--thinking=high")
+      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "manual"))
+                ((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
+        (pichat-test-launch-preset-command))
+      (should (member "--thinking=high" (transient-get-value)))))
+  ;; Choosing a different preset clears the live infix and the draft model.
+  (let ((context (list :directory "/tmp/" :model "other/model"))
+        (transient-prefer-reading-value t))
+    (pichat-test-with-launch-transient context
+        '("--preset=manual" "--thinking=high")
+      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "review"))
+                ((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
+        (pichat-test-launch-preset-command))
+      (should (member "--preset=review" (transient-get-value)))
+      (should-not (cl-find-if (lambda (arg)
+                                (string-prefix-p "--thinking=" arg))
+                              (transient-get-value)))
+      (should-not (plist-get context :model))))
+  ;; A cancelled preset change keeps the staged level and Tools.
+  (let ((context (list :directory "/tmp/"
+                       :tool-selection '(:builtins nil :mcp nil)))
+        (transient-prefer-reading-value t))
+    (pichat-test-with-launch-transient context
+        '("--preset=manual" "--thinking=high")
+      (let ((thinking (cl-find 'pichat-launch-thinking transient--suffixes
+                               :key (lambda (obj) (oref obj command)))))
+        (cl-letf (((symbol-function 'completing-read)
+                   (lambda (&rest _) "review"))
+                  ((symbol-function 'yes-or-no-p) (lambda (&rest _) nil)))
+          (should-error (pichat-test-launch-preset-command)
+                        :type 'user-error))
+        (should (equal "high" (oref thinking value)))
+        (should (plist-get context :tool-selection))))))
+
+(ert-deftest pichat-launch-preset-toggle-to-default-clears-thinking ()
+  (let ((context (list :directory "/tmp/"
+                       :model "other/model"
+                       :tool-selection '(:builtins ("read"))
+                       :tool-sources '(("read" . "builtin"))
+                       :tool-target '("/tmp/" current inferred)))
+        (confirmed 0))
+    (pichat-test-with-launch-transient context
+        '("--preset=manual" "--thinking=high")
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (&rest _) (ert-fail "Toggle must not read a preset")))
+                ((symbol-function 'yes-or-no-p)
+                 (lambda (prompt)
+                   (should (equal "Discard Tools changes? " prompt))
+                   (setq confirmed (1+ confirmed))
+                   t)))
+        (pichat-test-launch-preset-command))
+      (should-not (cl-find-if (lambda (arg)
+                                (or (string-prefix-p "--preset=" arg)
+                                    (string-prefix-p "--thinking=" arg)))
+                              (transient-get-value))))
+    (should (equal 1 confirmed))
+    (dolist (key '(:model :tool-selection :tool-sources :tool-target))
+      (should-not (plist-get context key)))))
+
+(ert-deftest pichat-launch-preset-toggle-to-default-declined-keeps-state ()
+  (let* ((tools '(:builtins ("read") :mcp nil))
+         (context (list :directory "/tmp/"
+                        :model "other/model"
+                        :tool-selection (copy-tree tools)
+                        :tool-sources '(("read" . "builtin"))
+                        :tool-target '("/tmp/" current inferred)))
+         declined)
+    (pichat-test-with-launch-transient context
+        '("--preset=manual" "--thinking=high")
+      (let ((preset (cl-find 'pichat-launch-preset transient--suffixes
+                             :key (lambda (obj) (oref obj command))))
+            (thinking (cl-find 'pichat-launch-thinking transient--suffixes
+                               :key (lambda (obj) (oref obj command)))))
+        (cl-letf (((symbol-function 'completing-read)
+                   (lambda (&rest _) (ert-fail "Toggle must not read a preset")))
+                  ((symbol-function 'yes-or-no-p)
+                   (lambda (prompt)
+                     (should (equal "Discard Tools changes? " prompt))
+                     (setq declined t)
+                     nil)))
+          (should-error (pichat-test-launch-preset-command)
+                        :type 'user-error))
+        (should declined)
+        (should (equal "manual" (oref preset value)))
+        (should (equal "high" (oref thinking value)))
+        (should (member "--preset=manual" (transient-get-value)))
+        (should (member "--thinking=high" (transient-get-value)))))
+    (should (equal tools (plist-get context :tool-selection)))
+    (should (equal '(("read" . "builtin"))
+                   (plist-get context :tool-sources)))
+    (should (equal '("/tmp/" current inferred)
+                   (plist-get context :tool-target)))
+    (should (equal "other/model" (plist-get context :model)))))
+
+(ert-deftest pichat-launch-preset-history-prefill-clears-thinking ()
+  (let ((context (list :directory "/tmp/" :model "other/model"))
+        (transient-read-with-initial-input t)
+        (transient-history
+         (list (cons 'pichat-launch-preset (list "review")))))
+    (pichat-test-with-launch-transient context '("--thinking=high")
+      ;; The default policy is live; INITIAL is only the history entry.
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (&rest args)
+                   (should (equal "review" (nth 6 args)))
+                   (nth 6 args))))
+        (pichat-test-launch-preset-command))
+      (should (member "--preset=review" (transient-get-value)))
+      (should-not (cl-find-if (lambda (arg)
+                                (string-prefix-p "--thinking=" arg))
+                              (transient-get-value)))
+      (should-not (plist-get context :model)))))
+
+(ert-deftest pichat-launch-preset-history-prefill-declined-keeps-state ()
+  (let* ((tools '(:builtins ("read") :mcp nil))
+         (context (list :directory "/tmp/" :model "other/model"
+                        :tool-selection (copy-tree tools)
+                        :tool-sources '(("read" . "builtin"))
+                        :tool-target '("/tmp/" current inferred)))
+         (transient-read-with-initial-input t)
+         (transient-history
+          (list (cons 'pichat-launch-preset (list "review"))))
+         declined)
+    (pichat-test-with-launch-transient context '("--thinking=high")
+      (let ((preset (cl-find 'pichat-launch-preset transient--suffixes
+                             :key (lambda (obj) (oref obj command))))
+            (thinking (cl-find 'pichat-launch-thinking transient--suffixes
+                               :key (lambda (obj) (oref obj command)))))
+        ;; The default policy is live; accepting the history prefill still
+        ;; needs confirmation before discarding the staged Tools.
+        (cl-letf (((symbol-function 'completing-read)
+                   (lambda (&rest args)
+                     (should (equal "review" (nth 6 args)))
+                     (nth 6 args)))
+                  ((symbol-function 'yes-or-no-p)
+                   (lambda (&rest _)
+                     (setq declined t)
+                     nil)))
+          (should-error (pichat-test-launch-preset-command)
+                        :type 'user-error))
+        (should declined)
+        (should-not (oref preset value))
+        (should (equal "high" (oref thinking value)))))
+    (should (equal tools (plist-get context :tool-selection)))
+    (should (equal '(("read" . "builtin"))
+                   (plist-get context :tool-sources)))
+    (should (equal '("/tmp/" current inferred)
+                   (plist-get context :tool-target)))
+    (should (equal "other/model" (plist-get context :model)))))
+
+(ert-deftest pichat-saved-presets-save-excludes-thinking-and-keeps-launch-args ()
+  (pichat-test-with-custom-file file
+    (let* ((context (list :directory "/tmp/" :model "provider/model"))
+           (args '("--preset=manual" "--thinking=high"))
+           staged)
+      (cl-letf (((symbol-function 'pichat--launch-menu-context)
+                 (lambda () context))
+                ((symbol-function 'pichat--launch-suffix-context)
+                 (lambda (&rest _) context))
+                ((symbol-function 'transient-args) (lambda (&rest _) args))
+                ((symbol-function 'transient-setup)
+                 (lambda (_prefix _layout _edit &rest keys)
+                   (setq staged (plist-get keys :draft))))
+                ((symbol-function 'read-string) (lambda (&rest _) "web")))
+        (call-interactively #'pichat-launch-save-preset))
+      (let ((definition (cdr (assq 'web pichat-saved-presets)))
+            (next-args (pichat--launcher-draft-arguments staged))
+            (next-context (pichat--launcher-draft-context staged)))
+        (should-not (plist-member definition :thinking))
+        (should-not (plist-get next-context :thinking))
+        (should (member "--thinking=high" next-args))
+        (should (member "--preset=web" next-args))
+        (should (equal "high"
+                       (plist-get (pichat--launch-profile-from-arguments
+                                   next-args next-context)
+                                  :thinking)))))))
 
 (ert-deftest pichat-saved-presets-model-listing-ignores-stale-callbacks ()
   (let ((context (list :directory "/tmp/"))
@@ -657,12 +841,12 @@ Reopening the launcher records its (ARGS . SCOPE) in `staged'."
                                 :model "provider/model"))
                      pichat-saved-presets))
       ;; Selecting another preset discards the recorded sources with Tools.
-      (let* ((scope (list :tool-selection '(:builtins nil) :tool-sources '(("a" . "b"))))
-             (transient--prefix (transient--init-prefix
-                                 'pichat-launch (list :draft (pichat--launcher-draft-create :context scope)))))
-        (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "review"))
-                  ((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
-          (pichat--launch-read-preset "Preset: " "manual" nil))
+      (let ((scope (list :tool-selection '(:builtins nil)
+                         :tool-sources '(("a" . "b")))))
+        (pichat-test-with-launch-transient scope nil
+          (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "review"))
+                    ((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
+            (pichat-test-launch-preset-command)))
         (should-not (plist-get scope :tool-sources))))))
 
 (ert-deftest pichat-saved-presets-launcher-replacement-needs-confirmation ()

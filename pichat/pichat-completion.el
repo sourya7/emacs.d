@@ -29,6 +29,9 @@
 (defvar pichat-target-history nil
   "Minibuffer history of runtime target names.")
 
+(defvar pichat-thinking-history nil
+  "Minibuffer history of Pi thinking levels chosen in the launcher.")
+
 (defvar pichat-runtime-history nil
   "Minibuffer history of chats chosen as a runtime destination.")
 

@@ -63,6 +63,24 @@ STATE's callback."
     (string-trim-right
      (buffer-substring-no-properties (line-beginning-position) (line-end-position)))))
 
+(defmacro pichat-test-with-launch-transient (context arguments &rest body)
+  "Run BODY with the launcher transient initialized for CONTEXT and ARGUMENTS."
+  (declare (indent 2) (debug t))
+  `(let* ((transient--prefix
+           (transient--init-prefix
+            'pichat-launch
+            (list :draft (pichat--launcher-draft-create
+                          :context ,context :arguments ,arguments))))
+          (transient--layout (transient--init-suffixes 'pichat-launch))
+          (transient--suffixes (transient--flatten-suffixes transient--layout)))
+     ,@body))
+
+(defun pichat-test-launch-preset-command ()
+  "Invoke the launcher preset infix without displaying the menu."
+  (cl-letf (((symbol-function 'transient--show) #'ignore))
+    (let ((this-command 'pichat-launch-preset))
+      (call-interactively #'pichat-launch-preset))))
+
 (defvar pichat-test-include-integration nil
   "When non-nil, load and run real Pi integration tests.")
 

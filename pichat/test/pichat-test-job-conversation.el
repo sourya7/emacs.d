@@ -4,6 +4,30 @@
 (require 'pichat-test-job-support)
 (require 'pichat-jobs)
 
+(ert-deftest pichat-job-conversation-saved-session-load-does-not-inherit-source-thinking ()
+  (pichat-test-with-conversation-job
+    (let* ((pichat-pi-extra-args '("--thinking" "low"))
+           (file (expand-file-name "saved.jsonl" project-dir))
+           (source (pichat-prepare-session project-dir nil '(:thinking "high")))
+           loaded switched)
+      (with-temp-file file (insert "{}\n"))
+      (cl-letf (((symbol-function 'pichat-start-session)
+                 (lambda (cwd scope &optional options)
+                   (should-not (plist-member options :thinking))
+                   (setq loaded (pichat-prepare-session cwd scope options))))
+                ((symbol-function 'pichat-session-alive-p) (lambda (runtime) (eq runtime loaded)))
+                ((symbol-function 'pichat-rpc-switch-session)
+                 (lambda (runtime path _success _failure)
+                   (should (eq runtime loaded))
+                   (setq switched path))))
+        (should (eq (pichat-sessions-open-file-independently
+                     file :cwd project-dir :source-session source :quiet t)
+                    loaded)))
+      (should (equal switched file))
+      (should (equal "high" (pichat-session-startup-thinking source)))
+      (should-not (pichat-session-startup-thinking loaded))
+      (should (equal "low" (cadr (member "--thinking" (pichat-rpc-build-command loaded))))))))
+
 (ert-deftest pichat-job-conversation-schedule-sends-nothing-and-does-not-lock-chat ()
   (pichat-test-with-conversation-job
     (pichat-test-with-conversation-rpc

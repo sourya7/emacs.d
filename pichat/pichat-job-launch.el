@@ -150,13 +150,15 @@ a command without them would start without what the preset loads."
   "Return a job spec without starting or selecting a runtime.
 TITLE names the job, and INSTRUCTIONS are the prompt it sends.
 DIRECTORY is the host working directory.  PROFILE supplies the launch
-settings and must select a model, not an existing Pi session.
-Complete command wrappers are not supported."
+settings, including an optional startup thinking level.  It must select
+a model, not an existing Pi session.  Complete command wrappers are not
+supported."
   (when pichat-rpc-command
     (user-error "Jobs require structured Pi launch settings, not a complete wrapper"))
   (let* ((profile (pichat-normalize-launch-profile
                    (append '(:reuse new :persistence persistent) profile)))
-         (model (plist-get profile :model)))
+         (model (plist-get profile :model))
+         (thinking (plist-get profile :thinking)))
     (unless (stringp model)
       (user-error "Choose a concrete model before saving or running a job"))
     (when (plist-get profile :conversation)
@@ -166,6 +168,7 @@ Complete command wrappers are not supported."
                      directory nil
                      (list :preset (plist-get profile :preset)
                            :tools (plist-get profile :tools) :model model
+                           :thinking thinking
                            :target (unless (eq (plist-get profile :target) 'inferred)
                                      (plist-get profile :target)))))
            (transport (pichat-session-transport session))
@@ -180,13 +183,15 @@ Complete command wrappers are not supported."
        (pichat-job--validate-spec
         (list :title title :instructions instructions :directory directory
               :configuration
-              (list :version 1 :command (vconcat command) :model model
-                    :preset (pichat-job-launch--preset (pichat-session-preset-spec session))
-                    :tools (pichat-job-launch--tools (pichat-session-tool-selection session))
-                    :transport (pichat-job-launch--transport transport)
-                    :runtime-directory runtime-cwd
-                    :mappings (pichat-job-launch--pairs (pichat-path-context-mappings context))
-                    :strict (if (pichat-path-context-strict-p context) t :false))))))))
+              (append (list :version 1 :command (vconcat command) :model model)
+                      (when thinking (list :thinking thinking))
+                      (list
+                       :preset (pichat-job-launch--preset (pichat-session-preset-spec session))
+                       :tools (pichat-job-launch--tools (pichat-session-tool-selection session))
+                       :transport (pichat-job-launch--transport transport)
+                       :runtime-directory runtime-cwd
+                       :mappings (pichat-job-launch--pairs (pichat-path-context-mappings context))
+                       :strict (if (pichat-path-context-strict-p context) t :false)))))))))
 
 (defun pichat-job-launch-capture-global (title instructions root profile)
   "Capture TITLE, INSTRUCTIONS and local PROFILE for a global job.
@@ -222,7 +227,11 @@ preset or target definitions."
          (tools (pichat-job-launch--untools preset (plist-get config :tools)))
          (directory (plist-get spec :directory))
          (runtime-directory (plist-get config :runtime-directory))
-         (command (pichat-job-launch--strings (plist-get config :command))))
+         (command (pichat-job-launch--strings (plist-get config :command)))
+         (thinking (when (plist-member config :thinking)
+                     (or (pichat-session-normalize-thinking-level
+                          (plist-get config :thinking))
+                         (user-error "Missing captured job thinking level")))))
     (unless (and (eql (plist-get config :version) 1)
                  (pichat-job--text-p runtime-directory)
                  (file-name-absolute-p runtime-directory)
@@ -237,6 +246,8 @@ preset or target definitions."
                    (eq (pichat-transport-kind transport) 'local))
         (user-error "Project changed. Start the job again")))
     (pichat-job-launch--check-extensions preset command)
+    (when (and thinking (not (equal (last command 2) (list "--thinking" thinking))))
+      (user-error "Captured job command does not end with its thinking level"))
     (let* ((scope (pichat-scope-for-directory directory nil transport))
            (session (pichat-session-make
                      :cwd directory :emacs-cwd directory :runtime-cwd runtime-directory
@@ -246,6 +257,7 @@ preset or target definitions."
                                     (pichat-job-launch--unpairs (plist-get config :mappings))
                                     (eq (plist-get config :strict) t))
                      :persistence 'persistent :startup-model (plist-get config :model)
+                     :startup-thinking thinking
                      :preset-spec preset :tool-selection tools
                      :scope-key (nth 0 scope) :scope-label (nth 2 scope)
                      :owner-scope-key (nth 0 scope) :owner-scope-label (nth 2 scope))))

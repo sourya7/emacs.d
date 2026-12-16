@@ -703,6 +703,7 @@ shown in a window is kept; its runtime is forgotten when it is killed."
                  (equal expected actual)
                  (not (pichat-session-streaming-p session)))
       (error "Job startup did not confirm a fresh saved session and selected model"))
+    (pichat-session-report-thinking-level session data)
     (setf (pichat-job-execution-source execution)
           (list (pichat-session-id session) (pichat-session-session-file session)))
     (pichat-job-executor--call

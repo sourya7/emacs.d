@@ -4340,14 +4340,16 @@ This stages the time only; Schedule remains a separate explicit action."
   "Drop captured settings so changing execution re-resolves preset/target."
   (when (plist-get pichat-job--draft :spec)
     (let* ((config (plist-get (plist-get pichat-job--draft :spec) :configuration))
-           (target (plist-get (plist-get config :transport) :id)))
+           (target (plist-get (plist-get config :transport) :id))
+           (thinking (plist-get config :thinking)))
       (setf (plist-get pichat-job--draft :profile)
-            (list :preset (intern (plist-get (plist-get config :preset) :name))
-                  :target (if (equal target "local") 'local (intern target))
-                  :model (plist-get config :model)
-                  :tools (pichat-job-launch--untools
-                          (pichat-job-launch--unpreset (plist-get config :preset))
-                          (plist-get config :tools)))
+            (append (list :preset (intern (plist-get (plist-get config :preset) :name))
+                          :target (if (equal target "local") 'local (intern target))
+                          :model (plist-get config :model)
+                          :tools (pichat-job-launch--untools
+                                  (pichat-job-launch--unpreset (plist-get config :preset))
+                                  (plist-get config :tools)))
+                    (when thinking (list :thinking thinking)))
             (plist-get pichat-job--draft :spec) nil))))
 
 (defun pichat-job--pick-project ()

@@ -289,6 +289,7 @@ STORE names after-run jobs; without it the field shows the saved job ID."
           (cons "Instructions" (plist-get spec :instructions))
           (cons "Directory" (or (plist-get spec :directory) "Selected project"))
           (cons "Model" (plist-get config :model))
+          (cons "Thinking" (or (plist-get config :thinking) "No override"))
           (cons "Preset" (plist-get preset :name))
           (cons "Target" (plist-get (plist-get config :transport) :id))
           (cons "Runtime directory" (plist-get config :runtime-directory))
@@ -390,6 +391,7 @@ STORE names after-run jobs; without it the field shows the saved job ID."
                   (:directory (abbreviate-file-name (or (plist-get spec :directory)
                                                        (plist-get record :directory) "Selected project")))
                   (:model (or (plist-get config :model) (plist-get data :model)))
+                  (:thinking (or (plist-get (if spec config data) :thinking) "No override"))
                   (:preset (or (plist-get (plist-get config :preset) :name)
                                (plist-get data :preset)))
                   (:target (or (plist-get (plist-get config :transport) :id)
@@ -474,6 +476,7 @@ STORE names after-run jobs; without it the field shows the saved job ID."
     (:info (lambda () (pichat-job-definition-ui--field :directory)))]
    ["Execution"
     (:info (lambda () (pichat-job-definition-ui--field :model)))
+    (:info (lambda () (pichat-job-definition-ui--field :thinking)))
     (:info (lambda () (pichat-job-definition-ui--field :preset)))
     (:info (lambda () (pichat-job-definition-ui--field :target)))]]
   [["File"
@@ -514,8 +517,10 @@ This view never recaptures."
 (defun pichat-job-definition-ui--inspector-settings (data spec)
   "Insert cached DATA or resolved SPEC settings using the Jobs presentation."
   (if spec
-      (pichat-jobs--insert-settings spec)
-    (insert "Model: " (plist-get data :model) "\nPreset: " (plist-get data :preset) "\n"))
+      (pichat-jobs--insert-settings spec t)
+    (insert "Model: " (plist-get data :model)
+            "\nThinking: " (or (plist-get data :thinking) "No override")
+            "\nPreset: " (plist-get data :preset) "\n"))
   (when spec
     (let* ((config (plist-get spec :configuration)) (preset (plist-get config :preset))
            (runtime (plist-get config :runtime-directory))

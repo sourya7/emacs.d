@@ -1705,12 +1705,16 @@ reclaimed, would make the new work start nowhere."
               (if (seq-empty-p mcp) "" (format " · %d MCP tools" (length mcp)))
               (if (seq-empty-p emacs) "" (format " · %d Emacs-defined tools" (length emacs)))))))
 
-(defun pichat-jobs--insert-settings (spec)
-  "Insert compact captured SPEC settings."
+(defun pichat-jobs--insert-settings (spec &optional show-thinking)
+  "Insert compact captured SPEC settings.
+With SHOW-THINKING, include the thinking override or show its absence."
   (let* ((config (plist-get spec :configuration))
          (preset (plist-get config :preset)))
-    (insert (format "Model: %s\nPreset: %s · Tools: %s\n"
-                    (plist-get config :model) (plist-get preset :name)
+    (insert (format "Model: %s\n" (plist-get config :model)))
+    (when show-thinking
+      (insert "Thinking: " (or (plist-get config :thinking) "No override") "\n"))
+    (insert (format "Preset: %s · Tools: %s\n"
+                    (plist-get preset :name)
                     (if (eq (plist-get preset :inherited) t) "Pi defaults"
                       (pichat-jobs--tools-summary config))))))
 

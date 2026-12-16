@@ -1260,6 +1260,29 @@ tool result.  Return the run ID and its attempt token as a cons."
     (should-not (plist-member project :target))
     (should (equal (plist-get global :target) '(:name "local")))))
 
+(ert-deftest pichat-job-definition-thinking-is-optional-and-exact ()
+  (pichat-test-job-definition--require)
+  (let* ((legacy (pichat-test-job-definition--fixture "project-review.json"))
+         (parsed (pichat-job-definition-parse legacy))
+         (body (string-remove-prefix "{" legacy)))
+    (should-not (plist-member parsed :thinking))
+    (dolist (level '("off" "minimal" "low" "medium" "high" "xhigh" "max"))
+      (let ((with-thinking (pichat-job-definition-parse
+                            (concat "{\"thinking\":" (json-serialize level) "," body))))
+        (should (equal level (plist-get with-thinking :thinking)))
+        (cl-remf with-thinking :thinking)
+        (should (equal parsed with-thinking))))
+    (dolist (value '("null" "true" "false" "1" "[]" "[\"high\"]" "{}"
+                     "\"\"" "\" \"" "\"high \"" "\" high\"" "\"High\"" "\"default\"" "\"turbo\""
+                     "\"off\",\"thinking\":\"off\""))
+      (ert-info ((format "thinking: %s" value))
+        (should-error (pichat-job-definition-parse (concat "{\"thinking\":" value "," body))
+                      :type 'pichat-job-definition-error)))
+    (should-error
+     (pichat-job-definition-parse
+      (concat "{\"after_job\":{\"scope\":\"global\",\"id\":\"reviewer\",\"thinking\":\"high\"}," body))
+     :type 'pichat-job-definition-error)))
+
 (ert-deftest pichat-job-definition-rejects-invalid-or-ambiguous-json ()
   (pichat-test-job-definition--require)
   (dolist (text '("{}" "[]" "null" "{broken"

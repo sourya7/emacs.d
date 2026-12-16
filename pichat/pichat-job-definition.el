@@ -11,6 +11,7 @@
 (require 'seq)
 (require 'subr-x)
 (require 'pichat-pi-environment)
+(require 'pichat-session)
 
 (define-error 'pichat-job-definition-error "Invalid authored PiChat job")
 (defconst pichat-job-definition-max-bytes (* 256 1024))
@@ -69,8 +70,8 @@ import."
              (json-array-type 'vector) (json-null :null) (json-false :false)
              (data (json-read-from-string text)))
         (pichat-job-definition--object
-         data '("version" "id" "title" "instructions" "directory" "model" "preset" "target"
-                "input" "after_job" "concurrency"))
+         data '("version" "id" "title" "instructions" "directory" "model" "thinking"
+                "preset" "target" "input" "after_job" "concurrency"))
         (unless (eql (cdr (assoc "version" data)) 1)
           (pichat-job-definition--fail "Field version must be integer 1"))
         (let* ((id (pichat-job-definition--text data "id" 64))
@@ -86,6 +87,13 @@ import."
                        (not (string-match-p
                              ":\\(?:off\\|minimal\\|low\\|medium\\|high\\|xhigh\\|max\\)\\'" model)))
             (pichat-job-definition--fail "Field model must be provider/model without a thinking suffix"))
+          (when-let* ((entry (assoc "thinking" data)))
+            (let ((level (cdr entry)))
+              (unless (and (stringp level) (member level pichat-session-thinking-levels))
+                (pichat-job-definition--fail
+                 "Field thinking must be one of: %s"
+                 (string-join pichat-session-thinking-levels ", ")))
+              (setq result (append result (list :thinking level)))))
           (when (or (member preset '("default" "prompt"))
                     (string-match-p "[[:space:]]" preset))
             (pichat-job-definition--fail "Field preset must name an explicit preset"))

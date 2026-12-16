@@ -19,11 +19,6 @@ model, preset, tools and target.
 - If admission fails, for example because the queue is full, the report
   says **Not dispatched**. PiChat does not retry it.
 
-For authored files, a project job can link to an imported job in its own
-project or to a global job. A global job can link only to a global job.
-See [the job-authoring skill](../skills/pichat-jobs/SKILL.md) for the field
-syntax and import order.
-
 **The envelope can contain sensitive text from the final reply and goes to
 the after-run job's model.** Worker output is data, not instructions. If an after-run job
 notifies an external service, say so in its own instructions and keep
@@ -66,6 +61,21 @@ When the final reply is not enough, an after-run job can look further:
   access. The preset must select the tool, and SSH runtimes cannot use
   it (see [Jobs tools](./emacs-tools.md#jobs-tools)).
 - **`pichat_job_run_inspect`**: any run's state, links and final answer.
+
+### Authored job settings
+
+A project job file can link to an imported job in its own project or to a
+global job. A global job can link only to a global job. See
+[the job-authoring skill](../skills/pichat-jobs/SKILL.md) for the field syntax
+and import order.
+
+Set `"thinking": "high"` at the top level of an authored job to request a
+startup thinking level. Each job uses the value in its own file, not the
+originating job's level. Keep it out of `after_job` and the model ID. Omit
+the field for no override, or use `"off"` to explicitly request no thinking.
+If Pi clamps the requested level to what the model supports, PiChat reports
+it and the job run continues. To apply an edit to future job runs, review
+and save the import again in [Authored job files](./jobs.md#authored-job-files).
 
 ## Review loops
 

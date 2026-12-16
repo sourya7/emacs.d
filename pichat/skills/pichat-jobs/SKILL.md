@@ -35,6 +35,7 @@ Project example (directory omitted means the selected project root):
   "title": "Review dependencies",
   "instructions": "Inspect dependencies and report risks. Do not change files.",
   "model": "provider/model-id",
+  "thinking": "high",
   "preset": "review"
 }
 ```
@@ -45,6 +46,13 @@ project. In project files relative paths resolve against the project
 root, not `.pi/jobs/`. PiChat expands neither tilde nor environment
 variables. Omit `target` for local execution or name a configured SSH
 target. Do not embed executables, credentials, mappings or target definitions.
+
+Optional `thinking` sets the thinking level at runtime startup. Use one of
+`"off"`, `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`.
+Omit it for no override; `"off"` explicitly requests no thinking. Pi may
+clamp the level to what the model supports. Put it at the top level of each
+job's own file, not in `after_job` or the model ID. A linked job does not
+inherit the originating job's level.
 
 Optional `"input": "Plan and scope"` declares a nonblank, single-line run
 input prompt. The user supplies the input when running the job. Such a job
@@ -102,6 +110,8 @@ Then ask the user to follow
    inspector shows the full settings and instructions.
 3. Save the review only if it is correct. Emacs reports **Imported job** or
    **Already up to date**. Neither result starts a job run or enables timing.
+   After editing `thinking`, review and save again before future job runs use
+   the changed setting.
 
 If review reports a changed source or store, an unavailable name, an invalid
 file or duplicate IDs, fix the source or configuration and review again.

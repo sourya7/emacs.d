@@ -26,6 +26,7 @@ The launcher starts with nothing set; it does not remember earlier choices.
 | `t`   | Target          | local or an SSH target           |
 | `e`   | Ephemeral       | do not save the conversation     |
 | `m`   | Model           | model for this runtime only      |
+| `k`   | Thinking        | thinking level for this runtime  |
 | `p`   | Preset          | named tools and prompts          |
 | `x`   | Tools           | choose individual tools          |
 | `l`   | Extensions      | extra Pi extensions              |
@@ -34,14 +35,17 @@ The launcher starts with nothing set; it does not remember earlier choices.
 | `c`   | Save preset as… | save the choices as a preset     |
 | `RET` | Open / launch   | open a chat or start a runtime   |
 
-- Pressing `m` or `s` again clears the choice.
+- Pressing `m` or `s` again clears the choice. To clear `k`, see
+  [Thinking](#thinking).
 - With nothing set, `RET` reuses the preferred runtime, or returns to the
   chat you opened the launcher from if it matches the scope and target.
-- Choices compose: `g e m` starts an independent, ephemeral, global runtime
-  with the chosen model.
+- Choices compose: `g e m k` starts an independent, ephemeral, global runtime
+  with the chosen model and thinking level.
 - Choosing a preset (even `manual`), a model, tools, extensions, a saved
-  session, `n` or `e` makes the launch independent. Choose the `default`
-  preset again to reuse the preferred runtime.
+  session, a thinking level, `n` or `e` makes the launch independent. A
+  staged level, including `off`, is enough by itself. Changing the preset
+  clears staged Tools, model and thinking choices; choose the `default` preset
+  again to reuse the preferred runtime.
 - `p`, `x` and `l` are covered in [Presets and tools](./presets.md).
 
 ### Models
@@ -49,7 +53,8 @@ The launcher starts with nothing set; it does not remember earlier choices.
 `m` lists the models available at the target. You can also type an unlisted
 `provider/model-id` if its provider is listed; Pi then guesses its metadata
 from another model, so define it in `~/.pi/agent/models.json` when context
-size or cost matters.
+size or cost matters. Stage a thinking level with `k` instead of adding a
+Pi `:LEVEL` suffix to an unlisted model ID.
 
 The chosen model applies to this runtime only. Changing the model from the
 chat's mode line instead uses Pi's `set_model`, which also makes it Pi's
@@ -57,6 +62,32 @@ default for future processes.
 
 `M-x pichat-select-default-model` sets `pichat-default-model`, passed as
 `--model` to new runtimes; `C-u` clears it.
+
+### Thinking
+
+`k` stages a Pi thinking level for a new runtime: `off`, `minimal`, `low`,
+`medium`, `high`, `xhigh` or `max`. It works with or without a staged model.
+Pi may clamp the level to what the model supports, for example to `off` on a
+non-reasoning model. PiChat compares the reported level once after startup:
+if it differs from the staged level, one message names both and the runtime
+stays running. An absent or malformed reported level is shown as `unknown`.
+
+Press `k` again to clear a staged level when `transient-prefer-reading-value`
+is disabled. When it is enabled, `k` reopens the minibuffer prompt: delete
+its input and press `RET` on the empty prompt to clear the level. Clearing
+Thinking removes only its own reason for an independent launch. Other
+choices that require an independent runtime still do so.
+
+Changing the level in chat with `C-c C-t` or `pichat-chat-set-thinking-level`
+changes the current Pi session's level, not the runtime's startup request.
+Pi reapplies that request each time you switch to a saved session, start a
+new Pi session or fork in the same runtime. This can replace a live change
+or a saved session's recorded level, and the resulting level is still
+subject to model clamping. The startup request does not change Pi's saved
+default level.
+
+A saved preset does not include the thinking level. `c` (**Save preset as…**)
+leaves it out and keeps the staged level for this launch.
 
 ### Loading a saved session
 
@@ -107,9 +138,9 @@ ephemeral, owned by a job, not synchronized, or started through a complete
 
 When `pichat-rpc-command` is a complete command, such as a `docker run`,
 PiChat cannot safely add arguments to it. Ephemeral launches, run-local
-models, added extensions and presets that change tools or prompts are then
-refused. Use the `standard` preset and leave `pichat-append-system-prompt`
-nil, or put the flags in the command.
+models, run-local thinking levels, added extensions and presets that change
+tools or prompts are then refused. Use the `standard` preset and leave
+`pichat-append-system-prompt` nil, or put the flags in the command.
 
 ## The runtime manager
 

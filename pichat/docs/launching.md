@@ -128,6 +128,11 @@ to the launcher. Switching keeps both drafts separate.
   In recovery, press `r` to retry the requested settings, `o` to restore the
   previous settings or `l` to leave the runtime stopped.
 - A runtime that has not saved any conversation yet gets a fresh Pi session.
+- If you launched with a thinking override, restart and recovery use the
+  live level Pi reported before the restart, not the original request. A
+  successful restart keeps that level as the startup override. If Pi cannot
+  report a valid level, PiChat leaves the original process running. Runtimes
+  launched without an override do not gain one.
 
 Restart is refused, with the reason under Action, when the runtime is busy,
 ephemeral, owned by a job, not synchronized, or started through a complete

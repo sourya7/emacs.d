@@ -517,7 +517,8 @@ late callbacks.  Never start a replacement while the old process is live."
   "Resolve replacement argv without changing SESSION's committed configuration.
 CONFIGURATION contains a resolved preset, Tools, added extensions and model.
 Fall back to the active model from STATE when CONFIGURATION lacks one.
-CURRENT-P checks ownership while waiting for MCP discovery."
+For a runtime with a startup thinking override, require and use the live
+level from STATE instead.  CURRENT-P checks ownership during MCP discovery."
   (let* ((preset (plist-get configuration :preset-spec))
          (tools (plist-get configuration :tool-selection))
          (model (or (pichat-reconfigure-effective-model configuration)
@@ -532,6 +533,11 @@ CURRENT-P checks ownership while waiting for MCP discovery."
             (pichat-tool-selection-check-expanded
              (pichat-tool-selection-resolve preset tools) (plist-get preset :name))
             (pichat-session-startup-model snapshot) model
+            (pichat-session-startup-thinking snapshot)
+            (when (pichat-session-startup-thinking session)
+              (or (pichat-session-normalize-thinking-level
+                   (plist-get state :thinkingLevel))
+                  (user-error "Pi did not report a live thinking level")))
             (pichat-session-extensions snapshot)
             (pichat-rpc-validate-extensions (plist-get configuration :extensions)))
       (let ((argv (pichat-rpc-build-command snapshot)))
@@ -934,6 +940,7 @@ STATE is the replacement's `get_state' response after settings are restored."
             (old-name (pichat-session-preset-name session))
             (old-tools (pichat-session-tool-selection session))
             (old-model (pichat-session-startup-model session))
+            (old-thinking (pichat-session-startup-thinking session))
             (old-extensions (pichat-session-extensions session))
             (committed nil))
        ;; Provisional until the chat projection commits.  Roll back on any
@@ -946,6 +953,8 @@ STATE is the replacement's `get_state' response after settings are restored."
               (pichat-presets-copy (plist-get requested :tool-selection)))
              (setf (pichat-session-startup-model session)
                    (pichat-reconfigure--model-reference (plist-get state :model))
+                   (pichat-session-startup-thinking session)
+                   (and old-thinking (copy-sequence (plist-get state :thinkingLevel)))
                    (pichat-session-extensions session)
                    (pichat-presets-copy (plist-get requested :extensions)))
              (with-current-buffer buffer
@@ -958,6 +967,7 @@ STATE is the replacement's `get_state' response after settings are restored."
                  (pichat-session-preset-name session) old-name
                  (pichat-session-tool-selection session) old-tools
                  (pichat-session-startup-model session) old-model
+                 (pichat-session-startup-thinking session) old-thinking
                  (pichat-session-extensions session) old-extensions)))
        (pichat-reconfigure--finish operation t nil)))))
 

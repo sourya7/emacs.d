@@ -9,12 +9,14 @@
 (require 'pichat-test-support)
 (require 'pichat-test-reconfigure-ssh-support)
 
-(ert-deftest pichat-reconfigure-preset-label-commits-and-rolls-back-with-configuration ()
+(ert-deftest pichat-reconfigure-commits-and-rolls-back-preset-and-thinking ()
   (dolist (empty '(nil t))
-    (dolist (fail '(nil t))
+    (dolist (failure '(nil error quit))
       (with-temp-buffer
-        (let* ((session (pichat-session-make
-                         :preset-name 'manual :preset-spec '(:name manual)))
+        (let* ((old-thinking (copy-sequence "high"))
+               (session (pichat-session-make
+                         :preset-name 'manual :preset-spec '(:name manual)
+                         :startup-thinking old-thinking))
                (operation (list :session session :chat (current-buffer)
                                 :empty-unwritten empty
                                 :previous '(:preset-spec (:name manual))
@@ -24,7 +26,8 @@
                          (let ((pichat-chat-session session))
                            (should (string-match-p "P:coding"
                                                    (pichat-chat--mode-line-status))))
-                         (when fail (error "Injected commit failure"))))
+                         (should (equal "low" (pichat-session-startup-thinking session)))
+                         (when failure (signal failure '("Injected commit failure")))))
                finished)
           (cl-letf (((symbol-function 'pichat-reconfigure--verify-idle-state) #'ignore)
                     ((symbol-function 'pichat-reconfigure-settings-mismatches) #'ignore)
@@ -37,12 +40,18 @@
                     ((symbol-function 'pichat-chat-commit-staged-empty-restart) commit)
                     ((symbol-function 'pichat-reconfigure--finish)
                      (lambda (&rest _) (setq finished t))))
-            (if fail
-                (should-error (pichat-reconfigure--synchronize operation nil))
-              (pichat-reconfigure--synchronize operation nil))
-            (should (eq finished (not fail)))
+            (let ((signalled
+                   (pichat-test-ssh-restart--signal-of
+                    (lambda ()
+                      (pichat-reconfigure--synchronize
+                       operation '(:thinkingLevel "low"))))))
+              (should (eq failure (car signalled))))
+            (should (eq finished (not failure)))
+            (if failure
+                (should (eq old-thinking (pichat-session-startup-thinking session)))
+              (should (equal "low" (pichat-session-startup-thinking session))))
             (should (eq (pichat-session-preset-name session)
-                        (if fail 'manual 'coding)))
+                        (if failure 'manual 'coding)))
             (should (eq (plist-get (pichat-session-preset-spec session) :name)
                         (pichat-session-preset-name session)))))))))
 
@@ -256,6 +265,65 @@
             (should (eq proc (pichat-session-process session)))
             (should (process-live-p proc)))
         (when (buffer-live-p buffer) (kill-buffer buffer))))))
+
+(ert-deftest pichat-reconfigure-thinking-uses-preflight-level-in-restart-and-recovery ()
+  (dolist (choice '(nil retry restore))
+    (pichat-test-ssh-restart--run
+     (lambda (fixture)
+       (let* ((session (plist-get fixture :session))
+              (old-thinking (and choice (copy-sequence "high")))
+              (start (symbol-function 'pichat-rpc-start))
+              commands)
+         (setf (pichat-session-startup-thinking session) old-thinking)
+         (plist-put (plist-get fixture :state) :thinkingLevel "low")
+         (when choice (plist-put fixture :rpc-error "switch_session"))
+         (cl-letf (((symbol-function 'pichat-rpc-start)
+                    (lambda (runtime command &rest options)
+                      (should (eq old-thinking (pichat-session-startup-thinking runtime)))
+                      (push command commands)
+                      (apply start runtime command options))))
+           (pichat-test-ssh-restart--begin fixture)
+           (pichat-test-wait-until
+            (lambda () (= 1 (length (plist-get fixture :results))))
+            5 "restart completion")
+           (when choice
+             (should-not (caar (plist-get fixture :results)))
+             (should (eq old-thinking (pichat-session-startup-thinking session)))
+             (plist-put fixture :rpc-error nil)
+             (pichat-test-ssh-restart--recover fixture choice)
+             (pichat-test-wait-until
+              (lambda () (= 2 (length (plist-get fixture :results))))
+              5 "recovery completion")))
+         (should (equal '(t nil) (car (last (plist-get fixture :results)))))
+         (should (= (if choice 2 1) (length commands)))
+         (dolist (command commands)
+           (if choice
+               (should (equal '("--thinking" "low") (last command 2)))
+             (should-not (member "--thinking" command))))
+         (should (equal (and choice "low")
+                        (pichat-session-startup-thinking session)))))
+     nil t)))
+
+(ert-deftest pichat-reconfigure-invalid-live-thinking-keeps-original-process ()
+  (pichat-test-ssh-restart--run
+   (lambda (fixture)
+     (let ((session (plist-get fixture :session))
+           (original (plist-get fixture :original)))
+       (setf (pichat-session-startup-thinking session) "high")
+       (dolist (level '(nil "" "unsupported" low))
+         (plist-put (plist-get fixture :state) :thinkingLevel level)
+         (plist-put fixture :results nil)
+         (pichat-test-ssh-restart--begin fixture)
+         (let ((results (plist-get fixture :results)))
+           (should (= 1 (length results)))
+           (should-not (caar results))
+           (should (string-match-p "settings\\|thinking level" (cadar results))))
+         (should (process-live-p original))
+         (should (eq original (pichat-session-process session)))
+         (should (equal "high" (pichat-session-startup-thinking session)))
+         (should-not (plist-get fixture :starts))
+         (should-not (pichat-session-restart-operation session)))))
+   nil t))
 
 (ert-deftest pichat-reconfigure-local-interrupted-pre-stop-keeps-original-runtime ()
   "An error or quit after staging but before any stop request keeps local Pi.

@@ -335,17 +335,25 @@ to two fresh buffers; the origin is shown in the selected window."
                          (push (apply #'format format args) messages))))
               (pichat--open-launch-profile
                (list :scope 'current :reuse 'new :model "test/chosen"
+                     :thinking "high"
                      :display-function (lambda (target) (setq displayed target)))
                "/tmp/project/")
               (pichat-test-delayed--move-away)
               (funcall readiness
-                       '(:success t :data (:model (:provider "test" :id "chosen")))
+                       '(:success t :data
+                                (:model (:provider "test" :id "chosen")
+                                        :thinkingLevel "off"))
                        session)
               (should-not displayed)
               (should (eq session ensured))
               (should (eq session pichat-current-session))
               (should (eq pichat-test-delayed--other
                           (window-buffer (selected-window))))
+              (should (= 2 (length messages)))
+              (should (equal (list "Requested high thinking. Pi reports off")
+                             (cl-remove-if-not
+                              (lambda (text) (string-prefix-p "Requested " text))
+                              messages)))
               (should (string-match-p "PiChat runtime is ready in buffer"
                                       (car messages))))
           (kill-buffer chat))))))

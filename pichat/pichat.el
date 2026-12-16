@@ -841,7 +841,8 @@ names it."
               (if (eq reuse 'preferred)
                   (pichat--preferred-session-for-exact-scope scope launch-options)
                 (pichat-start-session (nth 1 scope) scope launch-options))))
-        (if (stringp model)
+        (if (or (stringp model)
+                (stringp (plist-get launch-options :thinking)))
             (progn
               ;; A selected runtime becomes current only after Pi confirms
               ;; startup; failure therefore preserves the caller's context.
@@ -1300,7 +1301,7 @@ in `pichat-launch' when the selection must apply only to a new runtime."
              (pichat-session-runtime-id session))
             session)
     (pichat--discard-selected-model-session session)
-    (message "PiChat selected-model launch failed during %s: %s"
+    (message "PiChat launch failed during %s: %s"
              stage
              (truncate-string-to-width
               (format "%s" (or (plist-get response :error) "unknown error"))
@@ -1371,8 +1372,10 @@ in `pichat-launch' when the selection must apply only to a new runtime."
       (format "%s/%s" provider id))))
 
 (defun pichat--confirm-selected-model-launch (session display-function)
-  "Confirm SESSION's startup model before calling DISPLAY-FUNCTION.
-See `pichat--deliver-session' for when it is not displayed."
+  "Confirm SESSION's startup model or thinking level before DISPLAY-FUNCTION.
+See `pichat--deliver-session' for when it is not displayed.  A requested
+thinking level that differs from Pi's state is reported without stopping the
+launch."
   (pichat--selected-model-launch-call
    session "startup readiness"
    (lambda ()
@@ -1382,21 +1385,23 @@ See `pichat--deliver-session' for when it is not displayed."
         (lambda (response ready-session)
           (when (and (eq ready-session session)
                      (pichat--selected-model-session-current-p session))
-            (let ((expected (pichat-session-startup-model session))
-                  (actual (pichat--state-model-reference response)))
-              (if (equal expected actual)
-                  (pichat--selected-model-launch-call
-                   session "display"
-                   (lambda ()
-                     (setq pichat-current-session session)
-                     (force-mode-line-update)
-                     (let ((pichat-view-request request))
-                       (pichat--deliver-session session display-function))))
-                (pichat--selected-model-launch-error
-                 session "startup model verification"
-                 (list :error
-                       (format "expected %s, got %s"
-                               expected (or actual "unknown"))))))))
+            (let* ((data (plist-get response :data))
+                   (expected (pichat-session-startup-model session))
+                   (actual (pichat--state-model-reference response)))
+              (if (and expected (not (equal expected actual)))
+                  (pichat--selected-model-launch-error
+                   session "startup model verification"
+                   (list :error
+                         (format "expected %s, got %s"
+                                 expected (or actual "unknown"))))
+                (pichat-session-report-thinking-level session data)
+                (pichat--selected-model-launch-call
+                 session "display"
+                 (lambda ()
+                   (setq pichat-current-session session)
+                   (force-mode-line-update)
+                   (let ((pichat-view-request request))
+                     (pichat--deliver-session session display-function))))))))
         (lambda (response ready-session)
           (when (eq ready-session session)
             (pichat--selected-model-launch-error

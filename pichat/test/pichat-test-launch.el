@@ -927,6 +927,202 @@
                  session)
         (should-not displayed)))))
 
+(defun pichat-test-launch--state-data (model level)
+  "Return Pi state data for MODEL reference and LEVEL."
+  (let ((parts (split-string model "/")))
+    (append (list :model (list :provider (car parts) :id (cadr parts)))
+            (when level (list :thinkingLevel level)))))
+
+(ert-deftest pichat-selected-launch-reports-thinking-and-verifies-model ()
+  (dolist (case '((matching "high" "high" "test/chosen" "test/chosen" nil)
+                  (clamped "high" "off" "test/chosen" "test/chosen"
+                           "Requested high thinking. Pi reports off")
+                  (missing "high" nil "test/chosen" "test/chosen"
+                           "Requested high thinking. Pi reports unknown")
+                  (invalid "high" "loud" "test/chosen" "test/chosen"
+                           "Requested high thinking. Pi reports unknown")
+                  (thinking-only "high" "off" nil "test/arbitrary"
+                                "Requested high thinking. Pi reports off")
+                  (thinking-only-matching "high" "high" nil "test/arbitrary" nil)))
+    (pcase-let ((`(,name ,requested ,actual-level ,model ,actual-model ,warning)
+                 case))
+      (ert-info ((format "Case: %s" name))
+        (pichat-test-with-clean-state
+          (let ((previous (pichat-session-make :cwd "/tmp/previous/"))
+                (preferred (pichat-session-make :cwd "/tmp/global/"))
+                (pichat-global-directory "/tmp/global/")
+                (pichat-default-model "unchanged/default")
+                (pichat-rpc-command nil)
+                messages displayed stopped session readiness)
+            (setq pichat-current-session previous)
+            (setf (pichat-session-owner-scope-key preferred) "global|local")
+            (puthash "global|local" preferred pichat--sessions-by-scope)
+            (cl-letf (((symbol-function 'pichat-project-root)
+                       (lambda (&optional _directory) "/tmp/project/"))
+                      ((symbol-function 'pichat-rpc-start) #'identity)
+                      ((symbol-function 'pichat-session-alive-p)
+                       (lambda (_session) t))
+                      ((symbol-function 'pichat-rpc-stop)
+                       (lambda (target) (setq stopped target)))
+                      ((symbol-function 'pichat-rpc-set-model)
+                       (lambda (&rest _args)
+                         (ert-fail "launch used set_model")))
+                      ((symbol-function 'pichat-rpc-get-state)
+                       (lambda (target success &optional _failure)
+                         (setq session target readiness success)))
+                      ((symbol-function 'message)
+                       (lambda (format &rest args)
+                         (push (apply #'format format args) messages))))
+              (pichat--open-launch-profile
+               (append
+                (list :scope 'global :reuse 'new :persistence 'persistent
+                      :thinking requested
+                      :display-function
+                      (lambda (target) (push target displayed)))
+                (when model (list :model model)))
+               "/tmp/project/")
+              (should (eq previous pichat-current-session))
+              (should session)
+              (should-not displayed)
+              (should-not stopped)
+              (funcall readiness
+                       (list :success t :data
+                             (pichat-test-launch--state-data actual-model
+                                                            actual-level))
+                       session)
+              (should (equal (delq nil
+                                   (list (and warning warning)))
+                             (cl-remove-if-not
+                              (lambda (text) (string-prefix-p "Requested " text))
+                              messages)))
+              (should (equal (list session) displayed))
+              (should (eq session pichat-current-session))
+              (should-not stopped)
+              (should (eq session (pichat-session-by-runtime-id
+                                   (pichat-session-runtime-id session))))
+              (should (eq preferred (gethash "global|local"
+                                             pichat--sessions-by-scope)))
+              (should (pichat-session-default-p preferred))
+              (should (equal "unchanged/default" pichat-default-model)))))))))
+
+(ert-deftest pichat-selected-launch-wrong-model-cleans-up-without-thinking-warning ()
+  (pichat-test-with-clean-state
+    (let ((previous (pichat-session-make :cwd "/tmp/previous/"))
+          (preferred (pichat-session-make :cwd "/tmp/global/"))
+          (pichat-global-directory "/tmp/global/")
+          (pichat-rpc-command nil)
+          messages displayed stopped session readiness)
+      (setq pichat-current-session previous)
+      (setf (pichat-session-owner-scope-key preferred) "global|local")
+      (puthash "global|local" preferred pichat--sessions-by-scope)
+      (cl-letf (((symbol-function 'pichat-project-root)
+                 (lambda (&optional _directory) "/tmp/project/"))
+                ((symbol-function 'pichat-rpc-start) #'identity)
+                ((symbol-function 'pichat-session-alive-p) (lambda (_session) t))
+                ((symbol-function 'pichat-rpc-stop)
+                 (lambda (target) (setq stopped target)))
+                ((symbol-function 'pichat-rpc-get-state)
+                 (lambda (target success &optional _failure)
+                   (setq session target readiness success)))
+                ((symbol-function 'message)
+                 (lambda (format &rest args)
+                   (push (apply #'format format args) messages))))
+        (pichat--open-launch-profile
+         (list :scope 'global :reuse 'new :persistence 'persistent
+               :model "test/chosen" :thinking "high"
+               :display-function (lambda (target) (push target displayed)))
+         "/tmp/project/")
+        (should (eq previous pichat-current-session))
+        (funcall readiness
+                 (list :success t :data
+                       (pichat-test-launch--state-data "test/other" "off"))
+                 session)
+        (should-not (cl-find-if (lambda (text) (string-prefix-p "Requested " text))
+                                messages))
+        (should (member
+                 "PiChat launch failed during startup model verification: expected test/chosen, got test/other"
+                 messages))
+        (should-not displayed)
+        (should (eq stopped session))
+        (should-not (pichat-session-by-runtime-id
+                     (pichat-session-runtime-id session)))
+        (should (eq previous pichat-current-session))
+        (should (eq preferred (gethash "global|local" pichat--sessions-by-scope)))))))
+
+(ert-deftest pichat-thinking-launch-rpc-failure-cleans-runtime ()
+  (pichat-test-with-clean-state
+    (let ((previous (pichat-session-make :cwd "/tmp/previous/"))
+          (preferred (pichat-session-make :cwd "/tmp/global/"))
+          (pichat-global-directory "/tmp/global/")
+          (pichat-rpc-command nil)
+          messages displayed stopped session readiness failure)
+      (setq pichat-current-session previous)
+      (setf (pichat-session-owner-scope-key preferred) "global|local")
+      (puthash "global|local" preferred pichat--sessions-by-scope)
+      (cl-letf (((symbol-function 'pichat-project-root)
+                 (lambda (&optional _directory) "/tmp/project/"))
+                ((symbol-function 'pichat-rpc-start) #'identity)
+                ((symbol-function 'pichat-session-alive-p) (lambda (_session) t))
+                ((symbol-function 'pichat-rpc-stop)
+                 (lambda (target) (setq stopped target)))
+                ((symbol-function 'pichat-rpc-get-state)
+                 (lambda (target success &optional error)
+                   (setq session target readiness success failure error)))
+                ((symbol-function 'message)
+                 (lambda (format &rest args)
+                   (push (apply #'format format args) messages))))
+        (pichat--open-launch-profile
+         (list :scope 'global :reuse 'new :persistence 'persistent
+               :thinking "high"
+               :display-function (lambda (target) (push target displayed)))
+         "/tmp/project/")
+        (funcall failure '(:success nil :error "state failed") session)
+        (should-not (cl-find-if (lambda (text) (string-prefix-p "Requested " text))
+                                messages))
+        (should (member
+                 "PiChat launch failed during startup readiness: state failed"
+                 messages))
+        (should-not displayed)
+        (should (eq stopped session))
+        (should-not (pichat-session-by-runtime-id
+                     (pichat-session-runtime-id session)))
+        (should (eq previous pichat-current-session))
+        (should (eq preferred (gethash "global|local" pichat--sessions-by-scope)))))))
+
+(ert-deftest pichat-thinking-launch-stale-callback-does-not-report-or-display ()
+  (pichat-test-with-clean-state
+    (let ((previous (pichat-session-make :cwd "/tmp/previous/"))
+          (pichat-global-directory "/tmp/global/")
+          (pichat-rpc-command nil)
+          messages displayed stopped session readiness)
+      (setq pichat-current-session previous)
+      (cl-letf (((symbol-function 'pichat-project-root)
+                 (lambda (&optional _directory) "/tmp/project/"))
+                ((symbol-function 'pichat-rpc-start) #'identity)
+                ((symbol-function 'pichat-session-alive-p) (lambda (_session) t))
+                ((symbol-function 'pichat-rpc-stop)
+                 (lambda (target) (setq stopped target)))
+                ((symbol-function 'pichat-rpc-get-state)
+                 (lambda (target success &optional _failure)
+                   (setq session target readiness success)))
+                ((symbol-function 'message)
+                 (lambda (format &rest args)
+                   (push (apply #'format format args) messages))))
+        (pichat--open-launch-profile
+         (list :scope 'global :reuse 'new :persistence 'persistent
+               :thinking "high"
+               :display-function (lambda (target) (push target displayed)))
+         "/tmp/project/")
+        (pichat-forget-session session)
+        (funcall readiness
+                 (list :success t :data
+                       (pichat-test-launch--state-data "test/other" "off"))
+                 session)
+        (should-not messages)
+        (should-not displayed)
+        (should-not stopped)
+        (should (eq previous pichat-current-session))))))
+
 (ert-deftest pichat-prompted-profile-defers-all-runtime-creation ()
   (pichat-test-with-clean-state
     (let (selected started)
@@ -1486,6 +1682,185 @@ checks a saved session's target against its resolved owner scope."
         (should (= 0 (hash-table-count pichat--source-reservations)))
         (pichat--open-launch-profile profile dir)
         (should (= starts 2))))))
+
+(ert-deftest pichat-selected-conversation-reports-thinking-and-releases-reservation ()
+  (dolist (case '((matching "high" "test/chosen" "test/chosen" nil)
+                  (clamped "off" "test/chosen" "test/chosen"
+                           "Requested high thinking. Pi reports off")
+                  (missing nil "test/chosen" "test/chosen"
+                           "Requested high thinking. Pi reports unknown")
+                  (thinking-only "off" nil "test/arbitrary"
+                                "Requested high thinking. Pi reports off")))
+    (pcase-let ((`(,name ,actual-level ,model ,actual-model ,warning) case))
+      (ert-info ((format "Case: %s" name))
+        (pichat-test-with-clean-state
+          (pichat-test-with-temp-dir dir
+            (let* ((file (expand-file-name "saved.jsonl" dir))
+                   (selection (pichat-sessions-selection
+                               file dir pichat-transport-local
+                               (list :session-id "saved" :title "Saved")))
+                   (scope (list "global|local|selected-thinking" dir "test"))
+                   (pichat--source-reservations (make-hash-table :test #'equal))
+                   (previous (pichat-session-make :cwd "/tmp/previous/"))
+                   (preferred (pichat-session-make :cwd "/tmp/preferred/"))
+                   (pichat-default-model "unchanged/default")
+                   messages displayed stopped created opened)
+              (write-region "{}\n" nil file nil 'silent)
+              (setq pichat-current-session previous)
+              (puthash "preferred|local" preferred pichat--sessions-by-scope)
+              (cl-letf (((symbol-function 'pichat-saved-session-file-writer)
+                         (lambda (_key) nil))
+                        ((symbol-function 'pichat-start-session)
+                         (lambda (cwd owner-scope launch-options)
+                           (setq created
+                                 (pichat-session-make
+                                  :cwd cwd
+                                  :owner-scope-key (nth 0 owner-scope)
+                                  :startup-model (plist-get launch-options :model)
+                                  :startup-thinking (plist-get launch-options :thinking)))
+                           (pichat-register-session created owner-scope)
+                           created))
+                        ((symbol-function 'pichat-session-alive-p)
+                         (lambda (_session) t))
+                        ((symbol-function 'pichat-stop-session)
+                         (lambda (target) (setq stopped target)))
+                        ((symbol-function 'pichat-rpc-switch-session)
+                         (lambda (session _file callback &optional _error)
+                           (funcall callback '(:success t :data nil) session)))
+                        ((symbol-function 'pichat-rpc-get-state)
+                         (lambda (session callback &optional _error)
+                           (let ((data (append
+                                        (list :sessionId "saved"
+                                              :sessionFile file)
+                                        (pichat-test-launch--state-data
+                                         actual-model actual-level))))
+                             (pichat-session-apply-rpc-state session data)
+                             (funcall callback (list :success t :data data)
+                                      session))))
+                        ((symbol-function 'pichat-rpc-get-entries)
+                         (lambda (session _cursor callback &optional _error)
+                           (funcall callback nil session)))
+                        ((symbol-function 'pichat-chat-ensure) #'ignore)
+                        ((symbol-function 'pichat-chat-apply-selected-source-sync)
+                         #'ignore)
+                        ((symbol-function 'message)
+                         (lambda (format &rest args)
+                           (push (apply #'format format args) messages))))
+                (setq opened
+                      (pichat--open-launch-profile
+                       (append
+                        (list :scope scope :target 'local :reuse 'new
+                              :persistence 'persistent
+                              :thinking "high"
+                              :conversation (list :kind 'saved
+                                                  :selection selection)
+                              :display-function
+                              (lambda (target) (push target displayed)))
+                        (when model (list :model model)))
+                       dir))
+                (should (eq opened created))
+                (should (equal (delq nil (list (and warning warning)))
+                               (cl-remove-if-not
+                                (lambda (text)
+                                  (string-prefix-p "Requested " text))
+                                messages)))
+                (should (equal (list created) displayed))
+                (should (eq created pichat-current-session))
+                (should-not stopped)
+                (should (eq created (pichat-session-by-runtime-id
+                                     (pichat-session-runtime-id created))))
+                (should (= 0 (hash-table-count pichat--source-reservations)))
+                (should (eq preferred
+                            (gethash "preferred|local"
+                                     pichat--sessions-by-scope)))
+                (should (equal "unchanged/default" pichat-default-model))))))))))
+
+(ert-deftest pichat-selected-conversation-failures-release-reservation-and-cleanup ()
+  (dolist (mode '(wrong-model state-error))
+    (ert-info ((format "Mode: %s" mode))
+      (pichat-test-with-clean-state
+        (pichat-test-with-temp-dir dir
+          (let* ((file (expand-file-name "saved.jsonl" dir))
+                 (selection (pichat-sessions-selection
+                             file dir pichat-transport-local
+                             (list :session-id "saved" :title "Saved")))
+                 (scope (list "global|local|selected-failure" dir "test"))
+                 (pichat--source-reservations (make-hash-table :test #'equal))
+                 (previous (pichat-session-make :cwd "/tmp/previous/"))
+                 (preferred (pichat-session-make :cwd "/tmp/preferred/"))
+                 messages displayed stopped created)
+            (write-region "{}\n" nil file nil 'silent)
+            (setq pichat-current-session previous)
+            (puthash "preferred|local" preferred pichat--sessions-by-scope)
+            (cl-letf (((symbol-function 'pichat-saved-session-file-writer)
+                       (lambda (_key) nil))
+                      ((symbol-function 'pichat-start-session)
+                       (lambda (cwd owner-scope launch-options)
+                         (setq created
+                               (pichat-session-make
+                                :cwd cwd
+                                :owner-scope-key (nth 0 owner-scope)
+                                :startup-model (plist-get launch-options :model)
+                                :startup-thinking (plist-get launch-options :thinking)))
+                         (pichat-register-session created owner-scope)
+                         created))
+                      ((symbol-function 'pichat-session-alive-p)
+                       (lambda (_session) t))
+                      ((symbol-function 'pichat-stop-session)
+                       (lambda (target) (setq stopped target)))
+                      ((symbol-function 'pichat-rpc-switch-session)
+                       (lambda (session _file callback &optional _error)
+                         (funcall callback '(:success t :data nil) session)))
+                      ((symbol-function 'pichat-rpc-get-state)
+                       (lambda (session callback &optional failure)
+                         (if (eq mode 'state-error)
+                             (funcall failure '(:success nil :error "state failed")
+                                      session)
+                           (let ((data (append
+                                        (list :sessionId "saved"
+                                              :sessionFile file)
+                                        (pichat-test-launch--state-data
+                                         "test/other" "off"))))
+                             (pichat-session-apply-rpc-state session data)
+                             (funcall callback (list :success t :data data)
+                                      session)))))
+                      ((symbol-function 'pichat-rpc-get-entries)
+                       (lambda (session _cursor callback &optional _error)
+                         (funcall callback nil session)))
+                      ((symbol-function 'pichat-chat-ensure) #'ignore)
+                      ((symbol-function 'pichat-chat-apply-selected-source-sync)
+                       #'ignore)
+                      ((symbol-function 'message)
+                       (lambda (format &rest args)
+                         (push (apply #'format format args) messages))))
+              (pichat--open-launch-profile
+               (list :scope scope :target 'local :reuse 'new
+                     :persistence 'persistent :model "test/chosen"
+                     :thinking "high"
+                     :conversation (list :kind 'saved :selection selection)
+                     :display-function
+                     (lambda (target) (push target displayed)))
+               dir)
+              (should-not (cl-find-if (lambda (text)
+                                        (string-prefix-p "Requested " text))
+                                      messages))
+              (should (cl-some
+                      (lambda (text)
+                        (string-prefix-p
+                         (if (eq mode 'state-error)
+                             "PiChat selected conversation launch failed: state failed"
+                           "PiChat selected conversation launch failed: Loaded Pi session identity or selected model differs")
+                         text))
+                      messages))
+              (should-not displayed)
+              (should (eq stopped created))
+              (should-not (pichat-session-by-runtime-id
+                           (pichat-session-runtime-id created)))
+              (should (eq previous pichat-current-session))
+              (should (= 0 (hash-table-count pichat--source-reservations)))
+              (should (eq preferred
+                          (gethash "preferred|local"
+                                   pichat--sessions-by-scope))))))))))
 
 (ert-deftest pichat-launch-selected-conversation-rejects-ephemeral-and-cross-target ()
   (pichat-test-with-temp-dir dir

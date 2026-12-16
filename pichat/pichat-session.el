@@ -234,6 +234,19 @@ the chat started in response to notifications (see
   "Set SESSION state to STATE."
   (setf (pichat-session-state session) state))
 
+(defun pichat-session-report-thinking-level (session state-plist)
+  "Report when SESSION's requested startup thinking level differs from Pi.
+STATE-PLIST is Pi's state data.  Signal one short message for a mismatch,
+showing \"unknown\" for an absent or invalid reported level.  Do nothing
+when no level was requested or the reported level matches."
+  (when-let* ((requested (pichat-session-startup-thinking session)))
+    (let* ((reported (plist-get state-plist :thinkingLevel))
+           (actual (if (member reported pichat-session-thinking-levels)
+                       reported
+                     "unknown")))
+      (unless (equal requested actual)
+        (message "Requested %s thinking. Pi reports %s" requested actual)))))
+
 (defun pichat-session-apply-rpc-state (session state-plist)
   "Update SESSION cache from Pi RPC STATE-PLIST."
   (when state-plist

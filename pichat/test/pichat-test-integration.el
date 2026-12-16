@@ -247,7 +247,7 @@ clears MCP stays empty; an ineligible baseline or missing model starts nothing."
                   (settled "PiChat launch cancelled: MCP tool probe/other")
                   (should-not (pichat-session-list))
                   (launch 'missing nil)
-                  (settled "selected-model launch failed")
+                  (settled "launch failed during startup readiness")
                   (should-not (pichat-session-list))
                   (dolist (case '((nil "mcp__probe__other" "mcp__probe__search")
                                   ((:builtins ("read") :mcp nil)
@@ -2426,6 +2426,43 @@ clears MCP stays empty; an ineligible baseline or missing model starts nothing."
         (should (equal "pichat-fake" (plist-get model :id)))
         (should-not (plist-get model :reasoning))
         (should (equal "off" (plist-get state :thinkingLevel))))))
+
+  (ert-deftest pichat-integration-launcher-forwards-thinking-and-reports-clamp ()
+    (pichat-test-with-integration-session
+        (session :preset 'standard :script '(:turns []))
+      (let ((original-message (symbol-function 'message))
+            (pichat-chat-stop-session-on-kill nil)
+            (context (pichat--make-launch-context #'ignore))
+            messages launched)
+        (unwind-protect
+            (cl-letf* (((symbol-function 'message)
+                        (lambda (format &rest args)
+                          (when format
+                            (push (apply #'format format args) messages))
+                          (apply original-message format args)))
+                       ((symbol-function 'transient-args)
+                        (lambda (_command) '("--thinking=high")))
+                       ((symbol-function 'pichat--launch-menu-context)
+                        (lambda (&rest _) context)))
+              (setq launched
+                    (call-interactively #'pichat-launch-execute))
+              (pichat-test-wait-until
+               (lambda ()
+                 (and (pichat-session-p launched)
+                      (eq launched pichat-current-session)
+                      (equal "off" (pichat-session-thinking-level launched))))
+               15 "launcher thinking runtime state")
+              (should (equal "high" (pichat-session-startup-thinking launched)))
+              (should (equal "high"
+                             (cadr (member "--thinking"
+                                           (pichat-session-rpc-command launched)))))
+              (should (equal (list "Requested high thinking. Pi reports off")
+                             (cl-remove-if-not
+                              (lambda (text) (string-prefix-p "Requested " text))
+                              messages))))
+          (when (pichat-session-p launched)
+            (ignore-errors (pichat-stop-session launched))
+            (ignore-errors (pichat-forget-session launched)))))))
 
   (ert-deftest pichat-integration-manager-naming-readback-and-empty-name-rejection ()
     (pichat-test-with-integration-session

@@ -1808,6 +1808,9 @@ runtime."
                      (pichat-sessions--validate-selected-open-state
                       (plist-get response :data) runtime-file
                       expected-session-id (plist-get launch-options :model)))
+                   (when (plist-get launch-options :thinking)
+                     (pichat-session-report-thinking-level
+                      response-session (plist-get response :data)))
                    (pichat-sessions-clear-source-navigation response-session)
                    (when session-cwd
                      (pichat-sessions--apply-session-cwd

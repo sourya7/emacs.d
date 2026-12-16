@@ -258,7 +258,7 @@
         (pichat-approval-save)
         (cl-letf (((symbol-function 'completing-read)
                    (lambda (_message choices &rest _)
-                     (push choices collections)
+                     (push (all-completions "" choices) collections)
                      answer)))
           (cl-flet ((call (name)
                       (json-parse-string
@@ -318,32 +318,44 @@
   (pichat-test-with-clean-state
     (pichat-test-with-approval-file
       (let ((params '(:path "/tmp/target"))
-            prompt collection default answer
+            prompt collection metadata default answer
             (prompts 0))
         (cl-letf (((symbol-function 'completing-read)
                    (lambda (message choices _pred _require _initial _hist def &rest _)
-                     (setq prompt message collection choices default def)
+                     (setq prompt message
+                           collection (all-completions "" choices)
+                           metadata (completion-metadata "" choices nil)
+                           default def)
                      (cl-incf prompts)
                      answer)))
           (setq answer "Deny")
           (should-not (pichat-approval-approve-p "mutate" t params))
           (should (equal '("Allow once" "Always allow" "Deny") collection))
-          (should (equal "Deny" default))
+          (should (eq 'pichat-approval-choice (completion-metadata-get metadata 'category)))
+          (should (eq #'identity (completion-metadata-get metadata 'display-sort-function)))
+          (should (eq #'identity (completion-metadata-get metadata 'cycle-sort-function)))
+          (should (equal "Allow once" default))
           (should (string-match-p (regexp-quote "/tmp/target") prompt))
           (should-not pichat-approval-rules)
           (should-not (file-exists-p pichat-approval-policy-file))
-          ;; Deny is not remembered: the next call asks again.
-          (setq answer "Always allow")
+          ;; Accepting the default selects Allow once and stores no rule.
+          (setq answer default)
           (should (pichat-approval-approve-p "mutate" t params))
           (should (= 2 prompts))
+          (should-not pichat-approval-rules)
+          (should-not (file-exists-p pichat-approval-policy-file))
+          ;; Only Always allow stores a rule.
+          (setq answer "Always allow")
           (should (pichat-approval-approve-p "mutate" t params))
-          (should (= 2 prompts)))
+          (should (= 3 prompts))
+          (should (pichat-approval-approve-p "mutate" t params))
+          (should (= 3 prompts)))
         (should (eq 'allow (pichat-approval-decision "mutate")))
         ;; A stored deny rule is still honoured without prompting.
         (setq pichat-approval-rules '(("mutate" . deny)))
         (pichat-approval-save)
         (should-not (pichat-approval-approve-p "mutate" t params))
-        (should (= 2 prompts))))))
+        (should (= 3 prompts))))))
 
 (ert-deftest pichat-emacs-tool-approval-quit-denies-without-storing ()
   ;; C-g used to cancel the dialog; the model then read "No result from Emacs".

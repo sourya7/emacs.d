@@ -38,9 +38,9 @@ marked **(approval)** in their group. Govern Pi's own tools with a Pi
 permission extension such as `pi-permission-gate`.
 
 - The prompt shows the tool's summary of the call, its name and arguments,
-  and offers **Allow once**, **Always allow** and **Deny** (the default;
-  `C-g` also denies). A tool defined with `:mutating once` always needs
-  **Allow once**: it omits **Always allow** and ignores stored allows.
+  and offers **Allow once** (first and default), **Always allow** and
+  **Deny** (`C-g` also denies). A tool defined with `:mutating once` always
+  needs **Allow once**: it omits **Always allow** and ignores stored allows.
   A stored deny still blocks the call.
 - It waits until you select the runtime's chat, so an unattended job run
   stalls until you answer.

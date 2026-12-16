@@ -22,7 +22,17 @@
   "Maximum characters of raw arguments shown in an approval prompt.")
 
 (defconst pichat-approval-choices '("Allow once" "Always allow" "Deny")
-  "Approval prompt choices.  Only *Always allow* stores a rule.")
+  "Approval prompt choices in display order.  Only *Always allow* stores a rule.")
+
+(defun pichat-approval--choices-table (choices)
+  "Return a completion table for CHOICES that preserves their display order."
+  (lambda (string predicate action)
+    (if (eq action 'metadata)
+        '(metadata
+          (category . pichat-approval-choice)
+          (display-sort-function . identity)
+          (cycle-sort-function . identity))
+      (complete-with-action action choices string predicate))))
 
 (defun pichat-approval-load ()
   "Load valid approval rules from `pichat-approval-policy-file'.
@@ -123,13 +133,18 @@ PARAMS.  Otherwise return the generic wording alone."
 Optional SUMMARY is the tool's one-line description of this call, a
 \=(:question . TEXT) complete prompt, or a function returning either; see
 `pichat-approval-format-prompt'.
+The visible choice order preserves `pichat-approval-choices', and the
+default choice is *Allow once* (never *Always allow*).
 Only *Always allow* stores a rule.  Quitting the prompt means *Deny*."
-  (let ((choice
-         (condition-case nil
-             (completing-read
-              (pichat-approval-format-prompt tool-name params summary)
-              pichat-approval-choices nil t nil nil "Deny")
-           (quit "Deny"))))
+  (let* ((choices pichat-approval-choices)
+         (default (if (member "Allow once" choices) "Allow once" "Deny"))
+         (choice
+          (condition-case nil
+              (completing-read
+               (pichat-approval-format-prompt tool-name params summary)
+               (pichat-approval--choices-table choices)
+               nil t nil nil default)
+            (quit "Deny"))))
     (pcase choice
       ("Allow once" t)
       ("Always allow" (pichat-approval-set tool-name 'allow) t)

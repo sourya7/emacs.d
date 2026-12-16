@@ -276,8 +276,11 @@ parameters arrive as parsed JSON (arrays as lists)."
         (progn
           (pichat-approval-set "pichat_plan_start" 'allow)
           (cl-letf (((symbol-function 'completing-read)
-                     (lambda (_prompt choices &rest _)
-                       (should-not (member "Always allow" choices)) "Deny")))
+                     (lambda (_prompt choices _pred _req _init _hist default &rest _)
+                       (let ((items (all-completions "" choices)))
+                         (should (equal '("Allow once" "Deny") items))
+                         (should (equal "Allow once" default)))
+                       "Deny")))
             (should-not (pichat-approval-approve-p
                          "pichat_plan_start" (pichat-tool-mutating-p my/test-start-tool)))))
       (delete-file pichat-approval-policy-file))))

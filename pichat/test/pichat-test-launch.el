@@ -127,6 +127,172 @@
         (should-not rpc-started)
         (should-not (pichat-session-list))))))
 
+(ert-deftest pichat-startup-thinking-validator-and-normalization ()
+  (should (equal '("off" "minimal" "low" "medium" "high" "xhigh" "max")
+                 pichat-session-thinking-levels))
+  (should-not (pichat-session-normalize-thinking-level nil))
+  (dolist (level pichat-session-thinking-levels)
+    (let ((normalized (pichat-session-normalize-thinking-level level)))
+      (should (equal level normalized))
+      (should-not (eq normalized
+                      (car (member level pichat-session-thinking-levels)))))
+    (let ((session (pichat-prepare-session
+                    "/tmp/pichat-launch/" nil (list :thinking level))))
+      (should (equal level (pichat-session-startup-thinking session)))
+      (should-not (pichat-session-thinking-level session))
+      (should (equal (list "--thinking" level)
+                     (last (pichat-rpc-build-command session) 2)))))
+  (dolist (bad '(high default "default" "" "HIGH" " high" "high " "unknown"))
+    (should-error (pichat-session-normalize-thinking-level bad)
+                  :type 'user-error)
+    (should-error (pichat-prepare-session
+                   "/tmp/pichat-launch/" nil (list :thinking bad))
+                  :type 'user-error))
+  (let ((session (pichat-prepare-session
+                  "/tmp/pichat-launch/" nil '(:thinking nil))))
+    (should-not (pichat-session-startup-thinking session))
+    (should-not (member "--thinking" (pichat-rpc-build-command session))))
+  (let ((error
+         (should-error
+          (pichat-prepare-session
+           "/tmp/pichat-launch/" nil
+           '(:restore-saved-model t :thinking "high"))
+          :type 'user-error)))
+    (should (string-match-p ":thinking" (error-message-string error))))
+  (should-not
+   (pichat-session-startup-thinking
+    (pichat-prepare-session
+     "/tmp/pichat-launch/" nil '(:restore-saved-model t :thinking nil)))))
+
+(ert-deftest pichat-start-session-copies-normalized-startup-thinking ()
+  (pichat-test-with-clean-state
+    (let ((pichat-rpc-command nil)
+          started)
+      (cl-letf (((symbol-function 'pichat-rpc-start)
+                 (lambda (session &rest _args) (setq started session))))
+        (let ((session
+               (pichat-start-session
+                "/tmp/pichat-launch/" nil '(:thinking "off"))))
+          (should (eq session started))
+          (should (equal "off" (pichat-session-startup-thinking session)))
+          (should-not (pichat-session-thinking-level session))
+          (should (memq session (pichat-session-list))))))))
+
+(ert-deftest pichat-start-session-rejects-thinking-wrapper-before-side-effects ()
+  (pichat-test-with-clean-state
+    (let ((pichat-rpc-command '("docker" "run" "image" "pi" "--mode" "rpc"))
+          rpc-started)
+      (cl-letf (((symbol-function 'pichat-rpc-start)
+                 (lambda (&rest _args) (setq rpc-started t))))
+        (let ((error
+               (should-error
+                (pichat-start-session
+                 "/tmp/pichat-launch/" nil '(:thinking "off"))
+                :type 'user-error)))
+          (should (string-match-p
+                   "thinking levels are not yet supported with"
+                   (error-message-string error))))
+        (should-not rpc-started)
+        (should-not (pichat-session-list))))))
+
+(ert-deftest pichat-rpc-normalize-launch-options-keeps-thinking-only-when-set ()
+  (let ((pichat-rpc-command nil))
+    (should-not (plist-member
+                 (pichat-rpc-normalize-launch-options nil) :thinking))
+    (should-not (plist-member
+                 (pichat-rpc-normalize-launch-options '(:thinking nil))
+                 :thinking))
+    (let* ((normalized
+            (pichat-rpc-normalize-launch-options '(:thinking "medium")))
+           (value (plist-get normalized :thinking)))
+      (should (equal "medium" value))
+      (should-not (eq value
+                      (car (member "medium" pichat-session-thinking-levels)))))))
+
+(ert-deftest pichat-rpc-build-command-revalidates-session-thinking ()
+  (let ((pichat-rpc-command nil)
+        (pichat-pi-executable "pi")
+        (pichat-pi-default-args '("--mode" "rpc"))
+        (pichat-pi-extra-args nil)
+        (pichat-default-model nil)
+        (pichat-pi-session-dir nil)
+        (pichat-bridge-extension-file nil))
+    (dolist (bad '(high "High" " high" "unknown"))
+      (should-error
+       (pichat-rpc-build-command
+        (pichat-session-make :startup-thinking bad))
+       :type 'user-error))
+    (let ((pichat-rpc-command '("docker" "run" "image" "pi" "--mode" "rpc")))
+      (should-error
+       (pichat-rpc-build-command
+        (pichat-session-make :startup-thinking "high"))
+       :type 'user-error))
+    (should (equal '("pi" "--mode" "rpc")
+                   (pichat-rpc-build-command (pichat-session-make))))))
+
+(ert-deftest pichat-rpc-build-command-appends-thinking-last-locally ()
+  (let ((pichat-rpc-command nil)
+        (pichat-pi-executable "/opt/pi")
+        (pichat-pi-default-args (list "--mode" "rpc"))
+        (pichat-default-model "default/model")
+        (pichat-pi-session-dir nil)
+        (pichat-bridge-extension-file nil)
+        (pichat-pi-extra-args
+         (list "--model" "extra/model" "--thinking" "low" "--offline")))
+    (should (equal '("/opt/pi" "--mode" "rpc"
+                     "--model" "default/model"
+                     "--model" "extra/model" "--thinking" "low" "--offline")
+                   (pichat-rpc-build-command (pichat-session-make))))
+    (should (equal '("--mode" "rpc") pichat-pi-default-args))
+    (should (equal '("--model" "extra/model" "--thinking" "low" "--offline")
+                   pichat-pi-extra-args))
+    (should (equal '("/opt/pi" "--mode" "rpc"
+                     "--model" "extra/model" "--thinking" "low" "--offline"
+                     "--model" "run/model"
+                     "--thinking" "high")
+                   (pichat-rpc-build-command
+                    (pichat-session-make :startup-model "run/model"
+                                         :startup-thinking "high"))))
+    (should (equal '("/opt/pi" "--mode" "rpc"
+                     "--model" "default/model"
+                     "--model" "extra/model" "--thinking" "low" "--offline"
+                     "--thinking" "off")
+                   (pichat-rpc-build-command
+                    (pichat-session-make :startup-thinking "off"))))))
+
+(ert-deftest pichat-rpc-build-command-appends-thinking-last-over-ssh ()
+  (let* ((pichat-targets
+          '((devbox :kind ssh :tramp-prefix "/ssh:devbox:"
+                    :pi-executable "/remote/bin/pi"
+                    :pi-args ("--remote-flag" "r"))))
+         (transport (pichat-transport-resolve "/ssh:devbox:/tmp/" 'devbox))
+         (pichat-rpc-command '("docker" "run" "image" "pi" "--mode" "rpc"))
+         (pichat-pi-default-args (list "--mode" "rpc"))
+         (pichat-pi-extra-args (list "--host-only" "--thinking" "minimal"))
+         (pichat-default-model "default/model")
+         (pichat-pi-session-dir "/tmp/sessions")
+         (pichat-bridge-extension-file "/tmp/bridge.ts"))
+    (should (equal '("/remote/bin/pi" "--mode" "rpc" "--remote-flag" "r"
+                     "--model" "remote/model")
+                   (pichat-rpc-build-command
+                    (pichat-session-make :transport transport
+                                         :startup-model "remote/model"))))
+    (should (equal '("/remote/bin/pi" "--mode" "rpc" "--remote-flag" "r"
+                     "--model" "remote/model"
+                     "--thinking" "xhigh")
+                   (pichat-rpc-build-command
+                    (pichat-session-make :transport transport
+                                         :startup-model "remote/model"
+                                         :startup-thinking "xhigh"))))
+    (should (equal '("/remote/bin/pi" "--mode" "rpc" "--remote-flag" "r"
+                     "--thinking" "max")
+                   (pichat-rpc-build-command
+                    (pichat-session-make :transport transport
+                                         :startup-thinking "max"))))
+    (should (equal '("--host-only" "--thinking" "minimal")
+                   pichat-pi-extra-args))
+    (should (equal "/tmp/bridge.ts" pichat-bridge-extension-file))))
+
 (ert-deftest pichat-start-session-retains-valid-startup-failure-in-registry ()
   (pichat-test-with-clean-state
     (let ((pichat-default-preset 'standard)

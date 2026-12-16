@@ -274,13 +274,15 @@ EXTENSIONS is a list of distinct `pichat-presets-extension-spec-p' specs."
 (defun pichat-rpc-normalize-launch-options (&optional launch-options)
   "Return validated low-level LAUNCH-OPTIONS.
 Supported keys include `:persistence', `:preset-spec', `:tools', an exact
-`:model' reference and added `:extensions' (specs passed as `-e').
-Complete local commands cannot safely be amended."
+`:model' reference, an exact `:thinking' level and added `:extensions' (specs
+passed as `-e').  Complete local commands cannot safely be amended."
   (when (plist-member launch-options :execution)
     (user-error "Obsolete :execution option. Select a PiChat :preset instead"))
   (let ((persistence (or (plist-get launch-options :persistence) 'persistent))
         (preset (plist-get launch-options :preset-spec))
         (model (plist-get launch-options :model))
+        (thinking (pichat-session-normalize-thinking-level
+                   (plist-get launch-options :thinking)))
         (preset-args (plist-get launch-options :preset-args))
         (extensions (pichat-rpc-validate-extensions
                      (plist-get launch-options :extensions)))
@@ -301,6 +303,9 @@ Complete local commands cannot safely be amended."
     (when (and model pichat-rpc-command (not structured-p))
       (user-error
        "Run-local PiChat models are not yet supported with `pichat-rpc-command'"))
+    (when (and thinking pichat-rpc-command (not structured-p))
+      (user-error
+       "Run-local PiChat thinking levels are not yet supported with `pichat-rpc-command'"))
     ;; A complete command would silently start without them.
     (when (and (or extensions (pichat-presets-load-extensions preset))
                pichat-rpc-command (not structured-p))
@@ -311,12 +316,14 @@ Complete local commands cannot safely be amended."
       (user-error
        "Configured PiChat presets require a structured Pi command. Choose standard for this wrapper"))
     (append (list :persistence persistence :preset-spec preset :model model)
+            (when thinking (list :thinking thinking))
             (when extensions (list :extensions extensions)))))
 
 (defun pichat-rpc-build-command (&optional session)
   "Return argv list for starting Pi RPC for optional SESSION.
-The session snapshot controls `--no-session', preset flags, the model and
-the added extensions (one `-e' each, passed unchanged, also to SSH targets)."
+The session snapshot controls `--no-session', preset flags, the model, the
+thinking level and the added extensions (one `-e' each, passed unchanged,
+also to SSH targets)."
   (let* ((persistence (if session
                           (pichat-session-persistence session)
                         'persistent))
@@ -325,6 +332,7 @@ the added extensions (one `-e' each, passed unchanged, also to SSH targets)."
                              (or (pichat-session-tool-selection session)
                                  (pichat-tool-selection-resolve preset))))
          (startup-model (and session (pichat-session-startup-model session)))
+         (startup-thinking (and session (pichat-session-startup-thinking session)))
          (extensions (and session (pichat-rpc-session-extensions session)))
          (transport (and session (pichat-session-transport session)))
          (remote-p (and transport
@@ -334,6 +342,7 @@ the added extensions (one `-e' each, passed unchanged, also to SSH targets)."
                          pichat-pi-executable)))
     (pichat-rpc-normalize-launch-options
      (list :persistence persistence :preset-spec preset :model startup-model
+           :thinking startup-thinking
            :extensions extensions
            :preset-args (append pichat-pi-default-args
                                 (and transport (pichat-transport-pi-args transport))
@@ -369,7 +378,9 @@ the added extensions (one `-e' each, passed unchanged, also to SSH targets)."
                 ;; The per-run selection must override any generic model in
                 ;; `pichat-pi-extra-args' without changing that customization.
                 (when startup-model
-                  (list "--model" startup-model))))))
+                  (list "--model" startup-model))
+                (when startup-thinking
+                  (list "--thinking" startup-thinking))))))
 
 (defun pichat-rpc--json-encode (object)
   "Encode OBJECT as compact JSON."

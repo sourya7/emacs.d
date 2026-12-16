@@ -18,6 +18,20 @@
 (defvar pichat-session--runtime-counter 0
   "Counter used to assign immutable Emacs-side runtime identities.")
 
+(defconst pichat-session-thinking-levels
+  '("off" "minimal" "low" "medium" "high" "xhigh" "max")
+  "Pi thinking levels in protocol cycle order.")
+
+(defun pichat-session-normalize-thinking-level (level)
+  "Return a copied LEVEL string if it names a Pi thinking level, or nil.
+Signal a `user-error' for any non-nil value that is not an exact member of
+`pichat-session-thinking-levels'.  Do not trim, fold case or accept symbols."
+  (when level
+    (let ((found (member level pichat-session-thinking-levels)))
+      (unless found
+        (user-error "Invalid PiChat thinking level: %S" level))
+      (copy-sequence (car found)))))
+
 (cl-defstruct (pichat-session
                (:constructor pichat-session-create))
   runtime-id
@@ -48,6 +62,8 @@
   state
   persistence
   startup-model
+  ;; Requested `--thinking' argv level or nil; live state is `thinking-level'.
+  startup-thinking
   ;; Non-nil: start without a default `--model' so that Pi restores the
   ;; model of the saved session the runtime loads (Continue in chat).
   restore-saved-model

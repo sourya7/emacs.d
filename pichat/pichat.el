@@ -843,13 +843,13 @@ names it."
 (defun pichat-prepare-session (&optional cwd scope launch-options)
   "Prepare a runtime rooted at CWD without registering or starting it.
 SCOPE is the immutable (KEY CWD LABEL) owner scope.  LAUNCH-OPTIONS supports
-`:persistence', `:preset', `:tools', `:transport', run-local `:model' and
-`:extensions', specs Pi loads with `-e' on every start of the runtime.
-Instead of a `:preset' name, `:preset-spec' may supply an already resolved
-preset snapshot (for example a job's captured preset); the preset registry is
-then not consulted.  A non-nil `:restore-saved-model' (refused together with
-`:model') omits `pichat-default-model', so that Pi restores the model of the
-saved session the runtime then loads.
+`:persistence', `:preset', `:tools', `:transport', run-local `:model',
+run-local `:thinking' and `:extensions', specs Pi loads with `-e' on every start
+of the runtime.  Instead of a `:preset' name, `:preset-spec' may supply an
+already resolved preset snapshot (for example a job's captured preset); the
+preset registry is then not consulted.  A non-nil `:restore-saved-model'
+(refused together with `:model' or `:thinking') omits `pichat-default-model',
+so that Pi restores the model of the saved session the runtime then loads.
 The returned runtime captures resolved configuration and path context.  It does
 not become current/preferred and no RPC process or chat is created."
   (when (plist-member launch-options :execution)
@@ -860,6 +860,9 @@ not become current/preferred and no RPC process or chat is created."
   (when (and (plist-get launch-options :model)
              (plist-get launch-options :restore-saved-model))
     (user-error "Use either a run-local :model or :restore-saved-model"))
+  (when (and (plist-get launch-options :thinking)
+             (plist-get launch-options :restore-saved-model))
+    (user-error "Use either a run-local :thinking level or :restore-saved-model"))
   (when-let* ((captured (plist-get launch-options :preset-spec)))
     (unless (and (listp captured) (plist-get captured :name)
                  (symbolp (plist-get captured :name)))
@@ -918,6 +921,7 @@ not become current/preferred and no RPC process or chat is created."
                    :tool-selection tool-selection
                    :extensions (plist-get normalized-options :extensions)
                    :startup-model (plist-get normalized-options :model)
+                   :startup-thinking (plist-get normalized-options :thinking)
                    :restore-saved-model
                    (and (plist-get launch-options :restore-saved-model) t)
                    :scope-key (nth 0 scope)
@@ -954,8 +958,8 @@ Callers may install owning handlers/chat before starting."
   "Start an independent PiChat runtime rooted at CWD and return it.
 SCOPE is an optional immutable (KEY CWD LABEL) owner scope.
 LAUNCH-OPTIONS supports `:persistence', `:preset' (or a resolved
-`:preset-spec'), `:tools', `:transport' and run-local `:model' (or
-`:restore-saved-model'; see `pichat-prepare-session')."
+`:preset-spec'), `:tools', `:transport', run-local `:model' and `:thinking'
+(or `:restore-saved-model'; see `pichat-prepare-session')."
   (interactive)
   (let ((session (pichat-prepare-session cwd scope launch-options)))
     (pichat-start-prepared-session session (plist-get launch-options :background))
@@ -1006,10 +1010,6 @@ not contain the expected table header or any model rows."
             (cons (format "%s/%s" (car model) (cdr model)) model))
           models))
 
-(defconst pichat--thinking-level-names
-  '("off" "minimal" "low" "medium" "high" "xhigh" "max")
-  "Pi thinking-level suffixes recognized in model references.")
-
 (defun pichat--normalize-launch-model-choice (choice models)
   "Normalize run-local model CHOICE against parsed available MODELS.
 Listed choices are returned exactly.  An unlisted choice must use
@@ -1039,7 +1039,7 @@ provider/model syntax with a provider present in MODELS."
                      (cl-some
                       (lambda (level)
                         (string-suffix-p (concat ":" level) model-id))
-                      pichat--thinking-level-names))
+                      pichat-session-thinking-levels))
             (user-error
              "Unlisted model IDs cannot include a thinking-level suffix. Use models.json"))
           (format "%s/%s" provider model-id))))))

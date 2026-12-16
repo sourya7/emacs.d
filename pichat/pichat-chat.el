@@ -128,9 +128,6 @@ a negative value disables auto-follow."
 (declare-function pichat-stop-session "pichat" (&optional session))
 (declare-function pichat-forget-session "pichat" (session))
 (declare-function pichat-note-session-updated "pichat" (session))
-(defconst pichat-chat--thinking-levels
-  '("off" "minimal" "low" "medium" "high" "xhigh" "max")
-  "Pi thinking levels in protocol cycle order.")
 
 (defvar-local pichat-chat-session nil
   "PiChat session associated with this buffer.")
@@ -1420,7 +1417,7 @@ omitted standard levels through `high' retain their default support, while
 omitted `xhigh' and `max' levels are unsupported."
   (when (eq (plist-get model :reasoning) t)
     (let ((mapping (plist-get model :thinkingLevelMap)))
-      (cl-loop for level in pichat-chat--thinking-levels
+      (cl-loop for level in pichat-session-thinking-levels
                for key = (intern (concat ":" level))
                for extended = (member level '("xhigh" "max"))
                when (if (plist-member mapping key)

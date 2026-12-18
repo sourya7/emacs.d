@@ -1288,7 +1288,7 @@ it when NARROW."
                         (should (string< (funcall end review-2) (funcall start waiting))))
                       ;; The correction's report names its task and workspace.
                       (pichat-test-job-report executor 'runs a2)
-                      (should (string-prefix-p "A · t1\n" (buffer-string)))
+                      (should (string-prefix-p "A · t1 · " header-line-format))
                       (should (string-match-p
                                (concat "^Workspace  "
                                        (regexp-quote (abbreviate-file-name (car spaces))))

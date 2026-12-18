@@ -79,6 +79,10 @@ packages that do not depend on it today do not start for one view.
 - **Reports** are plain text with a heading per part. Collapsible parts use
   `outline-minor-mode` or one package-wide fold helper; buttons
   (`insert-text-button`) for links, reachable with `TAB` and `S-TAB`.
+- **Titles** of read-only views go in the header line, in bold. The body
+  starts with content and does not repeat the title. A title wider than the
+  window is cut off. Put the full text in `help-echo` and keep it reachable
+  elsewhere, such as the list the view was opened from.
 - **Compose buffers** derive from `text-mode` or the content's mode
   (`markdown-mode`), finish with `C-c C-c`, abort with `C-c C-k`, and show
   that in the header line, as `log-edit` and `with-editor` do.

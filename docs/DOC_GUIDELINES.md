@@ -137,6 +137,8 @@ can look up, then a value written out.
 - Docstrings and comments use two spaces after a sentence, as Emacs does;
   Markdown uses one.
 - Sentence-case headings, no emoji, bare URLs, present tense, active voice.
+- Prose does not join clauses with semicolons. Use two sentences instead.
+  Semicolons are fine in code, data, examples and key notation.
 - Tables only to compare more than two things on the same axes; narrow and
   padded for monospace.
 - Fenced blocks declare a language (`elisp`, `sh`, `text`).
@@ -156,3 +158,4 @@ Apply to every doc, docstring or comment change, including an agent's.
 6. Does every docstring's first line stand alone?
 7. Is it present tense, with no plans?
 8. Is the prose wrapped, and does the document keep to one shape?
+9. Does any new sentence join clauses with a semicolon?

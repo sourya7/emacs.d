@@ -2500,8 +2500,8 @@ without reporting one, started directly by its work run, says so."
            "Verdict not reported")))
 
 (defun pichat-jobs--run-titles (record)
-  "Return RECORD's title lines: its task label, then its job name.
-A name equal to the label is left out."
+  "Return the parts of run RECORD's title: its task label, then its job name.
+A name equal to the label is left out.  The report's header line shows them."
   (let ((names (seq-uniq
                 (seq-keep (lambda (text)
                             (and (stringp text) (not (string-blank-p text))
@@ -2537,14 +2537,13 @@ text are left out."
 
 (defun pichat-jobs--insert-heading (owner record chain)
   "Insert the heading of run RECORD's report in OWNER.
-It names the work, then the run's status and any verdict, its time,
-duration, model, place in run CHAIN and task workspace, each only when
-recorded, and links to the chain's latest run from an earlier one.
-Return non-nil if it named the task workspace."
+It shows the run's status and any verdict, its time, duration, model,
+place in run CHAIN and task workspace, each only when recorded, and links
+to the chain's latest run from an earlier one.  The header line names the
+work.  Return non-nil if it named the task workspace."
   (let* ((id (plist-get record :id))
          (state (plist-get record :state))
          (execution (gethash id (pichat-job-executor-contexts owner)))
-         (titles (pichat-jobs--run-titles record))
          (status (cond ((equal state "finished") (pichat-jobs--result record))
                        ((equal state "queued") (pichat-jobs--waiting-text owner record))
                        ((and (equal state "settling") execution
@@ -2556,9 +2555,6 @@ Return non-nil if it named the task workspace."
          (latest (car (last members)))
          (workspace (and (equal (pichat-job-run-concurrency record) "task")
                          (plist-get (plist-get record :workspace) :root))))
-    (insert (propertize (car titles) 'face 'bold) "\n")
-    (dolist (title (cdr titles)) (insert title "\n"))
-    (insert "\n")
     (pichat-jobs--insert-columns
      (list (cons (propertize (if verdict (concat status " · " verdict) status)
                              'pichat-job-status t)
@@ -3319,7 +3315,7 @@ instructions of Continue work, each folded when long."
 
 (defun pichat-jobs--render-run (owner record)
   "Insert cached run RECORD's state, answer and relations for OWNER.
-A heading names the work, its status, any verdict and its place in a run
+A heading shows the run's status, any verdict and its place in a run
 chain.  What needs attention, runs it started and a few buttons for the
 next step follow, then the answer.  Instructions and execution details
 are folded below it."
@@ -3499,16 +3495,13 @@ are folded below it."
       (if (eq kind 'jobs)
           (pichat-jobs--render-job owner record)
         (pichat-jobs--render-run owner record))))
-    (setq header-line-format
-          (propertize
-           (replace-regexp-in-string
-            "%" "%%"
-            (pichat-jobs--display
-             (if (and (eq kind 'runs) (plist-get record :label))
-                 (format "%s · %s" (plist-get record :label) (plist-get spec :title))
-               (plist-get spec :title)))
-            t t)
-           'face 'bold))
+    (let ((title (if (and (eq kind 'runs) record)
+                     (string-join (pichat-jobs--run-titles record) " · ")
+                   (plist-get spec :title))))
+      (setq header-line-format
+            (propertize
+             (replace-regexp-in-string "%" "%%" (pichat-jobs--display title) t t)
+             'face 'bold 'help-echo title)))
     (goto-char (pichat-jobs--restore-position position))
     (dolist (saved windows)
       (when (window-live-p (car saved))
@@ -3550,8 +3543,9 @@ are folded below it."
     map))
 (define-derived-mode pichat-jobs-detail-mode pichat-view-mode "PiChat Job Details"
   "Read-only cached job/run details with contextual commands.
-\\<pichat-jobs-detail-mode-map>A run report starts with a heading: the work, its status and any
-verdict, and its place in a run chain.  Runs it started and what needs
+\\<pichat-jobs-detail-mode-map>The header line names the job, or a run's task label and job.
+A run report starts with a heading: its status and any verdict, and its
+place in a run chain.  Runs it started and what needs
 attention follow, then the answer.  Below it, Instructions and Execution
 details are folded; \\[pichat-jobs-detail-tab] on a fold opens or closes it.
 A few buttons offer the next step, such as View chat for a question, and

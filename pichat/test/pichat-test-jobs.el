@@ -1522,10 +1522,9 @@
       (should (string-prefix-p "100%% original title" header-line-format))
       ;; Report metadata has no IDs; Actions and raw settings show them.
       (should-not (string-match-p (regexp-quote (substring job 0 12)) header-line-format))
-      ;; The report names the run's captured title once, never the job's new one.
-      (should (string-prefix-p "100% original title\n" (buffer-string)))
-      (should (= 1 (how-many "original title" (point-min) (point-max))))
-      (should-not (string-match-p "New definition title" (buffer-string)))
+      ;; The header line names the run's captured title, never the job's new one.
+      (should-not (string-match-p "New definition title" header-line-format))
+      (should-not (string-match-p "original title\\|New definition title" (buffer-string)))
       (should-not (string-match-p (regexp-quote (plist-get spec :instructions)) (buffer-string)))
       (should (string-match-p (regexp-quote (pichat-jobs--local-time clock "%b %-d, %H:%M %Z")) (buffer-string)))
       (pichat-test-job-press "Execution details")
@@ -3485,7 +3484,7 @@ opens that run's report and starts nothing."
           (pichat-test-job-report executor 'runs a)
           (pichat-test-job-press "Execution details")
           (let ((text (buffer-string)))
-            (should (string-prefix-p "A · t1\n" text))
+            (should (string-prefix-p "A · t1 · " header-line-format))
             (should (string-match-p (concat "^Workspace  "
                                             (regexp-quote (abbreviate-file-name (plist-get tasks :a))))
                                     text))
@@ -4149,11 +4148,8 @@ A caller never supplies the task, and Repeat checks it again."
 				       (select-window window)
 				       (revert-buffer nil t)
                                        (should (string-prefix-p "DUPLICATED_TITLE" header-line-format))
-                                       ;; A run report names its job once, at the top.
-                                       (if (eq kind 'runs)
-                                           (progn (should (string-prefix-p "DUPLICATED_TITLE\n" (buffer-string)))
-                                                  (should (= 1 (how-many "DUPLICATED_TITLE" (point-min) (point-max)))))
-                                         (should-not (string-match-p "DUPLICATED_TITLE" (buffer-string))))
+                                       ;; Only the header line names the job.
+                                       (should-not (string-match-p "DUPLICATED_TITLE" (buffer-string)))
                                        (when (eq kind 'runs) (pichat-test-job-press "Instructions"))
 				       (should-not (string-match-p "^Task$\\|^Instructions$\\|Full task" (buffer-string)))
 				       (goto-char (text-property-any (point-min) (point-max) 'pichat-job-section 'task))
@@ -7555,8 +7551,9 @@ FIELD is :created-at, :started-at or :finished-at."
                                              "completed" digest)))
         (pichat-test-job-report executor 'runs r1)
         (let ((text (buffer-string)))
-          ;; The job name comes first; only task runs inherit a label.
-          (should (string-prefix-p "Reviewer\n\n" text))
+          ;; Only task runs inherit a label, so the job name stands alone.
+          (should (equal "Reviewer" header-line-format))
+          (should (string-prefix-p "Completed " text))
           ;; Not a task reviewer: completing reports no verdict either way.
           (should (equal "Completed" (pichat-test-job-status)))
           (should (string-match-p "\\bRun 2 of 3 · round 1$" text))
@@ -7597,7 +7594,8 @@ FIELD is :created-at, :started-at or :finished-at."
         ;; An ordinary run reports its answer without chain, verdict or buttons.
         (pichat-test-job-report executor 'runs alone)
         (let ((text (buffer-string)))
-          (should (string-prefix-p "Reviewer\n\n" text))
+          (should (equal "Reviewer" header-line-format))
+          (should (string-prefix-p "Completed " text))
           (should (equal "Completed" (pichat-test-job-status)))
           (should (string-match-p "^Answer\n[^▸]*Changes needed\\." text))
           (should-not (string-match-p "^Started:\\|^Latest:\\|^Next:\\|Run [0-9]+ of\\|Workspace" text)))
@@ -7726,9 +7724,9 @@ FIELD is :created-at, :started-at or :finished-at."
           (let ((heading (pichat-test-jobs-heading))
                 (time (regexp-quote (pichat-jobs--summary-time
                                      (pichat-job-record store 'runs review)))))
+            (should (equal "A · t1 · Reviewer" header-line-format))
             (should (string-match-p
-                     (concat "\\`A · t1\nReviewer\n\n"
-                             "Completed · ACCEPT +" time "\n"
+                     (concat "\\`Completed · ACCEPT +" time "\n"
                              "5m 42s · pichat-fake +Run 2 of 2\n"
                              "Workspace  " workspace "\n\n\\'")
                      heading))
@@ -7747,15 +7745,15 @@ FIELD is :created-at, :started-at or :finished-at."
             (setq width 40)
             (revert-buffer nil t)
             (should (string-match-p
-                     (concat "\\`A · t1\nReviewer\n\n"
-                             "Completed · ACCEPT\n" time "\n"
+                     (concat "\\`Completed · ACCEPT\n" time "\n"
                              "5m 42s · pichat-fake\nRun 2 of 2\n"
                              "Workspace  " workspace "\n\n\\'")
                      (pichat-test-jobs-heading)))
             (should (equal (pichat-test-jobs-button-labels)
                            '("Run 2 of 2" "▸ Instructions" "▸ Execution details")))
-            ;; A label and a path wider than the window are kept whole,
-            ;; for visual-line-mode to wrap, and the full path is at hand.
+            ;; A path wider than the window is kept whole, for
+            ;; visual-line-mode to wrap, and the full path is at hand.  A long
+            ;; title is cut off in the header line, which holds it whole as help.
             (let* ((record (pichat-job-record store 'runs review))
                    (label (concat "plan: a-long-plan-identifier; scope: "
                                   "Phase 1: Put the result"))
@@ -7766,9 +7764,10 @@ FIELD is :created-at, :started-at or :finished-at."
               (dolist (columns '(40 80))
                 (setq width columns)
                 (revert-buffer nil t)
+                (should (equal (concat label " · Reviewer")
+                               (get-text-property 0 'help-echo header-line-format)))
                 (should (string-match-p
-                         (concat "\\`" (regexp-quote label) "\nReviewer\n\n"
-                                 "Completed · ACCEPT\\(\n\\| +\\)" time "\n"
+                         (concat "\\`Completed · ACCEPT\\(\n\\| +\\)" time "\n"
                                  "5m 42s · pichat-fake\\(\n\\| +\\)Run 2 of 2\n"
                                  "Workspace  " (regexp-quote root) "\n\n\\'")
                          (pichat-test-jobs-heading)))
@@ -7787,8 +7786,9 @@ FIELD is :created-at, :started-at or :finished-at."
           (should (equal pichat-jobs--detail (cons 'runs review)))
           ;; A standalone job: name, status, time, duration and model only.
           (pichat-test-job-report executor 'runs alone)
+          (should (equal "Review files" header-line-format))
           (should (string-match-p
-                   (concat "\\`Review files\n\nCompleted +"
+                   (concat "\\`Completed +"
                            (regexp-quote (pichat-jobs--summary-time
                                           (pichat-job-record store 'runs alone)))
                            "\n42s · pichat-fake\n\n\\'")

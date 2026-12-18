@@ -470,14 +470,15 @@ browsing.
 
 ## Reports
 
+A report's header line names the job, or a run's task label and then its
+job's name. When the window is too narrow for it, the header line is cut
+off, and hovering over it shows the whole title.
+
 A run report starts with a heading, then the **Answer**, then two folds,
 **Instructions** and **Execution details**. A job report shows the
 instructions, the latest run, the schedule and the workspace.
 
 ```text
-pichat-job-context · Phase 1
-Plan loop: reviewer
-
 Completed · ACCEPT                       Dec 12, 23:07 MST
 5m 42s · claude-opus-5-5                 Run 2 of 2
 Workspace  ~/work/pichat-job-context/
@@ -485,7 +486,6 @@ Workspace  ~/work/pichat-job-context/
 
 The heading shows only what the run recorded:
 
-- The run's task label, then its job's name.
 - The status: whether the run completed, failed, was cancelled, needs
   inspection or is still waiting or running, with the local time of that
   state. **Completed** means the run ended normally, not that its work

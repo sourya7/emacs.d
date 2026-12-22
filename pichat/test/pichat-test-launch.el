@@ -885,8 +885,10 @@
                   ((symbol-function 'pichat-rpc-get-state)
                    (lambda (target success &optional failure)
                      (setq session target)
+                     ;; Startup's own state request has no failure callback.
                      (if (eq stage 'readiness)
-                         (funcall failure '(:success nil :error "state failed") target)
+                         (when failure
+                           (funcall failure '(:success nil :error "state failed") target))
                        (funcall success
                                 (list :success t :data
                                       (list :model

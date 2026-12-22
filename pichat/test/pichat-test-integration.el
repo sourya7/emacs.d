@@ -44,6 +44,35 @@
               (when-let* ((buf (process-buffer proc)))
                 (when (buffer-live-p buf) (kill-buffer buf)))))))))
 
+  (ert-deftest pichat-integration-started-runtime-becomes-idle-without-a-state-request ()
+    (pichat-test-with-integration-session
+        (session :no-session t :script '(:turns []))
+      (let ((pichat-rpc-command nil)
+            (pichat-pi-default-args
+             '("--mode" "rpc" "--offline" "--no-approve"
+               "--no-context-files" "--no-skills" "--no-prompt-templates"
+               "--no-themes" "--no-extensions"))
+            (pichat-pi-extra-args
+             (list "-e" pichat-test-fake-provider-extension
+                   "--model" "pichat-fake/pichat-fake"))
+            runtime)
+        (unwind-protect
+            (progn
+              ;; Code that starts a background runtime asks Pi for nothing.
+              (setq runtime (pichat-start-session
+                             project-dir nil
+                             '(:persistence ephemeral :background t)))
+              (pichat-test-wait-until
+               (lambda () (eq 'idle (pichat-session-state runtime)))
+               10 "runtime idle")
+              (should (pichat-session-id runtime)))
+          (when runtime
+            (ignore-errors (pichat-rpc-stop runtime))
+            (when-let* ((proc (pichat-session-process runtime)))
+              (when (process-live-p proc) (delete-process proc))
+              (when-let* ((buf (process-buffer proc)))
+                (when (buffer-live-p buf) (kill-buffer buf)))))))))
+
   (ert-deftest pichat-integration-presets-select-different-builtins-and-prompts ()
     (pichat-test-require-pi)
     (pichat-test-with-clean-state

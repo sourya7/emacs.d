@@ -972,10 +972,17 @@ Callers may install owning handlers/chat before starting."
 SCOPE is an optional immutable (KEY CWD LABEL) owner scope.
 LAUNCH-OPTIONS supports `:persistence', `:preset' (or a resolved
 `:preset-spec'), `:tools', `:transport', run-local `:model' and `:thinking'
-(or `:restore-saved-model'; see `pichat-prepare-session')."
+(or `:restore-saved-model'; see `pichat-prepare-session').
+Once started, the runtime requests Pi's state itself, so it becomes idle
+without the caller asking."
   (interactive)
   (let ((session (pichat-prepare-session cwd scope launch-options)))
     (pichat-start-prepared-session session (plist-get launch-options :background))
+    ;; Until the state reply arrives the runtime stays `starting', and
+    ;; external prompts wait for it to become idle.
+    (when (and (pichat-session-alive-p session)
+               (pichat-backend-capable-p session 'state))
+      (pichat-backend-get-state session #'ignore))
     (when (called-interactively-p 'interactive)
       (if (pichat-session-alive-p session)
           (message "PiChat RPC started: %S"

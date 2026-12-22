@@ -249,7 +249,8 @@ Runtimes:
 - `pichat-session-list`, `pichat-session-by-runtime-id`: the runtimes in
   the runtime manager, and one by its ID.
 - `pichat-start-session`, `pichat-stop-session`, `pichat-forget-session`:
-  start, stop or forget a runtime.
+  start, stop or forget a runtime. A started runtime asks Pi for its state
+  itself and becomes idle without further calls.
 - `pichat-session-default-p`, `pichat-set-default-session`: the preferred
   runtime of a runtime's scope.
 - `pichat-scope-for-directory`, `pichat-project-root`: the owner scope and

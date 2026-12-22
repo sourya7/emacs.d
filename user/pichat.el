@@ -37,7 +37,12 @@
 (setq pichat-append-system-prompt
       "Prefer bare URLs over descriptive Markdown links.
 Prefer bullets unless a table materially helps comparison.
-Keep tables narrow and pad columns for monospace readability.")
+Keep tables narrow and pad columns for monospace readability.
+
+For scratch files, create a private directory with `mktemp -d /tmp/pichat.XXXXXXXXXX`.
+When finished, remove only the directory you created. Run `rm -rf --` followed
+by the literal path returned by mktemp in a standalone bash tool call, without
+quotes, variables, globs or other commands.")
 
 ;; Updating an alist reads its current value: wait for its defining module,
 ;; not Elpaca activation or a particular entry command to load PiChat.

@@ -387,9 +387,9 @@ between Emacs and a runtime.
 as messages from another device, to one chat you choose:
 
 - `pichat-external-bind`: accept prompts for a chat and return a binding ID.
-- `pichat-external-submit`: queue a prompt for a binding. Its callback reports
-  when the prompt starts, when it waits for you in the chat, and its result.
-  Its help lists the statuses.
+- `pichat-external-submit`: queue a prompt for a binding, optionally with
+  images. Its callback reports when the prompt starts, when it waits for you
+  in the chat, and its result. Its help lists the statuses.
 - `pichat-external-unbind`: stop accepting prompts.
 - `pichat-external-find-binding`, `pichat-external-session-binding`: look up a
   live binding.

@@ -11,7 +11,8 @@
 ;; read from files, never from a command line.
 ;;
 ;; NAME is a hexadecimal string chosen by the worker, once per prompt:
-;; - inbox/NAME.json: {"id", "binding", "prompt", "deadline"}
+;; - inbox/NAME.json: {"id", "binding", "prompt", "deadline", "images"}, where
+;;   images lists the paths of checked image files to send with the prompt
 ;; - outbox/NAME.started: the prompt is about to be sent
 ;; - outbox/NAME.waiting: the agent run waits for an answer in the chat
 ;; - outbox/NAME.json: {"id", "status", "text"}, the final result
@@ -23,8 +24,11 @@
 ;;; Code:
 
 (require 'json)
+(require 'seq)
 (require 'subr-x)
 
+(declare-function pichat-attachments-read-image-file "pichat-attachments")
+(declare-function pichat-attachments-wire-images "pichat-attachments")
 (declare-function pichat-external-bind "pichat-external")
 (declare-function pichat-external-find-binding "pichat-external")
 (declare-function pichat-external-submit "pichat-external")
@@ -56,6 +60,16 @@
       (write-region bytes nil temporary nil 'silent))
     (rename-file temporary file t)))
 
+(defun my/pichat-telegram--images (paths)
+  "Return the image files at PATHS for a prompt, checked by PiChat's limits."
+  (require 'pichat-attachments)
+  (let (attachments)
+    (seq-doseq (path paths)
+      (setq attachments
+            (append attachments
+                    (list (pichat-attachments-read-image-file path attachments)))))
+    (and attachments (pichat-attachments-wire-images attachments))))
+
 (defun my/pichat-telegram--accept (file)
   "Submit the prompt in inbox FILE and delete it."
   (let* ((message (with-temp-buffer
@@ -63,17 +77,23 @@
                       (insert-file-contents file))
                     (json-parse-buffer :object-type 'plist)))
          (result (expand-file-name (file-name-base file)
-                                   (my/pichat-telegram--directory "outbox"))))
+                                   (my/pichat-telegram--directory "outbox")))
+         (report (lambda (id status text)
+                   (if (memq status '(started waiting))
+                       (my/pichat-telegram--write (format "%s.%s" result status) "")
+                     (my/pichat-telegram--write
+                      (concat result ".json")
+                      (json-serialize (list :id id :status (symbol-name status) :text text))))))
+         (images (condition-case err
+                     (my/pichat-telegram--images (plist-get message :images))
+                   (error (funcall report (plist-get message :id) 'rejected
+                                   (error-message-string err))
+                          'failed))))
     (delete-file file)
-    (pichat-external-submit
-     (plist-get message :binding) (plist-get message :id)
-     (plist-get message :prompt) (plist-get message :deadline)
-     (lambda (id status text)
-       (if (memq status '(started waiting))
-           (my/pichat-telegram--write (format "%s.%s" result status) "")
-         (my/pichat-telegram--write
-          (concat result ".json")
-          (json-serialize (list :id id :status (symbol-name status) :text text))))))))
+    (unless (eq images 'failed)
+      (pichat-external-submit
+       (plist-get message :binding) (plist-get message :id)
+       (plist-get message :prompt) (plist-get message :deadline) report images))))
 
 (defun my/pichat-telegram-poll ()
   "Submit waiting Telegram prompts and return the binding ID, or nil.

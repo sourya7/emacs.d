@@ -47,7 +47,7 @@ ID names this binding, not the runtime or Pi session."
   id address queue active timer handlers)
 
 (cl-defstruct (pichat-external--request (:copier nil))
-  id text deadline callback
+  id text deadline callback images
   ;; `waiting', `verifying', `submitting', `running' or `done'.
   (phase 'waiting)
   capture guard since settlement paused)
@@ -123,8 +123,10 @@ answer is not reported."
         (pichat-external--finish binding request 'rejected reason)))
     t))
 
-(defun pichat-external-submit (id request-id text deadline callback)
+(defun pichat-external-submit (id request-id text deadline callback &optional images)
   "Queue TEXT as a prompt for the binding named ID.
+IMAGES, if non-nil, is a vector of images sent with TEXT, in the form
+that `pichat-attachments-wire-images' returns.
 REQUEST-ID identifies the prompt to the caller, who must not submit the
 same one twice.  The prompt waits until the chat is idle and is not started
 after DEADLINE, a time in seconds since the epoch.
@@ -151,7 +153,7 @@ TEXT is always message content: a leading slash does not run a command."
       (setf (pichat-external-binding-queue binding)
             (append (pichat-external-binding-queue binding)
                     (list (make-pichat-external--request
-                           :id request-id :deadline deadline :callback callback
+                           :id request-id :deadline deadline :callback callback :images images
                            :text (pichat-external--literal text)))))
       (pichat-external--schedule binding)))
     nil))
@@ -298,7 +300,8 @@ TEXT is always message content: a leading slash does not run a command."
       (condition-case nil
           (let ((pichat-external--sending request))
             (pichat-backend-submit-prompt
-             (pichat-external--session binding) (pichat-external--request-text request) nil nil
+             (pichat-external--session binding) (pichat-external--request-text request)
+             (pichat-external--request-images request) nil
              (lambda (response _session)
                (when (eq (pichat-external--request-phase request) 'submitting)
                  (pichat-external--release binding request)

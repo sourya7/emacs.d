@@ -64,6 +64,15 @@
       (should-not (pichat-session-input-guard session))
       (pichat-test-chat-send-current-and-wait session buffer 10)))
 
+  (ert-deftest pichat-integration-external-sends-images-with-the-prompt ()
+    (let ((png "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="))
+      (pichat-test-external--with-chat
+          (binding _buffer `(:turns [(:text "seen" :expectContextIncludes ,png)]))
+        (pichat-external-submit binding "a" "what is this" (+ (float-time) 60)
+                                #'pichat-test-external--report
+                                (vector (list :type "image" :data png :mimeType "image/png")))
+        (should (equal '(ok "seen") (pichat-test-external--wait "a"))))))
+
   (ert-deftest pichat-integration-external-waits-for-local-turn-and-reports-only-its-own ()
     (pichat-test-external--with-chat
         (binding buffer '(:turns [(:text "local answer" :delayMs 1500)

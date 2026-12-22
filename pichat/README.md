@@ -60,7 +60,7 @@ Use `M-x customize-group RET pichat RET` to browse options. See
 - [Diagnostics](./docs/diagnostics.md): the troubleshooting report and
   setup helpers.
 - [Extending PiChat](./docs/extending.md): header segments, draft access,
-  display options.
+  display options, external prompts.
 
 For contributors: [ARCHITECTURE.md](./ARCHITECTURE.md) describes the code
 layout, [TESTING_GUIDELINES.md](./TESTING_GUIDELINES.md) how to write tests

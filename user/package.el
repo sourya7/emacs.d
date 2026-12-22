@@ -18,6 +18,7 @@
    golang
    java
    pichat
+   pichat-telegram
    pichat-plan-loop
    pichat-plan-control
    pichat-plan-review

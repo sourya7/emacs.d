@@ -195,6 +195,10 @@ only; the ones meant for other packages are listed in
   and the chat tells the tool why it stopped waiting (abort, settled,
   ended). Stopping to wait never cancels the tool's work by itself.
   Release-specific behavior is in [PI_COMPATIBILITY.md](./PI_COMPATIBILITY.md).
+- **External prompts** (`pichat-external.el`): binds one chat for a transport
+  outside PiChat, orders its prompts and matches each answer to its prompt.
+  It uses the Jobs conversation checks, owns no connection and stores
+  nothing.
 - **Jobs**:
   - `pichat-job-core.el`: storage and admission; manual, scheduled and
     follow-up submissions share one run constructor and queue. Which runs

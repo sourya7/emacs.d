@@ -216,6 +216,9 @@ commands, keys, configuration and operational details, see
   run.
 - **Follow-up message**: A message queued for delivery after the agent finishes
   its current work.
+- **External prompt**: A prompt sent to one chosen chat from outside Emacs, such
+  as from a messaging app. It is unrelated to a remote runtime, and it is not a
+  draft or a follow-up message.
 - **Recoverable submission**: Prompt content retained by PiChat after a rejected
   or ambiguously failed submission so the user can restore it.
 - **Attachment**: An image associated with a pending draft or submission.

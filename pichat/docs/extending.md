@@ -380,6 +380,29 @@ Saved sessions: `pichat-sessions-emacs-file` and
 `pichat-sessions-runtime-file` translate a saved session file's name
 between Emacs and a runtime.
 
+## External prompts
+
+`pichat-external.el` lets your own code send prompts from outside Emacs, such
+as messages from another device, to one chat you choose:
+
+- `pichat-external-bind`: accept prompts for a chat and return a binding ID.
+- `pichat-external-submit`: queue a prompt for a binding. Its callback reports
+  when the prompt starts, when it waits for you in the chat, and its result.
+  Its help lists the statuses.
+- `pichat-external-unbind`: stop accepting prompts.
+- `pichat-external-find-binding`, `pichat-external-session-binding`: look up a
+  live binding.
+
+Prompts wait until the chat is idle and leave your draft alone. You can keep
+using the chat. Only the answer to the external prompt is reported. Text that
+starts with a slash is sent as text, not run as a command.
+
+A binding ends when the runtime stops or restarts, the chat closes, or the
+runtime loads another Pi session. Bind again to continue.
+
+External prompts use the chat's own tools. In a chat with `bash`, whoever can
+send a prompt can run commands as you.
+
 ## Project commands
 
 PiChat keeps no project registry of its own. To add it to `project.el`:

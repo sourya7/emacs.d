@@ -18,6 +18,7 @@
 (require 'pichat-test-job-tools)
 (require 'pichat-test-chat-bridge-tools)
 (require 'pichat-test-job-conversation)
+(require 'pichat-test-external)
 (require 'pichat-test-rpc)
 (require 'pichat-test-transport)
 (require 'pichat-test-process-lifetime)

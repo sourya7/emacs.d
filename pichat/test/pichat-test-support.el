@@ -163,6 +163,10 @@ or user configuration are inherited."
   (expand-file-name "fixtures/rpc-test-extension.ts" pichat-test-directory)
   "Generic RPC extension fixture path.")
 
+(defconst pichat-test-waiting-guard-extension
+  (expand-file-name "fixtures/waiting-guard-extension.ts" pichat-test-directory)
+  "Fixture asking a long question before every tool call, which it blocks.")
+
 (defconst pichat-test-mutation-timing-extension
   (expand-file-name "fixtures/mutation-timing-extension.ts"
                     pichat-test-directory)

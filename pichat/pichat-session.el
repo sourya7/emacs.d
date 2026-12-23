@@ -82,6 +82,9 @@ Signal a `user-error' for any non-nil value that is not an exact member of
   compacting-p
   retrying-p
   pending-responses
+  ;; Dialog requests from extensions that no chat has taken over yet, oldest
+  ;; first, as (RAW RECEIVED PROCESS); see `pichat-rpc-unclaimed-ui-requests'.
+  unclaimed-ui-requests
   event-log
   diagnostics
   ;; Runtime-owned epochs survive chat closure and invalidate old notices.

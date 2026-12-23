@@ -14,7 +14,7 @@
 
 (defconst pichat-test-api-boundary--modules
   '((chat "pichat-chat" "pichat-chat-input" "pichat-chat-queue"
-          "pichat-chat-navigation" "pichat-chat-tool-ui" "pichat-chat-user-ui"
+          "pichat-chat-request" "pichat-chat-navigation" "pichat-chat-tool-ui" "pichat-chat-user-ui"
           "pichat-attachments")
     (jobs "pichat-job-core" "pichat-job-executor" "pichat-job-launch"
           "pichat-job-followup" "pichat-job-schedule" "pichat-job-conversation"

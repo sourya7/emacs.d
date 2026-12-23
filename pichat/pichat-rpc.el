@@ -1065,6 +1065,48 @@ must not update public state or become conversation/prompt acceptance events."
             (funcall handler event))
     (pichat-rpc--dispatch-public-event session event)))
 
+;; Pi waits for the answer to a dialog request however long it takes, and
+;; the event bus drops an event without a handler.  Hold each request until a
+;; chat claims it or a reply is sent, so one that arrives while the runtime
+;; has no chat still counts and reaches the next chat.
+
+(defconst pichat-rpc-dialog-methods '("confirm" "input" "select" "editor")
+  "Extension UI methods whose requests wait for an answer.")
+
+(defun pichat-rpc-unclaimed-ui-requests (session)
+  "Return SESSION's dialog requests that no chat has claimed, oldest first.
+Each is (RAW RECEIVED PROCESS), where RECEIVED is a `float-time'.  Omit
+requests of an earlier process and those whose timeout has passed."
+  (cl-remove-if-not
+   (lambda (entry)
+     (let ((timeout (plist-get (car entry) :timeout)))
+       (and (eq (nth 2 entry) (pichat-session-process session))
+            (or (not (numberp timeout)) (<= timeout 0)
+                (< (float-time) (+ (nth 1 entry) (/ timeout 1000.0)))))))
+   (pichat-session-unclaimed-ui-requests session)))
+
+(defun pichat-rpc-hold-ui-request (session raw)
+  "Hold dialog request RAW for SESSION until a chat claims it."
+  (pichat-rpc-claim-ui-request session (plist-get raw :id))
+  (setf (pichat-session-unclaimed-ui-requests session)
+        (append (pichat-rpc-unclaimed-ui-requests session)
+                (list (list raw (float-time) (pichat-session-process session))))))
+
+(defun pichat-rpc-claim-ui-request (session id)
+  "Stop holding SESSION's dialog request ID, now tracked or answered."
+  (setf (pichat-session-unclaimed-ui-requests session)
+        (cl-remove-if (lambda (entry) (equal id (plist-get (car entry) :id)))
+                      (pichat-session-unclaimed-ui-requests session))))
+
+(defun pichat-rpc--drop-held-tool-calls (session)
+  "Stop holding SESSION's Emacs-defined tool calls, whose agent run ended."
+  (when (pichat-session-unclaimed-ui-requests session)
+    (require 'pichat-bridge-transport)
+    (setf (pichat-session-unclaimed-ui-requests session)
+          (cl-remove-if (lambda (entry)
+                          (pichat-bridge-transport-request-p (car entry)))
+                        (pichat-session-unclaimed-ui-requests session)))))
+
 (defun pichat-rpc--dispatch-public-event (session event)
   "Normalize and publish non-control EVENT for SESSION."
   (let* ((type (plist-get event :type))
@@ -1084,6 +1126,9 @@ must not update public state or become conversation/prompt acceptance events."
             (pichat-session-event-log session))
       (when (> (length (pichat-session-event-log session)) limit)
         (setcdr (nthcdr (1- limit) (pichat-session-event-log session)) nil)))
+    (when (and (eq normalized 'extension-ui-request)
+               (member (plist-get event :method) pichat-rpc-dialog-methods))
+      (pichat-rpc-hold-ui-request session event))
     (pcase normalized
       ('session-info-changed
        ;; Extensions and /name can rename without a get_state request.
@@ -1093,6 +1138,7 @@ must not update public state or become conversation/prompt acceptance events."
        (setf (pichat-session-streaming-p session) t
              (pichat-session-state session) 'running))
       ('agent-settled
+       (pichat-rpc--drop-held-tool-calls session)
        (setf (pichat-session-streaming-p session) nil
              (pichat-session-compacting-p session) nil
              (pichat-session-retrying-p session) nil
@@ -1161,7 +1207,11 @@ must not update public state or become conversation/prompt acceptance events."
                    (progn (require 'pichat-bridge-transport)
                           (eq 'answered
                               (pichat-bridge-transport-dispatch session event))))
-        (pichat-emit session normalized :raw event)))))
+        (pichat-emit session normalized :raw event)
+        (when (and (eq normalized 'extension-ui-request)
+                   (assq event (pichat-session-unclaimed-ui-requests session)))
+          (pichat-emit session 'user-input-pending-changed
+                       :count (length (pichat-rpc-unclaimed-ui-requests session))))))))
 
 (defun pichat-rpc--write-line (session line)
   "Send LINE to SESSION's RPC process, or queue it until ready."
@@ -1228,20 +1278,23 @@ VALUE can be a character string or UTF-8 bytes."
   (pichat-rpc-send-notification
    session (list :type "extension_ui_response" :id request-id
                  :value (if (multibyte-string-p value) value
-                          (decode-coding-string value 'utf-8)))))
+                          (decode-coding-string value 'utf-8))))
+  (pichat-rpc-claim-ui-request session request-id))
 
 (defun pichat-rpc-extension-ui-confirm (session request-id confirmed)
   "Answer extension UI REQUEST-ID in SESSION with a confirmation.
 Non-nil CONFIRMED means yes; nil means no."
   (pichat-rpc-send-notification session (list :type "extension_ui_response"
                                               :id request-id
-                                              :confirmed (if confirmed t :json-false))))
+                                              :confirmed (if confirmed t :json-false)))
+  (pichat-rpc-claim-ui-request session request-id))
 
 (defun pichat-rpc-extension-ui-cancel (session request-id)
   "Cancel extension UI REQUEST-ID in SESSION."
   (pichat-rpc-send-notification session (list :type "extension_ui_response"
                                               :id request-id
-                                              :cancelled t)))
+                                              :cancelled t))
+  (pichat-rpc-claim-ui-request session request-id))
 
 ;; Convenience command wrappers.
 

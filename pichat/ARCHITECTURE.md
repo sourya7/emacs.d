@@ -82,7 +82,8 @@ A chat buffer has, top to bottom: persistent extension status, the canonical
 transcript, the live tail, transient status, extension widgets and the
 prompt. Extension notifications render as local, unpersisted content where
 they arrive. Dialog-like extension requests queue and become interactive
-only when their chat is selected.
+only when their chat is selected. A long one waits for a review, named in a
+panel above the prompt.
 
 ## Dependency direction
 
@@ -94,8 +95,9 @@ of its own, except these modules of several files, whose files may share
 such names:
 
 - Chat: `pichat-chat.el`, `pichat-chat-input.el`, `pichat-chat-queue.el`,
-  `pichat-chat-navigation.el`, `pichat-chat-tool-ui.el`,
-  `pichat-chat-user-ui.el`, `pichat-attachments.el`.
+  `pichat-chat-request.el`, `pichat-chat-navigation.el`,
+  `pichat-chat-tool-ui.el`, `pichat-chat-user-ui.el`,
+  `pichat-attachments.el`.
 - Jobs: `pichat-job-core.el`, `pichat-job-executor.el`,
   `pichat-job-launch.el`, `pichat-job-followup.el`,
   `pichat-job-schedule.el`, `pichat-job-conversation.el`, `pichat-jobs.el`,
@@ -158,6 +160,10 @@ only; the ones meant for other packages are listed in
   - `pichat-chat-input.el`: submission, history, recovery, held input and
     attachment coordination.
   - `pichat-chat-queue.el`: Pi queue projection and recall; never resends.
+  - `pichat-chat-request.el`: dialog requests of extensions, from arrival
+    to a sent answer, and their review view. The view holds a capture, not
+    the request. The RPC layer holds requests that arrive while a runtime
+    has no chat, until a chat claims them.
   - `pichat-attachments.el`: image records, encoding and acquisition.
   - `pichat-chat-navigation.el`: turn and response selection, prompt editor,
     Markdown serialization.

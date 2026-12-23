@@ -71,10 +71,11 @@ PiChat's display defaults. For example, to show reports in the selected window:
   job run details in Jobs and Runs.
 - `pichat-preview`: runtime manager and branch previews, rendered response
   views, run transcript previews and artifact previews.
-- `pichat-details`: Session History, entry and tool details, job response
-  source, job composer details, the job import inspector, the diff a
-  question shared (`pichat-subagent-view-diff`), and a try's changes and
-  what taking them would bring (`pichat-subagent-workspace-diff`,
+- `pichat-details`: Session History, entry and tool details, reviews of
+  extension requests, job response source, job composer details, the job
+  import inspector, the diff a question shared
+  (`pichat-subagent-view-diff`), and a try's changes and what taking them
+  would bring (`pichat-subagent-workspace-diff`,
   `pichat-subagent-take-changes`).
 - `pichat-workspace`: the Dired buffer of a question's or try's jj
   workspace (`pichat-subagent-visit-workspace`).
@@ -156,6 +157,7 @@ than the candidate shows.
   `pichat-jobs-candidate-id` returns the ID a candidate names.
 - `pichat-session`: saved Pi sessions.
 - `pichat-slash-command`: Pi commands, prompt templates and skills.
+- `pichat-request-option`: the options a Pi extension offers, in its order.
 
 For example, to match a model by any part of provider/model:
 

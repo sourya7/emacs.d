@@ -153,7 +153,8 @@ tools or prompts are then refused. Use the `standard` preset and leave
 live, stopped and failed. Columns appear as width allows: preferred `★`, ID,
 Name, Status, Project, Preset, Target, Model, Pi session ID, backend and
 storage. A `!` after the status, as in `running!`, means the runtime waits
-for your input.
+for your input. `i` shows what it asks and `v` opens the request in full; see
+[Requests from Pi extensions](./chat.md#requests-from-pi-extensions).
 
 | Key   | Does                                             |
 |-------|--------------------------------------------------|
@@ -161,6 +162,7 @@ for your input.
 | `a`   | open the Actions menu (Evil `g a`)               |
 | `C-o` | toggle a preview of recent messages (Evil `z v`) |
 | `i`   | show the row's full values (Evil `g i`)          |
+| `v`   | review the request waiting for you (Evil `g v`)  |
 | `n`   | start an independent runtime in a recent project |
 | `N`   | start one in the selected runtime's scope        |
 | `+`   | open the launcher                                |

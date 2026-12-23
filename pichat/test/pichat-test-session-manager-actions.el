@@ -116,6 +116,30 @@
       (call-interactively view-command)
       (should (eq opened session)))))
 
+(ert-deftest pichat-manager-actions-review-request-only-while-one-waits ()
+  (pichat-test-manager-actions--with-manager
+    (let ((pichat-chat-stop-session-on-kill nil)
+          (chat (pichat-chat-ensure session))
+          reviewed)
+      (unwind-protect
+          (cl-letf (((symbol-function 'pichat-chat-review-request)
+                     (lambda (&optional target) (push target reviewed))))
+            (pichat-session-manager-actions)
+            (should-not (pichat-test-manager-actions--key "v"))
+            (pichat-test-manager-actions--close)
+            (pichat-emit session 'extension-ui-request
+                         :raw '(:id "one" :method "confirm" :title "Proceed"))
+            (should (eq (key-binding (kbd "v"))
+                        #'pichat-session-manager-review-request))
+            (call-interactively (pichat-test-manager-actions--suffix "v"))
+            (should (equal (list session) reviewed))
+            ;; The menu refuses once the runtime loaded another source.
+            (let ((stale (pichat-test-manager-actions--suffix "v")))
+              (setf (pichat-session-id session) "source-b")
+              (should-error (call-interactively stale) :type 'user-error))
+            (should (= 1 (length reviewed))))
+        (kill-buffer chat)))))
+
 (ert-deftest pichat-manager-actions-native-a-opens-without-rpc ()
   (pichat-test-manager-actions--with-manager
     (when (bound-and-true-p evil-local-mode) (evil-local-mode -1))

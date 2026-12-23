@@ -32,6 +32,7 @@
 (require 'pichat-chat-user-ui)
 (require 'pichat-chat-completion)
 (require 'pichat-chat-input)
+(require 'pichat-chat-request)
 (require 'pichat-chat-diagnostics)
 (require 'pichat-chat-notices)
 (require 'pichat-chat-navigation)
@@ -303,9 +304,6 @@ failing function is reported and skipped.")
 (defvar-local pichat-chat--queue-counts '(0 . 0)
   "Cons of steering and follow-up queue counts.")
 
-(defvar-local pichat-chat--pending-ui-count 0
-  "Number of pending dialog-like extension UI requests.")
-
 (defvar-local pichat-chat--extension-statuses nil
   "Hash table mapping extension UI status keys to their latest text.")
 
@@ -329,24 +327,6 @@ failing function is reported and skipped.")
 
 (defvar-local pichat-chat--widget-end nil
   "Marker at the end of the rendered extension widget area.")
-
-(defvar-local pichat-chat--pending-ui-requests nil
-  "Hash table of pending dialog extension UI requests by request id.")
-
-(defvar-local pichat-chat--pending-ui-queue nil
-  "Dialog extension UI requests waiting for interaction.")
-
-(defvar-local pichat-chat--active-ui-request nil
-  "Request id of the dialog currently interacting with the user.")
-
-(defvar-local pichat-chat--scheduled-ui-request nil
-  "Request id scheduled for an eligibility-checked interaction.")
-
-(defvar-local pichat-chat--scheduled-ui-timer nil
-  "Timer scheduled to activate `pichat-chat--scheduled-ui-request'.")
-
-(defvar-local pichat-chat--ui-schedule-generation 0
-  "Generation used to reject stale extension UI activation callbacks.")
 
 (defun pichat-chat--reset-source-presentation ()
   "Create fresh source-scoped presentation metadata for this chat.
@@ -561,12 +541,7 @@ sending it.
   (setq-local pichat-chat--extension-status-dirty-p nil)
   (setq-local pichat-chat--extension-notifications nil)
   (setq-local pichat-chat--extension-widgets (make-hash-table :test #'equal))
-  (setq-local pichat-chat--pending-ui-requests (make-hash-table :test #'equal))
-  (setq-local pichat-chat--pending-ui-queue nil)
-  (setq-local pichat-chat--active-ui-request nil)
-  (setq-local pichat-chat--scheduled-ui-request nil)
-  (setq-local pichat-chat--scheduled-ui-timer nil)
-  (setq-local pichat-chat--ui-schedule-generation 0)
+  (pichat-chat-request-initialize)
   (setq-local pichat-chat--extension-title nil)
   (setq-local pichat-chat--widget-start (make-marker))
   (setq-local pichat-chat--widget-end (make-marker))
@@ -966,28 +941,6 @@ staged read-only restart snapshot is never returned."
                   (pichat-session-id session))
            pichat-chat--entry-cache))))
 
-(defun pichat-chat-pending-user-input-count (session)
-  "Return cached pending user-input count for SESSION's exact chat."
-  (if-let* ((buffer (pichat-chat-owned-buffer session)))
-      (buffer-local-value 'pichat-chat--pending-ui-count buffer)
-    0))
-
-(defun pichat-chat-pending-user-input-summary (session)
-  "Return a bounded cached attention summary for SESSION, or nil.
-Reading this never activates a dialog or selects its owning chat."
-  (when-let* ((buffer (pichat-chat-owned-buffer session)))
-    (with-current-buffer buffer
-      (when (> pichat-chat--pending-ui-count 0)
-        (let (title)
-          (when (hash-table-p pichat-chat--pending-ui-requests)
-            (maphash (lambda (_id request)
-                       (unless title (setq title (plist-get request :title))))
-                     pichat-chat--pending-ui-requests))
-          (format "%d pending request%s%s" pichat-chat--pending-ui-count
-                  (if (= pichat-chat--pending-ui-count 1) "" "s")
-                  (if (stringp title)
-                      (concat " — " (pichat-chat-diagnostics-safe-summary-text title)) "")))))))
-
 (defun pichat-chat-ensure (session &optional synchronize)
   "Ensure an undisplayed owning chat for SESSION, returning its buffer.
 When SYNCHRONIZE is non-nil, request authoritative full-entry synchronization.
@@ -1019,6 +972,7 @@ Creating ownership never displays a window or activates pending dialog requests.
         (pichat-chat--update-recovery-status))
       (pichat-chat-update-buffer-name session)
       (pichat-chat--install-handlers session buffer)
+      (pichat-chat-request-adopt session)
       (when (fboundp 'pichat-note-session-updated)
         (pichat-note-session-updated session))
       (pichat-chat--refresh-slash-commands session)
@@ -2072,7 +2026,9 @@ matching RESPONSE-SESSION."
 (defun pichat-chat-abort ()
   "Abort the current run, restoring queued text and matching images.
 Emacs-defined tools still working for the run are told that you
-aborted it; a question asked to wait for its answer is cancelled."
+aborted it; a question asked to wait for its answer is cancelled.
+A request from a Pi extension stays pending, because Pi may wait for its
+answer before it stops."
   (interactive)
   (unless pichat-chat-session (user-error "No PiChat session"))
   (when (or pichat-chat--held-submissions pichat-chat--held-release)
@@ -2091,7 +2047,8 @@ aborted it; a question asked to wait for its answer is cancelled."
        (apply-partially #'pichat-chat--clear-queue-before-abort-failure
                         (current-buffer) session)))
      (t
-      (pichat-backend-abort-session session nil)))))
+      (pichat-backend-abort-session session nil)))
+    (pichat-chat-request-remind)))
 
 (defun pichat-chat-steer (message)
   "Queue steering MESSAGE."
@@ -4588,44 +4545,6 @@ This acknowledges all active notices, not the draft, attachments or runtime."
     (pichat-chat-set-status 'compaction nil))
   (pichat-chat--project-diagnostic-notices session))
 
-(defun pichat-chat--update-pending-ui-count ()
-  "Synchronize and publish the current chat's pending user-input count."
-  (let ((old pichat-chat--pending-ui-count)
-        (count (if (hash-table-p pichat-chat--pending-ui-requests)
-                   (hash-table-count pichat-chat--pending-ui-requests)
-                 0)))
-    (setq pichat-chat--pending-ui-count count)
-    (force-mode-line-update)
-    (when (and pichat-chat-session (/= old count))
-      (pichat-emit pichat-chat-session 'user-input-pending-changed
-                   :count count))))
-
-(defun pichat-chat--cancel-scheduled-ui-request ()
-  "Cancel any pending activation callback owned by the current chat."
-  (when (timerp pichat-chat--scheduled-ui-timer)
-    (cancel-timer pichat-chat--scheduled-ui-timer))
-  (cl-incf pichat-chat--ui-schedule-generation)
-  (setq pichat-chat--scheduled-ui-request nil
-        pichat-chat--scheduled-ui-timer nil))
-
-(defun pichat-chat--cancel-pending-ui-requests ()
-  "Cancel every dialog request owned by the current chat buffer."
-  (pichat-chat--cancel-scheduled-ui-request)
-  (when (hash-table-p pichat-chat--pending-ui-requests)
-    (let (ids)
-      (maphash (lambda (id _raw) (push id ids)) pichat-chat--pending-ui-requests)
-      (dolist (id ids)
-        (when (and pichat-chat-session
-                   (pichat-session-alive-p pichat-chat-session)
-                   (pichat-backend-capable-p
-                    pichat-chat-session 'extension-ui))
-          (ignore-errors
-            (pichat-rpc-extension-ui-cancel pichat-chat-session id)))
-        (remhash id pichat-chat--pending-ui-requests)))
-    (setq pichat-chat--pending-ui-queue nil
-          pichat-chat--active-ui-request nil)
-    (pichat-chat--update-pending-ui-count)))
-
 (defun pichat-chat--withdraw-bridge-tool-calls (session)
   "Drop SESSION's pending Emacs-defined tool approvals without replying.
 A tool call cannot outlive the agent run that issued it, so any still
@@ -4641,11 +4560,7 @@ extensions' dialogs are untouched."
                    (push id withdrawn)))
                pichat-chat--pending-ui-requests)
       (when withdrawn
-        (when (member pichat-chat--scheduled-ui-request withdrawn)
-          (pichat-chat--cancel-scheduled-ui-request))
-        (dolist (id withdrawn)
-          (remhash id pichat-chat--pending-ui-requests)
-          (pichat-chat--remove-queued-ui-request id))
+        (mapc #'pichat-chat--retire-ui-request withdrawn)
         (pichat-chat--update-pending-ui-count)
         (pichat-chat--maybe-start-next-ui-request session)))))
 
@@ -4689,6 +4604,7 @@ Emacs-defined tools still answering SESSION's calls stop waiting."
              pichat-chat--extension-widgets)
             (pichat-chat-input-insert-held-panel)
             (pichat-chat-queue-insert-panel)
+            (pichat-chat-request-insert-panel)
             (let ((new-end (point))
                   (inserted (- (point) position)))
               (set-marker pichat-chat--widget-end new-end)
@@ -4697,149 +4613,6 @@ Emacs-defined tools still answering SESSION's calls stop waiting."
                 (set-marker pichat-chat--input-start (+ input inserted)))
               (pichat-chat--protect-region position new-end)))))))
   (force-mode-line-update))
-
-(defun pichat-chat--complete-ui-request (session id method value)
-  "Respond to dialog ID for SESSION using METHOD-specific VALUE."
-  (pichat-backend-require-capability
-   session 'extension-ui "Pi extension UI")
-  (when (pichat-session-alive-p session)
-    (if (string= method "confirm")
-        (pichat-rpc-extension-ui-confirm session id value)
-      (pichat-rpc-extension-ui-value session id value))))
-
-(defun pichat-chat--read-extension-editor (title prefill)
-  "Read multiline extension editor content using TITLE and PREFILL."
-  (let ((map (copy-keymap minibuffer-local-map)))
-    (define-key map (kbd "C-j") #'newline)
-    (read-from-minibuffer (concat title ": ") prefill map)))
-
-(defun pichat-chat--ui-request-eligible-p (session id)
-  "Return non-nil when SESSION request ID may interact in this chat now."
-  (and (eq session pichat-chat-session)
-       (pichat-session-alive-p session)
-       (pichat-backend-capable-p session 'extension-ui)
-       (hash-table-p pichat-chat--pending-ui-requests)
-       (gethash id pichat-chat--pending-ui-requests)
-       (null pichat-chat--active-ui-request)
-       (not (active-minibuffer-window))
-       (not (window-minibuffer-p (selected-window)))
-       (eq (window-buffer (selected-window)) (current-buffer))
-       ;; Batch tests have no display focus.  Interactive frames must be
-       ;; focused so a timer cannot open an unseen minibuffer.
-       (or noninteractive (frame-focus-state (selected-frame)))))
-
-(defun pichat-chat--remove-queued-ui-request (id)
-  "Remove the first queued request identified by ID."
-  (let ((tail pichat-chat--pending-ui-queue)
-        previous)
-    (while (and tail
-                (not (equal id (plist-get (car tail) :id))))
-      (setq previous tail
-            tail (cdr tail)))
-    (when tail
-      (if previous
-          (setcdr previous (cdr tail))
-        (setq pichat-chat--pending-ui-queue (cdr tail))))))
-
-(defun pichat-chat--interact-with-ui-request (session raw)
-  "Interactively answer pending RAW for SESSION."
-  (let ((id (plist-get raw :id))
-        (method (plist-get raw :method)))
-    (if (pichat-bridge-transport-request-p raw)
-        (let* ((buffer (current-buffer))
-               (pichat-tools-request-live-function
-                (lambda ()
-                  (and (buffer-live-p buffer)
-                       (with-current-buffer buffer
-                         (and (hash-table-p pichat-chat--pending-ui-requests)
-                              (gethash id pichat-chat--pending-ui-requests)
-                              t))))))
-          (unless (pichat-bridge-transport-handle session raw)
-            (error "Unsupported PiChat bridge request")))
-      (pcase method
-        ("confirm"
-         (pichat-chat--complete-ui-request
-          session id method
-          (yes-or-no-p
-           (format "%s: %s? "
-                   (or (plist-get raw :title) "Pi asks")
-                   (string-remove-suffix
-                    "?" (string-trim-right
-                         (or (plist-get raw :message) "Confirm")))))))
-        ("input"
-         (pichat-chat--complete-ui-request
-          session id method
-          (read-string (concat (or (plist-get raw :title) "Pi input") ": ")
-                       nil 'pichat-extension-input-history
-                       (or (plist-get raw :placeholder) ""))))
-        ("select"
-         (pichat-chat--complete-ui-request
-          session id method
-          (completing-read
-           (concat (or (plist-get raw :title) "Pi select") ": ")
-           (plist-get raw :options) nil t)))
-        ("editor"
-         (pichat-chat--complete-ui-request
-          session id method
-          (pichat-chat--read-extension-editor
-           (or (plist-get raw :title) "Pi editor")
-           (or (plist-get raw :prefill) ""))))))))
-
-(defun pichat-chat--run-extension-ui-request
-    (buffer session id generation)
-  "Activate SESSION request ID in BUFFER for scheduling GENERATION."
-  (when (buffer-live-p buffer)
-    (with-current-buffer buffer
-      (when (and (= generation pichat-chat--ui-schedule-generation)
-                 (equal id pichat-chat--scheduled-ui-request))
-        (setq pichat-chat--scheduled-ui-request nil
-              pichat-chat--scheduled-ui-timer nil)
-        (when (pichat-chat--ui-request-eligible-p session id)
-          (let ((raw (gethash id pichat-chat--pending-ui-requests)))
-            (setq pichat-chat--active-ui-request id)
-            (pichat-chat--remove-queued-ui-request id)
-            (unwind-protect
-                (condition-case _err
-                    (pichat-chat--interact-with-ui-request session raw)
-                  ((quit error)
-                   (when (and (pichat-session-alive-p session)
-                              (pichat-backend-capable-p
-                               session 'extension-ui))
-                     (pichat-rpc-extension-ui-cancel session id))))
-              (remhash id pichat-chat--pending-ui-requests)
-              (when (equal id pichat-chat--active-ui-request)
-                (setq pichat-chat--active-ui-request nil))
-              (pichat-chat--update-pending-ui-count)
-              (pichat-chat--maybe-start-next-ui-request session))))))))
-
-(defun pichat-chat--resume-ui-on-focus ()
-  "Schedule queued dialogs when the selected frame gains focus."
-  (when (eq (frame-focus-state (selected-frame)) t)
-    (pichat-chat--maybe-start-next-ui-request)))
-
-(defun pichat-chat--maybe-start-next-ui-request (&optional session)
-  "Schedule SESSION's next queued dialog if its chat is selected."
-  (let* ((session (or session pichat-chat-session))
-         (raw (car pichat-chat--pending-ui-queue))
-         (id (and raw (plist-get raw :id))))
-    (when (and session id
-               (null pichat-chat--scheduled-ui-request)
-               (pichat-chat--ui-request-eligible-p session id))
-      (let ((generation (cl-incf pichat-chat--ui-schedule-generation)))
-        (setq pichat-chat--scheduled-ui-request id
-              pichat-chat--scheduled-ui-timer
-              (run-at-time 0 nil #'pichat-chat--run-extension-ui-request
-                           (current-buffer) session id generation))))))
-
-(defun pichat-chat--queue-extension-ui-request (session raw)
-  "Queue dialog RAW for focus-gated serialized interaction with SESSION."
-  (let ((id (plist-get raw :id)))
-    (unless (gethash id pichat-chat--pending-ui-requests)
-      (puthash id raw pichat-chat--pending-ui-requests)
-      (setq pichat-chat--pending-ui-queue
-            (append pichat-chat--pending-ui-queue (list raw)))
-      (pichat-chat--update-pending-ui-count))
-    (pichat-chat--maybe-start-next-ui-request session)))
 
 (defun pichat-chat--extension-status-text ()
   "Return sorted persistent extension status text."

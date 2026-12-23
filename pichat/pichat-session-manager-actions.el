@@ -32,6 +32,7 @@
          ('forget (not (pichat-session-alive-p session)))
          ('prefer (and (pichat-session-alive-p session)
                        (not (pichat-session-default-p session))))
+         ('review (> (pichat-chat-pending-user-input-count session) 0))
          ('diagnostics (pichat-backend-capable-p session 'diagnostics))
          (_ t))))
 
@@ -52,11 +53,11 @@
     (pichat-transient-check-target
      (and (eq session (plist-get scope :session))
           (pichat-session-manager-actions--available-p action session)
-          (or (not (memq action '(stop forget prefer name)))
+          (or (not (memq action '(stop forget prefer name review)))
               (and (eq (plist-get scope :process) (pichat-session-process session))
                    (equal (plist-get scope :generation)
                           (pichat-session-process-generation session))))
-          (or (not (eq action 'name))
+          (or (not (memq action '(name review)))
               (equal (plist-get scope :source)
                      (pichat-session-manager--preview-source-token session))))
      "Runtime or action changed. Reopen Actions")
@@ -129,6 +130,9 @@ Outside the menu, return nil so the command uses the current manager row."
   [:description pichat-session-manager-actions--heading
    ["Runtime" :if pichat-session-manager-actions--offered-p
     ("RET" "Open chat" pichat-session-manager-open-chat)
+    ("v" "Review pending request" pichat-session-manager-review-request
+     :class pichat-session-manager-action-suffix :evil-key "g v"
+     :if (lambda () (pichat-session-manager-actions--offered-p 'review)))
     ("e" "Name…" pichat-session-manager-name
      :class pichat-session-manager-action-suffix :evil-key "r")
     ("m" "Make preferred" pichat-session-manager-make-default

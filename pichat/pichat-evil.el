@@ -254,7 +254,12 @@ state to edit the draft, and use \\<pichat-chat-mode-map>\\[pichat-chat-send-inp
     (kbd "g m") #'pichat-session-manager-make-default
     (kbd "g D") #'pichat-session-manager-diagnostics
     (kbd "g i") #'pichat-session-manager-show-details
+    (kbd "g v") #'pichat-session-manager-review-request
     (kbd "r") #'pichat-session-manager-name)
+  (evil-define-key* 'normal pichat-chat-request-mode-map
+    (kbd "a") #'pichat-chat-request-answer
+    (kbd "g k") #'pichat-chat-request-cancel
+    (kbd "g r") #'revert-buffer)
   (evil-define-key* 'normal pichat-session-manager-preview-mode-map
     (kbd "z e") #'pichat-session-manager-preview-toggle-expand
     (kbd "q") #'quit-window

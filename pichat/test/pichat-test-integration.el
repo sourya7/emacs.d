@@ -2013,6 +2013,63 @@ clears MCP stays empty; an ineligible baseline or missing model starts nothing."
           (when (buffer-live-p buffer) (kill-buffer buffer))
           (when (buffer-live-p other) (kill-buffer other))))))
 
+  (ert-deftest pichat-integration-long-approval-survives-abort-and-a-failed-reply ()
+    ;; Pi does not settle an aborted run while an extension still waits.
+    (pichat-test-with-integration-session
+        (session :no-session t
+                 :extensions (list pichat-test-waiting-guard-extension)
+                 :script '(:turns [(:toolCall (:id "guarded-1" :name "pichat_guarded"
+                                                :arguments (:unused nil)))]))
+      (let ((pichat-chat-stop-session-on-kill nil) buffer view)
+        (unwind-protect
+            (save-window-excursion
+              (setq buffer (pichat-chat-open session))
+              (pichat-test-rpc-call session "prompt" (list :message "use the tool"))
+              (pichat-test-wait-until
+               (lambda () (string-match-p "Fixture approval: harmless"
+                                          (pichat-test-buffer-text buffer)))
+               5 "waiting-request panel")
+              (with-current-buffer buffer (pichat-chat-abort))
+              (accept-process-output nil 0.3)
+              (should (zerop (pichat-test-count-raw-events session "agent_settled")))
+              (should (= 1 (pichat-chat-pending-user-input-count session)))
+              (pichat-chat-review-request session)
+              (setq view (window-buffer (selected-window)))
+              (with-current-buffer view
+                (should (string-match-p "echo fixture line 60" (buffer-string)))
+                (cl-letf (((symbol-function 'read-multiple-choice)
+                           (lambda (_prompt choices &rest _) (nth 2 choices))))
+                  (cl-letf (((symbol-function 'process-send-string)
+                             (lambda (&rest _) (error "Fixture send failure"))))
+                    (pichat-chat-request-answer))
+                  (should (= 1 (pichat-chat-pending-user-input-count session)))
+                  (pichat-chat-request-answer)))
+              (pichat-test-wait-for-raw-event session "agent_settled" 5)
+              (pichat-test-wait-for-buffer-contains buffer "guard:Deny")
+              (should (zerop (pichat-chat-pending-user-input-count session)))
+              (should (eq 'idle (pichat-session-state session))))
+          (when (buffer-live-p view) (kill-buffer view))
+          (when (buffer-live-p buffer) (kill-buffer buffer))))))
+
+  (ert-deftest pichat-integration-request-before-a-chat-exists-can-be-answered ()
+    (pichat-test-with-integration-session
+        (session :no-session t
+                 :extensions (list pichat-test-rpc-extension)
+                 :script '(:turns []))
+      (let ((pichat-chat-stop-session-on-kill nil) buffer)
+        (unwind-protect
+            (save-window-excursion
+              (should-not (pichat-session-buffer session))
+              (pichat-rpc-send session "prompt" (list :message "/pichat-test-select")
+                               #'ignore)
+              (pichat-test-wait-until
+               (lambda () (= 1 (pichat-chat-pending-user-input-count session)))
+               5 "request without a chat")
+              (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "beta")))
+                (setq buffer (pichat-chat-open session))
+                (pichat-test-wait-for-buffer-contains buffer "select:beta")))
+          (when (buffer-live-p buffer) (kill-buffer buffer))))))
+
   (ert-deftest pichat-integration-extension-dialog-cancels-through-real-pi-on-buffer-death ()
     (pichat-test-with-integration-session
         (session :no-session t

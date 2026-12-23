@@ -54,6 +54,21 @@
           (with-temp-buffer (call-interactively command)))
         (should (eq called chat))))))
 
+(ert-deftest pichat-chat-actions-offers-review-only-while-a-request-waits ()
+  (pichat-test-chat-actions--with-chat
+    (cl-flet ((offered () (cl-some (lambda (suffix)
+                                     (and (eq 'pichat-chat-actions-review-request
+                                              (oref suffix command))
+                                          (not (oref suffix inactive))))
+                                   transient--suffixes)))
+      (pichat-chat-actions)
+      (should-not (offered))
+      (pichat-test-chat-actions--exit)
+      (pichat-emit session 'extension-ui-request
+                   :raw '(:id "one" :method "confirm" :title "Proceed"))
+      (pichat-chat-actions)
+      (should (offered)))))
+
 (ert-deftest pichat-chat-actions-suffix-works-without-menu ()
   (pichat-test-chat-actions--with-chat
     (let ((target (pichat-chat-actions-target)) called)

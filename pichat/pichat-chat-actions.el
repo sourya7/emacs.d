@@ -65,6 +65,17 @@ COMMAND retains responsibility for its own prompts, capabilities and async work.
   (interactive (list (pichat-chat-actions--read-target)))
   (pichat-chat-actions--invoke target #'pichat-chat-recover-submission))
 
+(defun pichat-chat-actions-review-request (target)
+  "Review a request waiting in TARGET, from `pichat-chat-actions-target'."
+  (interactive (list (pichat-chat-actions--read-target)))
+  (pichat-chat-actions--invoke target #'pichat-chat-review-request))
+
+(defun pichat-chat-actions--request-p ()
+  "Return non-nil if the chat targeted by Actions has a waiting request."
+  (> (pichat-chat-pending-user-input-count
+      (pichat-chat-draft-target-session (plist-get (transient-scope) :target)))
+     0))
+
 (defun pichat-chat-actions-run-command (target)
   "Pick and send a Pi command in TARGET, from `pichat-chat-actions-target'."
   (interactive (list (pichat-chat-actions--read-target)))
@@ -128,6 +139,8 @@ TARGET comes from `pichat-chat-actions-target'."
   :class pichat-transient-prefix
   [:description pichat-chat-actions--heading
    ["Draft"
+    ("v" "Review pending request" pichat-chat-actions-review-request
+     :if pichat-chat-actions--request-p)
     ("c" "Compose draft" pichat-chat-actions-compose)
     ("y" "Recover submission" pichat-chat-actions-recover)
     ("x" "Send Pi command…" pichat-chat-actions-run-command)]

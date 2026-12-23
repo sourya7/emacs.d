@@ -97,6 +97,7 @@ exit "$status"
 | `pichat-test-jobs-live-ui`       | `"^pichat-integration-jobs-live-ui-graphical-resize$"`                 | graphical Emacs (drop `-nw`) |
 | `pichat-test-presets-live-ui`    | `"^pichat-integration-presets-live-ui-"`                               | terminal                     |
 | `pichat-test-queue-live-ui`      | `"^pichat-integration-queue-live-ui-"`                                 | terminal                     |
+| `pichat-test-request-live-ui`    | `"^pichat-integration-request-live-ui-"`                               | terminal                     |
 | `pichat-test-ssh-reconfigure-ui` | `"^pichat-integration-ssh-reconfigure-live-ui$"`                       | the SSH variables above      |
 
 - Without a terminal (for example from an agent), run the command under

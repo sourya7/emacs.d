@@ -107,6 +107,39 @@ or exit Emacs. Nothing held is ever sent to a different Pi session.
   images only where the text matches its own copy unambiguously, and says so
   when it could not.
 
+## Requests from Pi extensions
+
+A Pi extension can ask you something, such as whether a command may run, and
+Pi waits for the answer. The mode line counts waiting requests as `UI:N`, and
+the runtime manager marks the runtime with `!`. A request is shown only once
+you are in its chat.
+
+- A question that fits one minibuffer line opens there. `C-g` cancels it,
+  which tells the extension that you gave no answer.
+- A longer or multiline question waits in a panel above the prompt, which
+  shows its first line. `RET` on that line, `C-c C-a v` or
+  `M-x pichat-chat-review-request` opens the full text.
+
+| Key in the review | Does                                          |
+|-------------------|-----------------------------------------------|
+| `a`               | read your answer and send it                  |
+| `k`               | cancel the request, after asking (Evil `g k`) |
+| `g`               | redraw (Evil `g r`)                           |
+| `q`               | close the review, leaving the request waiting |
+| `?`               | list the keys (Evil keeps its search)         |
+
+- Closing the review or pressing `C-g` at the answer prompt sends nothing.
+- Requests are handled in the order they arrived. One that waits for a review
+  holds back later ones.
+- If a prompt or reply fails, the request stays in the panel, marked
+  **failed**. PiChat does not send an answer again by itself. Review the
+  request to answer once more. A failed call of an Emacs-defined tool can only
+  be cancelled, because the tool may have run.
+- Aborting does not answer a request. Pi may finish the abort only after you
+  answer or cancel it.
+- A review opened before the runtime loaded another Pi session or restarted
+  cannot answer. Open it again.
+
 ## Reading the transcript
 
 - **Your messages** and the prompt start each line with a `▌` bar. Their
@@ -192,12 +225,12 @@ preview never stops a runtime.
 
 ## The Actions menu
 
-`C-c C-a` opens a menu for the chat: compose or recover a draft, pick a Pi
-command, jump to a turn, Session History, switch saved session, the job run
-chains the chat started (once Jobs runs), repaint, export, status details
-and diagnostics. It acts on the chat it was opened from. If that chat loads
-another Pi session or its process is replaced, the menu refuses; open it
-again.
+`C-c C-a` opens a menu for the chat: review a waiting request, compose or
+recover a draft, pick a Pi command, jump to a turn, Session History, switch
+saved session, the job run chains the chat started (once Jobs runs), repaint,
+export, status details and diagnostics. It acts on the chat it was opened
+from. If that chat loads another Pi session or its process is replaced, the
+menu refuses; open it again.
 
 ## References to code
 

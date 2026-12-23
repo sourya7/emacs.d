@@ -334,6 +334,8 @@ This includes the columns that a narrow window truncates or hides."
                           ((= count 1) ", waiting for your input")
                           (t (format ", waiting for your input (%d requests)"
                                      count))))
+            (when-let* ((reason (pichat-chat-pending-user-input-reason session)))
+              (format "Asks: %s" reason))
             (when (pichat-session-default-p session)
               "Preferred for its project")
             (format "Project: %s%s" project
@@ -1129,6 +1131,13 @@ SESSION defaults to the runtime at point."
      session 'diagnostics "Cached diagnostics")
     (pichat-show-diagnostics session)))
 
+(defun pichat-session-manager-review-request (&optional session)
+  "Review the oldest request waiting for you in runtime SESSION.
+SESSION defaults to the runtime at point.  See `pichat-chat-review-request'."
+  (interactive (pichat-session-manager--action-args 'review))
+  (pichat-chat-review-request
+   (or session (pichat-session-manager-runtime-at-point))))
+
 (autoload 'pichat-session-manager-actions "pichat-session-manager-actions" nil t)
 
 (defvar pichat-session-manager-mode-map
@@ -1148,6 +1157,7 @@ SESSION defaults to the runtime at point."
     (define-key map (kbd "g") #'revert-buffer)
     (define-key map (kbd "D") #'pichat-session-manager-diagnostics)
     (define-key map (kbd "i") #'pichat-session-manager-show-details)
+    (define-key map (kbd "v") #'pichat-session-manager-review-request)
     (define-key map (kbd "q") #'quit-window)
     (define-key map (kbd "?") #'describe-mode)
     map)

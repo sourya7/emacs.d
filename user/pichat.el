@@ -381,6 +381,10 @@ Membership uses `pichat-chat-mode', independent of buffer names.")
 (global-set-key (kbd "C-c p s") #'pichat-smoke-test)
 (global-set-key (kbd "C-c p k") #'pichat-stop-session)
 (global-set-key (kbd "C-c p r") #'pichat-add-reference)
+;; Installed with the Telegram worker, so only where that runs.
+(when (locate-library "pichat-telegram")
+  (autoload 'pichat-telegram-bind "pichat-telegram" nil t)
+  (autoload 'pichat-telegram-unbind "pichat-telegram" nil t))
 
 (provide 'user-pichat)
 ;;; pichat.el ends here

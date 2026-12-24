@@ -81,16 +81,12 @@ mcp:
         timeout: 2m
 
     - name: test
-      description: Run the PiChat ERT suite (pichat/test/run-tests.sh) inside the plan's jj workspace and return the output.
+      description: Run the plan module tests (user/test/run-plan-tests.sh) inside the plan's jj workspace and return the output.
       params:
         plan:
           type: string
           description: Plan ID (lowercase kebab-case).
           required: true
-        integration:
-          type: boolean
-          description: Also run the RPC integration tests (--full).
-          default: false
       constraints:
         - "plan.matches('^[a-z0-9]+(-[a-z0-9]+)*$') && plan.size() <= 80"
       run:
@@ -100,5 +96,5 @@ mcp:
             | python3 -c 'import json,sys; print((json.load(sys.stdin).get("local") or {})["workspace_path"])' 2>/dev/null) \
             || { echo "plan {{ .plan }} has no bound workspace"; exit 1; }
           cd "$W" || exit 1
-          pichat/test/run-tests.sh{{ if .integration }} --full{{ end }} 2>&1
+          user/test/run-plan-tests.sh 2>&1
         timeout: 15m

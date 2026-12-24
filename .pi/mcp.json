@@ -1,19 +1,5 @@
 {
   "mcpServers": {
-    "pichat": {
-      "command": "go",
-      "args": [
-        "run",
-        "github.com/inercia/MCPShell@v0.2.0",
-        "mcp",
-        "--tools",
-        ".pi/pichat-tests.yaml"
-      ],
-      "cwd": ".",
-      "timeout": 1200,
-      "exposure": "direct",
-      "description": "Run the PiChat test suites for this Emacs configuration"
-    },
     "plan-review": {
       "command": "go",
       "args": [

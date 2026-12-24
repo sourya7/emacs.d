@@ -8,7 +8,6 @@ Personal GNU Emacs configuration. `init.el` loads `core/package.el`, then
 - `core/` — machine-independent configuration
 - `user/` — personal and work configuration
 - `shared/` — snippets, templates, personas, and other assets
-- `pichat/` — in-repo Emacs Lisp package
 - `.local/` — generated/runtime state; gitignored
 
 ## Conventions
@@ -27,38 +26,29 @@ Personal GNU Emacs configuration. `init.el` loads `core/package.el`, then
   identifiers (usernames, hostnames, personal paths); use generic placeholders
   unless explicitly required and approved.
 
+## PiChat
+
+PiChat has its own repository, checked out in `~/Dev/pichat`
+(`my/pichat-directory`). Change the package there, following its `AGENTS.md`.
+Only personal setup belongs here: `user/pichat.el` and `user/pichat-plan-*.el`
+(`docs/plan-loop.md`). Both must be skipped when the checkout is missing.
+
+Do not name the private Git server in this repository.
+
+When discussing or changing PiChat concepts, use the terms in its `GLOSSARY.md`
+exactly. Never edit that file unless the user explicitly asks.
+
 ## Guidelines
 
 Before writing or reviewing Emacs Lisp, docs or comments, read the relevant
-guideline in `docs/`: `DOC_GUIDELINES.md`, `UI_GUIDELINES.md`,
+guideline in `~/Dev/pichat/docs/`: `DOC_GUIDELINES.md`, `UI_GUIDELINES.md`,
 `TRANSIENT_GUIDELINES.md` and `COMPOSABILITY_GUIDELINES.md`. They apply to new
-work; existing code that departs from them is not a template.
-
-## In-repo packages
-
-Before changing these packages, read their documentation:
-
-- `pichat/README.md` and the feature guides in `pichat/docs/` (usage),
-  `pichat/GLOSSARY.md` (terms),
-  `pichat/ARCHITECTURE.md` (layers and dependency direction),
-  `pichat/TESTING_GUIDELINES.md` (writing tests) and `pichat/TESTING.md`
-  (running them)
-
-When discussing or changing PiChat concepts, always consult `pichat/GLOSSARY.md`
-and use its precise terms (especially runtime vs. Pi session vs. saved session
-file, open vs. switch, and Session History vs. saved-session browsing).
-Reference the glossary when explaining specific concepts. The glossary defines
-PiChat concepts only; put commands, configuration, and operational detail in
-the matching guide in `pichat/docs/`, and internals in `pichat/ARCHITECTURE.md`.
-Never edit `pichat/GLOSSARY.md` unless the user explicitly
-requests that change: when a change seems warranted (including a definition made
-stale by a behavior change), suggest it and wait for the user to ask for it.
+work. Existing code that departs from them is not a template.
 
 ## Verification
 
-- `pichat/`: run `pichat/test/run-tests.sh` (`--full` enables RPC integration
-  tests).
-- Other standalone packages: byte-compile changed files with their package and
+- `user/pichat-plan-*.el`: run `user/test/run-plan-tests.sh`.
+- Standalone packages: byte-compile changed files with their package and
   dependency build directories on `load-path`.
 - Verify `core/` and `user/` modules in a live Emacs session; isolated
   byte-compilation is unreliable.

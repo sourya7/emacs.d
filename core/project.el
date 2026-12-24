@@ -67,13 +67,13 @@
       (pichat-launch)))
   :custom
   (project-switch-commands
-   '((project-find-file "find file")
+   `((project-find-file "find file")
      (my/bufferlo-consult-buffer "Project Buffer" "p")
      (consult-ripgrep "Find regexp" "s")
      (project-find-dir "Find directory")
      (project-vc-dir "VC-Dir")
      (project-eshell "Eshell")
-     (my/project-pichat "PiChat" "P")
+     ,@(when (my/pichat-available-p) '((my/project-pichat "PiChat" "P")))
      (project-any-command "Other")))
   :config
   (advice-add 'project-switch-project :around #'my/project-switch-project-with-tab))

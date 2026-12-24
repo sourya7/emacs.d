@@ -2,20 +2,20 @@
 
 ;;; Commentary:
 
-;; Local integration for the in-repo PiChat package.
+;; Personal setup of PiChat, loaded from its checkout in `my/pichat-directory'.
 
 ;;; Code:
 
 (require 'cl-lib)
 
-;; Development-only dependency used by pichat/test/run-coverage.sh.  Keeping it
+;; Development-only dependency used by PiChat's test/run-coverage.sh.  Keeping it
 ;; deferred avoids loading coverage instrumentation in normal Emacs sessions.
 (use-package undercover
   :defer t)
 
 (use-package pichat
   :ensure `(:type file
-            :main ,(my/emacs-main-dir "pichat/pichat.el")
+            :main ,(expand-file-name "pichat.el" my/pichat-directory)
             :files ("*.el"
                     ("bridge" "bridge/pichat-bridge.ts"
                               "bridge/pichat-tool-control.ts")

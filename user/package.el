@@ -17,10 +17,10 @@
    programming
    golang
    java
-   pichat
-   pichat-plan-loop
-   pichat-plan-control
-   pichat-plan-review
+   (pichat . (my/pichat-available-p))
+   (pichat-plan-loop . (my/pichat-available-p))
+   (pichat-plan-control . (my/pichat-available-p))
+   (pichat-plan-review . (my/pichat-available-p))
    org
    ;ruby
    ;clojure

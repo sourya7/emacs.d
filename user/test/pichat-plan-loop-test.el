@@ -1,8 +1,6 @@
 ;;; pichat-plan-loop-test.el --- Plan-loop task adapter tests -*- lexical-binding: t; -*-
 
-;; emacs -Q --batch -L pichat -L pichat/test -l user/pichat-plan-loop.el \
-;;   -l user/test/pichat-plan-loop-test.el \
-;;   --eval '(ert-run-tests-batch-and-exit "^pichat-plan-loop-")'
+;; Run with user/test/run-plan-tests.sh.
 ;;
 ;; A fake plans helper answers from JSON files; nothing touches real plans,
 ;; workspaces or jobs.

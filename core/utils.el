@@ -11,6 +11,13 @@
   :type 'boolean
   :group 'sharmaso)
 
+(defvar my/pichat-directory (expand-file-name "~/Dev/pichat/")
+  "Checkout of the PiChat package, which has its own repository.")
+
+(defun my/pichat-available-p ()
+  "Return non-nil if the PiChat checkout exists on this machine."
+  (file-exists-p (expand-file-name "pichat.el" my/pichat-directory)))
+
 (defun my/add-all-to-list (list-var elements)
   "Add all ELEMENTS to LIST-VAR."
   (dolist (element elements)
